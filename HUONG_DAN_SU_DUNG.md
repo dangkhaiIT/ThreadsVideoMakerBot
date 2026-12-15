@@ -1,6 +1,6 @@
 # 🎬 Threads Video Maker — Hướng dẫn sử dụng đầy đủ
 
-Công cụ tự động cào bài viết & top bình luận tiếng Việt từ **Threads** (`threads.com`), chụp ảnh từng card sắc nét (hỗ trợ nền trắng/tối bo góc đè lên video nền kiểu TikTok/Reels), đọc giọng tiếng Việt tự nhiên (EdgeTTS / FPT.AI / Piper ONNX), chuẩn hoá chính tả & từ viết tắt trước khi đọc, ghép nhạc nền + video nền 9:16 và xuất ra file `.mp4` trong `results/threads/`.
+Công cụ tự động cào bài viết & top bình luận tiếng Việt từ **Threads** (`threads.com`), chụp ảnh từng card sắc nét (hỗ trợ nền trắng/tối bo góc đè lên video nền kiểu TikTok/Reels), đọc giọng tiếng Việt tự nhiên (VieNeu-TTS Offline + Voice Clone / EdgeTTS / Piper ONNX), chuẩn hoá chính tả & từ viết tắt trước khi đọc, ghép nhạc nền + video nền 9:16 và xuất ra file `.mp4` trong `results/threads/`.
 
 Hỗ trợ cả **Web GUI** (`http://127.0.0.1:4500`), **Auto Bot**, **Trend Research Agent** và **Telegram Bot** điều khiển từ xa.
 
@@ -97,7 +97,8 @@ Trong mục **⚙️ Cài đặt Video chung** trên Web GUI (nhớ bấm **💾
   - Chọn **🍳 Nấu ăn ASMR (tự tìm nhiều clip)**, **☕ Pha chế / Cafe chill**, **🧼 Cắt ghép / ASMR** để tool tự tìm, tải và xoay vòng nhiều video nền sạch từ YouTube/Shorts (`yt-dlp`), hoặc bấm **⬇ Tải mẫu** ngay trên Web GUI.
   - Hoặc dán trực tiếp link TikTok / YouTube (vd: link video nấu ăn TikTok) hay chọn thư mục video có sẵn vào ô **Video nền**.
 - **Giọng đọc (TTS)**:
-  - Mặc định khuyên dùng **EdgeTTS** (`vi-VN-HoaiMyNeural` / `vi-VN-NamMinhNeural`) — miễn phí, ổn định, xuyên suốt video hoặc phối riêng giọng bình luận bằng **FPT.AI TTS** (`banmai`, `ngochuyen`... cần điền `fpt_api_key`).
+  - **VieNeu-TTS Offline (0 giới hạn, hỗ trợ Clone Voice)**: Chạy trực tiếp trên máy không cần API Key; tích hợp sẵn giọng clone `Nhỏ Ngọt Ngào` (`clone:nho-ngot-ngao`), `Thanh Khuê` và các giọng đọc sẵn như `Mỹ Duyên`, `Trúc Ly`... Bạn chỉ cần thả file mẫu `.wav`/`.mp3` (`3–10 giây`, kèm file `.txt` lời thoại cùng tên nếu muốn chuẩn hơn) vào thư mục `assets/voice_clones/` là có thể chọn clone ngay trên Web GUI.
+  - Hoặc dùng **EdgeTTS** (`vi-VN-HoaiMyNeural` / `vi-VN-NamMinhNeural`) — miễn phí, ổn định, nhanh.
 - **Chuẩn hoá từ viết tắt & AI sửa chính tả trước khi đọc TTS**:
   - Tự động dịch teencode/viết tắt phổ biến qua `utils/vi_slang.json` & `utils/vi_text.py` (vd: `ko` → `không`, `đc` → `được`, `mng` → `mọi người`, `nam9`/`nữ9` → `nam chính`/`nữ chính`, `=)))` → bỏ ký tự thừa).
   - Nếu bật **AI sửa chính tả** (`gemini` / `groq` / `openai` / `ollama`) và dán API Key, câu chữ sẽ được chỉnh đúng dấu & chính tả theo ngữ cảnh trước khi đọc voice (ảnh chụp thẻ bài viết vẫn giữ nguyên bản gốc).

@@ -13,8 +13,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from TTS.fpt_tts import FPT_VOICES
 from TTS.piper_tts import discover_piper_voices
+from TTS.vieneu_tts import list_vieneu_voices
 from threads.scraper import has_valid_threads_session, import_threads_cookies
 from threads.telegram_bot import detect_telegram_chat_id, read_telegram_gui_status
 from threads.trend_agent import TREND_TOPICS, load_trends_report
@@ -199,7 +199,6 @@ def _read_auto_config() -> Dict[str, Any]:
         "voice": "vi-VN-HoaiMyNeural",
         "comment_tts": "",
         "comment_voice": "",
-        "fpt_api_key": "",
         "ai_spellcheck_provider": "none",
         "ai_spellcheck_api_key": "",
         "ai_spellcheck_model": "",
@@ -675,8 +674,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <div>
           <label>Giọng 1 - Bài chính (TTS)</label>
           <select id="v_tts" onchange="syncVoiceOptions()">
+            <option value="vieneu">VieNeu-TTS (Offline 0đ • Clone Nhỏ Ngọt Ngào)</option>
             <option value="edgetts">EdgeTTS (Hoài Mỹ / Nam Minh)</option>
-            <option value="fpt">FPT.AI TTS (Miễn phí 100k ký tự/tháng)</option>
             <option value="piper">Piper ONNX (Offline trên máy)</option>
           </select>
         </div>
@@ -697,7 +696,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <label>Giọng 2 - Comment / Người 2</label>
           <select id="v_comment_tts" onchange="syncVoiceOptions()">
             <option value="">Giống giọng 1 (1 giọng cả video)</option>
-            <option value="fpt">FPT.AI TTS (Ban Mai, Thu Minh...)</option>
+            <option value="vieneu">VieNeu-TTS (Offline 0đ • Clone / Preset)</option>
             <option value="edgetts">EdgeTTS (Hoài Mỹ / Nam Minh)</option>
             <option value="piper">Piper ONNX (Offline trên máy)</option>
           </select>
@@ -727,12 +726,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
       <div class="row">
         <div>
-          <label>Tốc độ đọc (0.8 – 1.4x)</label>
+          <label>Tốc độ đọc (0.8 – 1.6x)</label>
           <input id="v_speed" type="number" step="0.02" min="0.8" max="1.6" value="1.25" />
         </div>
-        <div id="v_fpt_wrap" style="display:none;">
-          <label>FPT.AI API Key (<a href="https://console.fpt.ai/" target="_blank" style="color:#60a5fa;">lấy miễn phí</a>)</label>
-          <input id="v_fpt_key" type="text" placeholder="Dán API Key FPT.AI..." />
+        <div id="v_vieneu_hint" style="display:none; font-size:12px; color:var(--muted); align-self:end; padding-bottom:6px;">
+          💡 VieNeu chạy offline miễn phí 100%. Thả thêm file <code>.wav</code>/<code>.mp3</code> (3–10s) vào <code>assets/voice_clones/</code> để clone giọng riêng.
         </div>
       </div>
 
@@ -808,7 +806,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   }
 
   let piperVoices = [];
-  let fptVoices = [];
+  let vieneuVoices = [];
   let localMedia = { audio_files: [], video_files: [], audio_presets: [], video_presets: [] };
   const edgeVoices = [
     { value: 'vi-VN-HoaiMyNeural', label: 'Nữ Hoài Mỹ (vi-VN-HoaiMyNeural)' },
@@ -833,8 +831,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
         label: preferredLabels[v] || (v + '.onnx'),
       }));
     }
-    if (mode === 'fpt') {
-      return fptVoices.map(item => ({ value: item[0], label: item[1] }));
+    if (mode === 'vieneu') {
+      return vieneuVoices.map(item => ({ value: item[0], label: item[1] }));
     }
     if (mode === 'edgetts') {
       return edgeVoices;
@@ -853,8 +851,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
       selectEl.value = preferredVoice;
     } else if (mode === 'piper' && opts.some(o => o.value === 'ngochuyen')) {
       selectEl.value = 'ngochuyen';
-    } else if (mode === 'fpt' && opts.some(o => o.value === 'banmai')) {
-      selectEl.value = 'banmai';
+    } else if (mode === 'vieneu' && opts.some(o => o.value === 'clone:nho-ngot-ngao')) {
+      selectEl.value = 'clone:nho-ngot-ngao';
     }
   }
 
@@ -863,10 +861,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
     const voiceEl = document.getElementById('v_voice');
     const cTtsEl = document.getElementById('v_comment_tts');
     const cVoiceEl = document.getElementById('v_comment_voice');
-    const fptWrap = document.getElementById('v_fpt_wrap');
+    const vnHint = document.getElementById('v_vieneu_hint');
     const mode1 = ttsEl.value;
     const mode2 = cTtsEl.value;
-    if (fptWrap) fptWrap.style.display = (mode1 === 'fpt' || mode2 === 'fpt') ? 'block' : 'none';
+    if (vnHint) vnHint.style.display = (mode1 === 'vieneu' || mode2 === 'vieneu') ? 'block' : 'none';
     _populateVoiceSelect(voiceEl, mode1, selectedVoice ?? voiceEl.value);
     _populateVoiceSelect(cVoiceEl, mode2, selectedCommentVoice ?? cVoiceEl.value);
   }
@@ -979,8 +977,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     const payload = {
       tts: isComment ? document.getElementById('v_comment_tts').value : document.getElementById('v_tts').value,
       voice: isComment ? document.getElementById('v_comment_voice').value : document.getElementById('v_voice').value,
-      speed: Number(document.getElementById('v_speed').value || 1.08),
-      fpt_api_key: document.getElementById('v_fpt_key').value.trim(),
+      speed: Number(document.getElementById('v_speed').value || 1.25),
     };
     const wrap = document.getElementById(isComment ? 'v_comment_voice_preview_wrap' : 'v_voice_preview_wrap');
     const player = document.getElementById(isComment ? 'v_comment_voice_player' : 'v_voice_player');
@@ -1015,7 +1012,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
       voice: document.getElementById('v_voice').value,
       comment_tts: document.getElementById('v_comment_tts').value,
       comment_voice: document.getElementById('v_comment_voice').value,
-      fpt_api_key: document.getElementById('v_fpt_key').value.trim(),
       ai_spellcheck_provider: document.getElementById('v_ai_provider').value,
       ai_spellcheck_api_key: document.getElementById('v_ai_key').value.trim(),
       ai_spellcheck_model: document.getElementById('v_ai_model').value.trim(),
@@ -1046,7 +1042,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       api('/api/config'),
     ]);
     piperVoices = vres.piper || [];
-    fptVoices = vres.fpt || [];
+    vieneuVoices = vres.vieneu || [];
     localMedia = mres || localMedia;
     document.getElementById('a_keywords').value = (cfg.keywords || []).join(', ');
     document.getElementById('a_users').value = (cfg.users || []).join(', ');
@@ -1067,7 +1063,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
     document.getElementById('v_bg_volume').value = cfg.bg_volume ?? 0.15;
     document.getElementById('v_tts').value = cfg.tts || 'edgetts';
     document.getElementById('v_comment_tts').value = cfg.comment_tts ?? '';
-    document.getElementById('v_fpt_key').value = cfg.fpt_api_key || '';
     document.getElementById('v_ai_provider').value = cfg.ai_spellcheck_provider || 'none';
     document.getElementById('v_ai_key').value = cfg.ai_spellcheck_api_key || '';
     document.getElementById('v_ai_model').value = cfg.ai_spellcheck_model || '';
@@ -1505,7 +1500,7 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             self._send_json(
                 {
                     "piper": list(discover_piper_voices().keys()),
-                    "fpt": FPT_VOICES,
+                    "vieneu": list_vieneu_voices(),
                 }
             )
             return
@@ -1616,8 +1611,6 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     args.extend(["--comment-tts", str(data["comment_tts"])])
                 if data.get("comment_voice"):
                     args.extend(["--comment-voice", str(data["comment_voice"])])
-                if data.get("fpt_api_key"):
-                    args.extend(["--fpt-api-key", str(data["fpt_api_key"])])
                 if data.get("ai_spellcheck_provider") and data.get("ai_spellcheck_provider") != "none":
                     args.extend(["--ai-spellcheck", str(data["ai_spellcheck_provider"])])
                 if data.get("ai_spellcheck_api_key"):
@@ -1665,8 +1658,7 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     filepath=PREVIEW_AUDIO_PATH,
                     tts_provider=str(data.get("tts", "edgetts")),
                     voice=str(data.get("voice", "vi-VN-HoaiMyNeural")),
-                    speed=float(data.get("speed", 1.08)),
-                    fpt_api_key=str(data.get("fpt_api_key", "")).strip() or None,
+                    speed=float(data.get("speed", 1.25)),
                 )
                 import time
 

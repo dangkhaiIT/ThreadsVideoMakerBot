@@ -173,30 +173,25 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--tts",
-        choices=["edgetts", "fpt", "gtts", "piper"],
+        choices=["edgetts", "vieneu", "gtts", "piper"],
         default="edgetts",
         help="TTS engine for voiceover (default: edgetts).",
     )
     parser.add_argument(
         "--voice",
         default="vi-VN-HoaiMyNeural",
-        help="Voice name or .onnx path (default: vi-VN-HoaiMyNeural).",
+        help="Voice name, clone:<name>, or .onnx path (default: vi-VN-HoaiMyNeural).",
     )
     parser.add_argument(
         "--comment-tts",
-        choices=["", "edgetts", "fpt", "gtts", "piper"],
+        choices=["", "edgetts", "vieneu", "gtts", "piper"],
         default="",
-        help="Optional separate TTS engine for comments (e.g. fpt). Leave empty to reuse --tts.",
+        help="Optional separate TTS engine for comments (e.g. vieneu). Leave empty to reuse --tts.",
     )
     parser.add_argument(
         "--comment-voice",
         default="",
-        help="Optional separate voice for comments (e.g. banmai).",
-    )
-    parser.add_argument(
-        "--fpt-api-key",
-        default=None,
-        help="FPT.AI TTS API key (optional; can also be set via FPT_API_KEY env or threads_auto.json).",
+        help="Optional separate voice for comments (e.g. clone:nho-ngot-ngao).",
     )
     parser.add_argument(
         "--ai-spellcheck",
@@ -361,7 +356,6 @@ def _process_single_thread(
         max_duration=args.max_duration,
         silence_duration=args.silence,
         speed=args.speed,
-        fpt_api_key=getattr(args, "fpt_api_key", None),
         ai_spellcheck_provider=getattr(args, "ai_spellcheck", "none"),
         ai_spellcheck_api_key=getattr(args, "ai_api_key", None),
         ai_spellcheck_model=getattr(args, "ai_model", "") or None,
@@ -499,8 +493,6 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
             args.comment_voice = str(cfg.get("comment_voice") or "")
         if "speed" in cfg and "--speed" not in (argv or []):
             args.speed = float(cfg["speed"])
-        if cfg.get("fpt_api_key") and "--fpt-api-key" not in (argv or []):
-            args.fpt_api_key = str(cfg["fpt_api_key"])
         if cfg.get("ai_spellcheck_provider") and "--ai-spellcheck" not in (argv or []):
             args.ai_spellcheck = str(cfg["ai_spellcheck_provider"])
         if cfg.get("ai_spellcheck_api_key") and "--ai-api-key" not in (argv or []):

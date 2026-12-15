@@ -12,8 +12,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from PIL import Image, ImageDraw
 
 from TTS.edge_tts import EdgeTTS
-from TTS.fpt_tts import FPTTTS
 from TTS.piper_tts import PiperTTS
+from TTS.vieneu_tts import VieNeuTTS
 from utils.console import print_step, print_substep
 from utils.ffmpeg_utils import detect_h264_encoder
 from utils.vi_text import ai_correct_batch_for_tts, ai_correct_vietnamese_for_tts
@@ -160,12 +160,11 @@ def _synthesize_text(
     voice: str = "vi-VN-HoaiMyNeural",
     lang: str = "vi",
     speed: float = 1.0,
-    fpt_api_key: Optional[str] = None,
 ) -> None:
     """Synthesize a single text string into an MP3 file."""
     provider = tts_provider.casefold()
-    if provider in ("fpt", "fptai", "fpt_ai"):
-        FPTTTS(voice=voice or "banmai", api_key=fpt_api_key, speed=speed).run(text, str(filepath))
+    if provider in ("vieneu", "vieneu_tts", "clone"):
+        VieNeuTTS(voice=voice or "clone:nho-ngot-ngao", speed=speed).run(text, str(filepath))
         return
 
     if provider in ("piper", "onnx", "piper_tts"):
@@ -196,7 +195,6 @@ def generate_threads_tts(
     max_duration: float = 60.0,
     silence_duration: float = 0.25,
     speed: float = 1.0,
-    fpt_api_key: Optional[str] = None,
     ai_spellcheck_provider: str = "none",
     ai_spellcheck_api_key: Optional[str] = None,
     ai_spellcheck_model: Optional[str] = None,
@@ -263,7 +261,6 @@ def generate_threads_tts(
             voice=active_voice,
             lang=lang,
             speed=speed,
-            fpt_api_key=fpt_api_key,
         )
         dur = probe_duration(clip_path)
 
