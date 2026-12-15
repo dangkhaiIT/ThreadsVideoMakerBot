@@ -542,6 +542,9 @@ def render_video_from_config(
     bg_video_path = resolve_background_video(
         cfg.get("bg_video") or None,
         preset=str(cfg.get("bg_video_preset", "")),
+        threads_obj=threads_obj,
+        topic_hint=topic,
+        director_prompt=str(cfg.get("director_prompt", "") or ""),
     )
     bg_audio_preset = cfg["bg_audio_preset"] if "bg_audio_preset" in cfg else "auto"
     bg_audio_path = resolve_background_audio(

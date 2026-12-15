@@ -20,7 +20,7 @@ from threads.music_agent import (
     edit_background_music,
     research_track_for_plan,
 )
-from threads.video_editor_agent import build_video_edit_plan
+from threads.video_editor_agent import _VISUAL_STYLES, build_video_edit_plan
 from utils.console import print_step, print_substep
 from utils.ffmpeg_utils import detect_h264_encoder
 from utils.vi_text import ai_correct_batch_for_tts, ai_correct_vietnamese_for_tts
@@ -450,6 +450,8 @@ def download_video_from_url(url: str, bg_dir: Optional[Path] = None) -> Optional
         }
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             ydl.download([clean_url])
+        if target.is_file():
+            trim_black_edges_inplace(target)
         return target if target.is_file() else None
     except Exception as exc:
         print_substep(f"Không tải được link video nền ({exc}); chuyển sang nền mặc định.", style="yellow")
@@ -462,6 +464,12 @@ def _resolve_auto_queries(preset_or_query: str) -> Optional[Tuple[str, List[str]
         prefix = raw.replace("-", "_")
         queries = list(AUTO_BG_VIDEO_PRESETS[raw]["queries"])
         return prefix, queries
+    if raw.startswith("director:"):
+        mood_key = raw.split(":", 1)[1].strip()
+        style = _VISUAL_STYLES.get(mood_key)
+        if style:
+            return f"director_{mood_key}", list(style.bg_video_queries)
+        return None
     if raw.startswith("auto:"):
         custom_q = raw[5:].strip()
         if not custom_q:
@@ -527,9 +535,11 @@ def batch_research_background_videos(
         ordered_candidates = [*vertical_cands, *other_cands]
 
         landscape_fallbacks: List[Path] = []
+        attempts = 0
         for vid_id, vid_url, title in ordered_candidates:
-            if len(downloaded) >= max(1, count):
+            if len(downloaded) >= max(1, count) or (attempts >= 5 and len(landscape_fallbacks) >= max(1, count)):
                 break
+            attempts += 1
             target = target_dir / f"{prefix}_{vid_id}.mp4"
             if target.is_file() and target.stat().st_size > 10_000:
                 vw, vh = _probe_video_size(target)
@@ -550,20 +560,25 @@ def batch_research_background_videos(
                 with yt_dlp.YoutubeDL(dl_opts) as dl_ydl:
                     dl_ydl.download([vid_url])
                 if target.is_file() and target.stat().st_size > 10_000:
+                    trim_black_edges_inplace(target)
                     vw, vh = _probe_video_size(target)
-                    if vw > vh > 0 and "/shorts/" not in vid_url:
-                        # Avoid filling cache with blurry zoomed 16:9 landscape videos
-                        target.unlink(missing_ok=True)
-                        continue
                     if vh > vw > 0:
                         downloaded.append(target)
                         print_substep(f"Đã tải clip dọc 9:16: {target.name} ({vw}x{vh}, {title[:42]})", style="green")
-                    else:
+                    elif vw >= 720 and vh >= 720:
                         landscape_fallbacks.append(target)
+                    else:
+                        target.unlink(missing_ok=True)
             except Exception:
                 target.unlink(missing_ok=True)
         if not downloaded and landscape_fallbacks:
-            downloaded.extend(landscape_fallbacks[: max(1, count)])
+            kept = landscape_fallbacks[: max(1, count)]
+            for extra in landscape_fallbacks[max(1, count) :]:
+                extra.unlink(missing_ok=True)
+            downloaded.extend(kept)
+        else:
+            for extra in landscape_fallbacks:
+                extra.unlink(missing_ok=True)
     except Exception as exc:
         print_substep(f"Research video nền lỗi ({exc}).", style="yellow")
 
@@ -625,6 +640,64 @@ def _probe_video_size(video_path: Path) -> Tuple[int, int]:
         return 0, 0
 
 
+def trim_black_edges_inplace(video_path: Path) -> Path:
+    """Detect and trim leading/trailing black frames from a downloaded background clip."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin or not video_path.is_file():
+        return video_path
+    total_dur = probe_duration(video_path)
+    if total_dur < 3.0:
+        return video_path
+
+    res = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-hide_banner",
+            "-i",
+            str(video_path),
+            "-vf",
+            "blackdetect=d=0.4:pix_th=0.10",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    trim_start = 0.0
+    trim_end = total_dur
+    for m in re.finditer(r"black_start:([0-9.]+)\s+black_end:([0-9.]+)", res.stderr or ""):
+        b_start, b_end = float(m.group(1)), float(m.group(2))
+        if b_start <= 0.2 and b_end < total_dur - 1.5:
+            trim_start = max(trim_start, b_end + 0.12)
+        elif b_end >= total_dur - 0.35 and b_start > 1.5:
+            trim_end = min(trim_end, b_start - 0.12)
+
+    if trim_start <= 0.0 and trim_end >= total_dur - 0.1:
+        return video_path
+    if trim_end - trim_start < 2.0:
+        return video_path
+
+    tmp_out = video_path.with_name(f".trim_{video_path.name}")
+    cmd = [ffmpeg_bin, "-y"]
+    if trim_start > 0.0:
+        cmd.extend(["-ss", f"{trim_start:.2f}"])
+    cmd.extend(["-i", str(video_path)])
+    if trim_end < total_dur - 0.1:
+        cmd.extend(["-t", f"{max(1.5, trim_end - trim_start):.2f}"])
+    cmd.extend(["-c", "copy", str(tmp_out)])
+    trim_res = subprocess.run(cmd, capture_output=True, text=True)
+    if trim_res.returncode == 0 and tmp_out.is_file() and tmp_out.stat().st_size > 10_000:
+        tmp_out.replace(video_path)
+        print_substep(
+            f"✂️ Đã cắt bỏ đoạn đen thừa ở {video_path.name} ({trim_start:.1f}s -> {trim_end:.1f}s)",
+            style="green",
+        )
+    else:
+        tmp_out.unlink(missing_ok=True)
+    return video_path
+
+
 def _choose_preferred_video(candidates: List[Path]) -> Optional[Path]:
     """Prefer vertical 9:16 background videos (height > width) when available."""
     if not candidates:
@@ -637,8 +710,14 @@ def _choose_preferred_video(candidates: List[Path]) -> Optional[Path]:
     return random.choice(vertical or candidates)
 
 
-def resolve_background_video(bg_video: Optional[str], preset: str = "") -> Optional[Path]:
-    """Locate a local background video, download a pasted URL, or auto-fetch/download a preset via yt-dlp."""
+def resolve_background_video(
+    bg_video: Optional[str],
+    preset: str = "",
+    threads_obj: Optional[Dict[str, Any]] = None,
+    topic_hint: str = "",
+    director_prompt: str = "",
+) -> Optional[Path]:
+    """Locate a local background video, download a pasted URL, or auto-fetch/download by mood or preset."""
     bg_str = (bg_video or "").strip()
     if bg_str.startswith(("http://", "https://")):
         downloaded = download_video_from_url(bg_str)
@@ -650,6 +729,24 @@ def resolve_background_video(bg_video: Optional[str], preset: str = "") -> Optio
         return local
 
     bg_dir = Path("assets/backgrounds/video")
+    if preset == "auto-director" or director_prompt.strip():
+        plan = build_video_edit_plan(
+            threads_obj=threads_obj,
+            topic_hint=topic_hint,
+            director_prompt=director_prompt,
+        )
+        director_key = f"director:{plan.mood_key}"
+        print_substep(
+            f"🎬 Video Director Agent đang chọn/săn clip nền hợp chủ đề '{plan.mood_key}'...",
+            style="cyan",
+        )
+        # Reuse cached themed clip immediately if at least 1 exists, else fetch 1 cleanly
+        fetched = auto_fetch_background_video(director_key, bg_dir=bg_dir, max_cache=1)
+        if fetched:
+            return fetched
+        if preset == "auto-director":
+            preset = ""
+
     if not preset:
         candidates = [f for f in bg_dir.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXTS] if bg_dir.is_dir() else []
         return _choose_preferred_video(candidates)
@@ -904,12 +1001,16 @@ def render_threads_video(
         card_idx = input_idx
         input_idx += 1
 
+        fade_out_t = max(start_t, end_t - 0.15)
         filter_parts.append(
-            f"[{card_idx}:v]scale={scaled_w}:{scaled_h}:flags=lanczos,setsar=1[card{seg_idx}]"
+            f"[{card_idx}:v]scale={scaled_w}:{scaled_h}:flags=lanczos,format=yuva420p,"
+            f"fade=t=in:st={start_t:.3f}:d=0.22:alpha=1,"
+            f"fade=t=out:st={fade_out_t:.3f}:d=0.15:alpha=1,setsar=1[card{seg_idx}]"
         )
+        slide_y = f"if(lt(t-{start_t:.3f},0.28),{card_y}+26*(1-(t-{start_t:.3f})/0.28),{card_y})"
         out_label = f"[v{seg_idx}]"
         filter_parts.append(
-            f"{current_v}[card{seg_idx}]overlay=x={card_x}:y={card_y}:"
+            f"{current_v}[card{seg_idx}]overlay=x={card_x}:y='{slide_y}':"
             f"enable='between(t,{start_t:.3f},{end_t:.3f})'{out_label}"
         )
         current_v = out_label
@@ -1013,3 +1114,200 @@ def render_threads_video(
 
     print_substep(f"Done! Video saved to: {final_path}", style="bold green")
     return final_path
+
+
+def create_preview_thread_card(
+    out_path: Path,
+    title_text: str,
+    author: str = "threads.director",
+    theme: str = "light",
+) -> Path:
+    """Create a realistic crisp Threads preview card PNG for the 5-second Director preview video."""
+    import textwrap
+    from PIL import ImageFont
+
+    is_dark = (theme or "").strip().lower() == "dark"
+    bg_color = (24, 24, 27, 245) if is_dark else (255, 255, 255, 248)
+    fg_color = (244, 244, 245, 255) if is_dark else (18, 18, 22, 255)
+    muted_color = (161, 161, 170, 255) if is_dark else (110, 118, 129, 255)
+    accent_color = (59, 130, 246, 255)
+
+    w = 900
+    pad = 42
+    try:
+        font_body = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial.ttf", 34)
+        font_hdr = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 30)
+    except Exception:
+        font_body = ImageFont.load_default()
+        font_hdr = ImageFont.load_default()
+
+    wrapped = textwrap.wrap(title_text.strip(), width=38) or [""]
+    line_h = 46
+    h = pad * 2 + 64 + len(wrapped) * line_h + 26
+
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle([(0, 0), (w - 1, h - 1)], radius=28, fill=bg_color)
+    draw.ellipse([(pad, pad), (pad + 46, pad + 46)], fill=accent_color)
+    draw.text((pad + 62, pad + 8), f"@{author}", fill=fg_color, font=font_hdr)
+    draw.text((w - pad - 150, pad + 10), "Preview", fill=muted_color, font=font_hdr)
+
+    y = pad + 72
+    for line in wrapped:
+        draw.text((pad, y), line, fill=fg_color, font=font_body)
+        y += line_h
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out_path, "PNG")
+    return out_path
+
+
+def remix_rendered_video(
+    video_path: Path,
+    bg_video: Optional[str] = None,
+    bg_video_preset: str = "",
+    bg_audio: Optional[str] = None,
+    bg_audio_preset: str = "auto",
+    bg_volume: float = 0.22,
+    director_prompt: str = "",
+    layout: str = "overlay",
+    change_video: bool = False,
+    change_audio: bool = True,
+) -> Path:
+    """Fast-swap music (-c:v copy in ~1s) and/or background video on an already rendered MP4 using cached temp assets."""
+    if not video_path.is_file():
+        raise FileNotFoundError(f"Không tìm thấy video: {video_path}")
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise RuntimeError("ffmpeg not found in PATH.")
+
+    temp_dir = Path("assets/temp") / video_path.stem
+    voice_all = temp_dir / "voice_all.mp3"
+    if not voice_all.is_file():
+        raise RuntimeError(
+            "Video này không còn thư mục giọng gốc trong assets/temp/ nên cần dựng lại từ link Threads."
+        )
+
+    data_file = temp_dir / "threads_data.json"
+    threads_obj: Dict[str, Any] = (
+        json.loads(data_file.read_text(encoding="utf-8"))
+        if data_file.is_file()
+        else {"thread_id": video_path.stem, "thread_title": director_prompt, "comments": []}
+    )
+    total_duration = probe_duration(voice_all)
+    if total_duration <= 0.5:
+        total_duration = probe_duration(video_path)
+
+    resolved_audio: Optional[Path] = None
+    if change_audio:
+        if bg_volume > 0 and (bg_audio or bg_audio_preset):
+            resolved_audio = resolve_background_audio(
+                bg_audio or None,
+                preset=bg_audio_preset,
+                threads_obj=threads_obj,
+                director_prompt=director_prompt,
+            )
+    else:
+        existing_bgm = temp_dir / "edited_bgm.wav"
+        if existing_bgm.is_file():
+            resolved_audio = existing_bgm
+
+    # Fast path: ONLY swapping audio -> copy video stream directly (~1s)
+    if not change_video:
+        plan = build_video_edit_plan(threads_obj=threads_obj, director_prompt=director_prompt)
+        tmp_out = video_path.with_name(f".remix_{video_path.name}")
+        if resolved_audio and resolved_audio.is_file() and bg_volume > 0:
+            mastered_bgm = edit_background_music(
+                source_audio=resolved_audio,
+                out_path=temp_dir / "edited_bgm.wav",
+                total_duration=total_duration,
+                plan=plan.music_plan,
+                bg_volume=bg_volume,
+                voice_path=voice_all,
+            )
+            cmd = [
+                ffmpeg_bin, "-y",
+                "-i", str(video_path),
+                "-i", str(voice_all),
+                "-i", str(mastered_bgm),
+                "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=first:normalize=0[aout]",
+                "-map", "0:v:0",
+                "-map", "[aout]",
+                "-c:v", "copy",
+                "-c:a", "aac", "-b:a", "192k",
+                "-movflags", "+faststart",
+                str(tmp_out),
+            ]
+        else:
+            cmd = [
+                ffmpeg_bin, "-y",
+                "-i", str(video_path),
+                "-i", str(voice_all),
+                "-map", "0:v:0",
+                "-map", "1:a:0",
+                "-c:v", "copy",
+                "-c:a", "aac", "-b:a", "192k",
+                "-movflags", "+faststart",
+                str(tmp_out),
+            ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0 or not tmp_out.is_file():
+            tmp_out.unlink(missing_ok=True)
+            raise RuntimeError(f"Remix audio thất bại: {res.stderr[-400:]}")
+        tmp_out.replace(video_path)
+        return video_path
+
+    # Full visual remix using cached PNGs + voice_all.mp3 (0s browser, 0s TTS)
+    mp3_dir = temp_dir / "mp3"
+    png_dir = temp_dir / "png"
+    silence_dur = probe_duration(mp3_dir / "silence.mp3") if (mp3_dir / "silence.mp3").is_file() else 0.0
+    segments: List[Tuple[Path, float, float]] = []
+    cur_t = 0.0
+    candidates: List[Tuple[Path, Path]] = [(mp3_dir / "title.mp3", png_dir / "title.png")]
+    idx = 0
+    while (mp3_dir / f"comment_{idx}.mp3").is_file():
+        c_png = png_dir / f"comment_{idx}.png"
+        if c_png.is_file():
+            candidates.append((mp3_dir / f"comment_{idx}.mp3", c_png))
+        idx += 1
+
+    for clip_mp3, clip_png in candidates:
+        if not clip_mp3.is_file() or not clip_png.is_file():
+            continue
+        d = probe_duration(clip_mp3)
+        end_t = min(total_duration, cur_t + d + silence_dur)
+        segments.append((clip_png, cur_t, end_t))
+        cur_t = end_t
+    if segments:
+        last_png, last_start, _ = segments[-1]
+        segments[-1] = (last_png, last_start, total_duration)
+    else:
+        fallback_png = png_dir / "title.png"
+        if not fallback_png.is_file():
+            raise RuntimeError("Thiếu ảnh card PNG trong assets/temp/ để đổi video nền.")
+        segments = [(fallback_png, 0.0, total_duration)]
+
+    new_bg_video = resolve_background_video(
+        bg_video or None,
+        preset=bg_video_preset,
+        threads_obj=threads_obj,
+        director_prompt=director_prompt,
+    )
+    tmp_out = video_path.with_name(f".remix_{video_path.name}")
+    render_threads_video(
+        threads_obj=threads_obj,
+        segments=segments,
+        voice_path=voice_all,
+        total_duration=total_duration,
+        temp_dir=temp_dir,
+        output_path=tmp_out,
+        bg_video_path=new_bg_video,
+        bg_audio_path=resolved_audio,
+        bg_audio_volume=bg_volume,
+        layout=layout,
+        director_prompt=director_prompt,
+    )
+    if tmp_out.is_file():
+        tmp_out.replace(video_path)
+    return video_path

@@ -368,7 +368,13 @@ def _process_single_thread(
         director_prompt=getattr(args, "director_prompt", "") or "",
     )
 
-    bg_video_path = resolve_background_video(args.bg_video, preset=args.bg_video_preset)
+    bg_video_path = resolve_background_video(
+        args.bg_video,
+        preset=args.bg_video_preset,
+        threads_obj=threads_obj,
+        topic_hint=getattr(args, "topic", "") or "",
+        director_prompt=getattr(args, "director_prompt", "") or "",
+    )
     bg_audio_path = resolve_background_audio(
         args.bg_audio,
         preset=args.bg_audio_preset,

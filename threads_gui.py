@@ -26,8 +26,11 @@ from video_creation.threads_video import (
     _synthesize_text,
     auto_fetch_background_video,
     batch_research_background_videos,
+    create_preview_thread_card,
     download_video_from_url,
     probe_duration,
+    remix_rendered_video,
+    render_threads_video,
     resolve_background_audio,
     resolve_background_video,
 )
@@ -42,6 +45,7 @@ BG_AUDIO_DIR = ROOT_DIR / "assets" / "backgrounds" / "audio"
 BG_VIDEO_DIR = ROOT_DIR / "assets" / "backgrounds" / "video"
 PREVIEW_AUDIO_PATH = ROOT_DIR / "assets" / "temp" / "_preview_voice.mp3"
 DIRECTOR_PREVIEW_AUDIO_PATH = ROOT_DIR / "assets" / "temp" / "_director_preview.mp3"
+DIRECTOR_PREVIEW_VIDEO_PATH = ROOT_DIR / "assets" / "temp" / "_director_preview.mp4"
 
 HOST = "127.0.0.1"
 PORT = 4500
@@ -249,6 +253,7 @@ def _list_videos() -> List[Dict[str, Any]]:
                 "size_mb": round(stat.st_size / (1024 * 1024), 2),
                 "mtime": int(stat.st_mtime),
                 "url": f"/videos/{urllib.parse.quote(p.name)}",
+                "has_remix": (ROOT_DIR / "assets" / "temp" / p.stem / "voice_all.mp3").is_file(),
             }
         )
     return videos
@@ -670,6 +675,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <div style="display:flex; gap:6px;">
             <select id="v_bg_video_preset">
               <option value="">-- Tự chọn file có sẵn / không preset --</option>
+              <option value="auto-director">🎬 Tự tìm video theo chủ đề Agent</option>
               <option value="auto-cooking">🍳 Nấu ăn ASMR (tự tìm nhiều clip)</option>
               <option value="auto-cafe">☕ Pha chế / Cafe chill (tự tìm)</option>
               <option value="auto-satisfying">🧼 Cắt ghép / ASMR (tự tìm)</option>
@@ -713,8 +719,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <button id="btnDirectorPreview" type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="runDirectorPreview()">🎬 Agent edit thử</button>
       </div>
       <div id="v_director_result" style="display:none; margin-top:8px; padding:10px; border-radius:8px; background:#0b1220; border:1px solid var(--border); font-size:12px;">
-        <div id="v_director_summary" style="line-height:1.5; margin-bottom:6px;"></div>
-        <audio id="v_director_player" controls style="width:100%; height:34px;"></audio>
+        <div id="v_director_summary" style="line-height:1.5; margin-bottom:8px;"></div>
+        <video id="v_director_player" controls playsinline style="width:100%; max-height:360px; border-radius:8px; background:#000;"></video>
       </div>
 
       <div class="row">
@@ -1056,6 +1062,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
         director_prompt: document.getElementById('v_director_prompt').value.trim(),
         speed: Number(document.getElementById('v_speed').value || 1.15),
         bg_volume: Number(document.getElementById('v_bg_volume').value || 0.22),
+        bg_video: document.getElementById('v_bg_video').value.trim(),
+        bg_video_preset: document.getElementById('v_bg_video_preset').value,
       };
       const res = await api('/api/director-preview', 'POST', payload);
       if (!res.ok) {
@@ -1065,8 +1073,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const p = res.plan;
       summaryEl.innerHTML =
         `<div>🎙️ <strong>Giọng:</strong> ${escHtml(p.voice_name)} (${escHtml(p.voice_reason)})</div>` +
-        `<div>🎶 <strong>Nhạc + Master:</strong> ${escHtml(p.music.label)} — file <code>${escHtml(res.track_name || '')}</code> (Auto-Ducking x${p.music.duck_ratio}, Fade ${p.music.fade_in}s/${p.music.fade_out}s)</div>` +
-        `<div>🎨 <strong>Visual Video:</strong> ${escHtml(p.visual.style_label)}</div>`;
+        `<div>🎬 <strong>Video nền:</strong> <code>${escHtml(res.video_name || 'Canvas')}</code> • ${escHtml(p.visual.style_label)}</div>` +
+        `<div>🎶 <strong>Nhạc + Master:</strong> ${escHtml(p.music.label)} — <code>${escHtml(res.track_name || '')}</code> (Auto-Ducking x${p.music.duck_ratio}, Fade ${p.music.fade_in}s/${p.music.fade_out}s)</div>`;
       player.src = res.preview_url;
       box.style.display = 'block';
       player.play().catch(() => {});
@@ -1487,6 +1495,72 @@ HTML_PAGE = r"""<!DOCTYPE html>
     prevVideoCount = (typeof st.video_count === 'number') ? st.video_count : prevVideoCount;
   }
 
+  function _remixAudioOptsHtml() {
+    const opts = [
+      { value: 'keep', label: '-- Giữ nguyên nhạc hiện tại --' },
+      { value: 'preset:auto', label: '✨ Tự động theo chủ đề (Piano buồn / Lofi chill)' },
+      { value: 'none', label: '🔇 Tắt nhạc nền (chỉ giữ giọng)' },
+    ];
+    for (const af of (localMedia.audio_files || [])) {
+      opts.push({ value: 'file:' + af.path, label: '🎵 ' + af.name });
+    }
+    for (const p of (localMedia.audio_presets || ['sad-piano', 'lofi'])) {
+      opts.push({ value: 'preset:' + p, label: '☁️ Preset: ' + p });
+    }
+    return opts.map(o => `<option value="${escHtml(o.value)}">${escHtml(o.label)}</option>`).join('');
+  }
+
+  function _remixVideoOptsHtml() {
+    const opts = [
+      { value: 'keep', label: '-- Giữ nguyên video nền hiện tại (~1 giây) --' },
+      { value: 'preset:auto-director', label: '🎬 Tự tìm clip nền mới theo chủ đề Agent' },
+      { value: 'preset:auto-cooking', label: '🍳 Nấu ăn ASMR' },
+      { value: 'preset:auto-cafe', label: '☕ Pha chế / Cafe chill' },
+    ];
+    for (const vf of (localMedia.video_files || [])) {
+      opts.push({ value: 'file:' + vf.path, label: '🎬 ' + vf.name });
+    }
+    return opts.map(o => `<option value="${escHtml(o.value)}">${escHtml(o.label)}</option>`).join('');
+  }
+
+  function toggleRemixBox(safeId) {
+    const box = document.getElementById('remix_' + safeId);
+    if (!box) return;
+    box.style.display = (box.style.display === 'none' || !box.style.display) ? 'block' : 'none';
+  }
+
+  async function applyRemix(videoName, safeId) {
+    const btn = document.getElementById('remix_btn_' + safeId);
+    const audVal = document.getElementById('remix_aud_' + safeId).value;
+    const vidVal = document.getElementById('remix_vid_' + safeId).value;
+    const promptVal = document.getElementById('remix_prompt_' + safeId).value.trim();
+    const volVal = Number(document.getElementById('remix_vol_' + safeId).value || 0.22);
+    if (audVal === 'keep' && vidVal === 'keep') {
+      alert('Bạn hãy chọn ít nhất 1 thứ muốn đổi (Nhạc nền hoặc Video nền).');
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = (vidVal === 'keep') ? '⚡ Đang thay nhạc (~1s)...' : '⏳ Đang ghép nền mới (~5s)...';
+    try {
+      const res = await api('/api/videos/remix', 'POST', {
+        name: videoName,
+        audio_choice: audVal,
+        video_choice: vidVal,
+        director_prompt: promptVal,
+        bg_volume: volVal,
+        layout: document.getElementById('v_layout').value || 'overlay',
+      });
+      if (!res.ok) {
+        alert(res.error || 'Đổi nền/nhạc thất bại');
+        return;
+      }
+      await loadVideos();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '⚡ Áp dụng đổi ngay';
+    }
+  }
+
   async function loadVideos() {
     const data = await api('/api/videos');
     const list = document.getElementById('videoList');
@@ -1495,15 +1569,45 @@ HTML_PAGE = r"""<!DOCTYPE html>
       list.innerHTML = '<div style="color:var(--muted);font-size:13px;">Chưa có video nào trong results/threads/</div>';
       return;
     }
-    list.innerHTML = data.videos.map(v => `
+    const bust = Date.now();
+    list.innerHTML = data.videos.map((v, idx) => {
+      const sid = 'v_' + idx;
+      return `
       <div class="video-item">
         <div class="video-meta">
-          <span><strong>${v.name}</strong> (${v.size_mb} MB)</span>
-          <a class="dl" href="${v.url}" download="${v.name}">⬇ Tải về</a>
+          <span><strong>${escHtml(v.name)}</strong> (${v.size_mb} MB)</span>
+          <div style="display:flex; gap:10px; align-items:center;">
+            ${v.has_remix ? `<button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="toggleRemixBox('${sid}')">🎨 Đổi nền / Nhạc</button>` : ''}
+            <a class="dl" href="${v.url}" download="${escHtml(v.name)}">⬇ Tải về</a>
+          </div>
         </div>
-        <video controls preload="metadata" src="${v.url}"></video>
-      </div>
-    `).join('');
+        ${v.has_remix ? `
+        <div id="remix_${sid}" style="display:none; padding:8px; margin-bottom:8px; border-radius:6px; background:#0b1220; border:1px solid var(--border); font-size:12px;">
+          <div class="row" style="margin-top:0;">
+            <div>
+              <label style="margin-top:0;">Đổi nhạc nền</label>
+              <select id="remix_aud_${sid}">${_remixAudioOptsHtml()}</select>
+            </div>
+            <div>
+              <label style="margin-top:0;">Đổi video nền</label>
+              <select id="remix_vid_${sid}">${_remixVideoOptsHtml()}</select>
+            </div>
+          </div>
+          <div class="row" style="margin-top:6px;">
+            <div>
+              <label style="margin-top:0;">Chủ đề Agent (tuỳ chọn)</label>
+              <input id="remix_prompt_${sid}" type="text" placeholder="vd: tâm sự piano buồn / gen z lofi" />
+            </div>
+            <div>
+              <label style="margin-top:0;">Âm lượng nhạc</label>
+              <input id="remix_vol_${sid}" type="number" step="0.02" min="0" max="1" value="0.22" />
+            </div>
+          </div>
+          <button id="remix_btn_${sid}" type="button" class="btn btn-primary" style="margin-top:8px; padding:6px 10px; font-size:12px;" onclick="applyRemix('${escHtml(v.name)}', '${sid}')">⚡ Áp dụng đổi ngay</button>
+        </div>` : ''}
+        <video controls preload="metadata" src="${v.url}?t=${bust}"></video>
+      </div>`;
+    }).join('');
   }
 
   function refreshAll() {
@@ -1622,6 +1726,12 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
             self._serve_file_with_range(DIRECTOR_PREVIEW_AUDIO_PATH, "audio/mpeg")
+            return
+        if parsed.path == "/director-preview.mp4":
+            if not DIRECTOR_PREVIEW_VIDEO_PATH.is_file():
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self._serve_file_with_range(DIRECTOR_PREVIEW_VIDEO_PATH, "video/mp4")
             return
         if parsed.path.startswith("/media/audio/"):
             filename = Path(urllib.parse.unquote(parsed.path[len("/media/audio/"):])).name
@@ -1768,7 +1878,6 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             speed = float(data.get("speed", 1.15))
             bg_vol = float(data.get("bg_volume", 0.22))
             try:
-                import shutil
                 import time
 
                 plan = build_video_edit_plan(
@@ -1776,9 +1885,11 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     director_prompt=prompt,
                     speed=speed,
                 )
-                sample_voice = ROOT_DIR / "assets" / "temp" / "_director_voice.mp3"
-                sample_bgm = ROOT_DIR / "assets" / "temp" / "_director_bgm.wav"
-                DIRECTOR_PREVIEW_AUDIO_PATH.parent.mkdir(parents=True, exist_ok=True)
+                prev_dir = ROOT_DIR / "assets" / "temp" / "_director_preview"
+                prev_dir.mkdir(parents=True, exist_ok=True)
+                sample_voice = prev_dir / "voice_sample.mp3"
+                sample_card = prev_dir / "card_sample.png"
+
                 sample_text = (
                     "Đôi khi giữa bộn bề công việc, thứ ta cần chỉ là một khoảng lặng nhẹ nhàng để thở và tiếp tục."
                     if plan.mood_key != "lofi_chill"
@@ -1791,43 +1902,86 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     voice=plan.voice_name,
                     speed=speed,
                 )
-                dur = max(6.0, probe_duration(sample_voice) + 1.5)
+                dur = max(4.5, probe_duration(sample_voice) + 0.5)
+                create_preview_thread_card(
+                    sample_card,
+                    title_text=f"[{prompt}] — {sample_text}",
+                    author="threads.director",
+                    theme=plan.visual_style.suggested_card_theme,
+                )
                 track = (
                     research_track_for_plan(plan.music_plan, bg_dir=BG_AUDIO_DIR, allow_download=True)
                     or resolve_background_audio(None, preset=plan.music_plan.preset_key, director_prompt=prompt)
                 )
-                if track and track.is_file():
-                    edit_background_music(
-                        source_audio=track,
-                        out_path=sample_bgm,
-                        total_duration=dur,
-                        plan=plan.music_plan,
-                        bg_volume=bg_vol,
-                        voice_path=sample_voice,
-                    )
-                    ffmpeg_bin = shutil.which("ffmpeg")
-                    if ffmpeg_bin:
-                        subprocess.run(
-                            [
-                                ffmpeg_bin, "-y",
-                                "-i", str(sample_voice),
-                                "-i", str(sample_bgm),
-                                "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=longest:normalize=0[out]",
-                                "-map", "[out]",
-                                "-c:a", "libmp3lame", "-q:a", "3",
-                                str(DIRECTOR_PREVIEW_AUDIO_PATH),
-                            ],
-                            check=True,
-                            capture_output=True,
-                        )
-                else:
-                    shutil.copyfile(sample_voice, DIRECTOR_PREVIEW_AUDIO_PATH)
+                bg_vid = resolve_background_video(
+                    str(data.get("bg_video", "")).strip() or None,
+                    preset=str(data.get("bg_video_preset", "")).strip() or "auto-director",
+                    threads_obj={"thread_title": prompt},
+                    director_prompt=prompt,
+                )
+                render_threads_video(
+                    threads_obj={"thread_id": "_director_preview", "thread_title": prompt},
+                    segments=[(sample_card, 0.0, dur)],
+                    voice_path=sample_voice,
+                    total_duration=dur,
+                    temp_dir=prev_dir,
+                    output_path=DIRECTOR_PREVIEW_VIDEO_PATH,
+                    bg_video_path=bg_vid,
+                    bg_audio_path=track,
+                    bg_audio_volume=bg_vol,
+                    width=720,
+                    height=1280,
+                    layout="overlay",
+                    director_prompt=prompt,
+                )
                 self._send_json({
                     "ok": True,
                     "plan": plan.to_dict(),
                     "track_name": track.name if track else "",
-                    "preview_url": f"/director-preview.mp3?t={int(time.time() * 1000)}",
+                    "video_name": bg_vid.name if bg_vid else "Canvas",
+                    "preview_url": f"/director-preview.mp4?t={int(time.time() * 1000)}",
                 })
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/videos/remix":
+            data = self._read_json_body()
+            video_name = Path(str(data.get("name", ""))).name
+            target_mp4 = (RESULTS_DIR / video_name).resolve()
+            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+                self._send_json({"ok": False, "error": "Không tìm thấy file video cần chỉnh."}, status=404)
+                return
+            aud_choice = str(data.get("audio_choice", "keep")).strip()
+            vid_choice = str(data.get("video_choice", "keep")).strip()
+            prompt = str(data.get("director_prompt", "")).strip()
+            bg_vol = float(data.get("bg_volume", 0.22))
+            layout = str(data.get("layout", "overlay") or "overlay")
+
+            change_audio = aud_choice != "keep"
+            bg_audio = aud_choice[5:] if aud_choice.startswith("file:") else None
+            bg_audio_preset = aud_choice[7:] if aud_choice.startswith("preset:") else ("" if aud_choice == "none" else "auto")
+            if aud_choice == "none":
+                bg_vol = 0.0
+
+            change_video = vid_choice != "keep"
+            bg_video = vid_choice[5:] if vid_choice.startswith("file:") else None
+            bg_video_preset = vid_choice[7:] if vid_choice.startswith("preset:") else ""
+
+            try:
+                remix_rendered_video(
+                    video_path=target_mp4,
+                    bg_video=bg_video,
+                    bg_video_preset=bg_video_preset,
+                    bg_audio=bg_audio,
+                    bg_audio_preset=bg_audio_preset,
+                    bg_volume=bg_vol,
+                    director_prompt=prompt,
+                    layout=layout,
+                    change_video=change_video,
+                    change_audio=change_audio,
+                )
+                self._send_json({"ok": True, "name": video_name})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
