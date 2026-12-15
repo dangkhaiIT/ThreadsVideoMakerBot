@@ -241,6 +241,8 @@ class TelegramBotClient:
         video_path: Path,
         caption: str = "",
         supports_streaming: bool = True,
+        width: int = 1080,
+        height: int = 1920,
     ) -> Dict[str, Any]:
         size_mb = video_path.stat().st_size / (1024 * 1024)
         if size_mb > 49.5:
@@ -248,14 +250,51 @@ class TelegramBotClient:
                 f"Video {video_path.name} nặng {size_mb:.1f} MB (vượt mức 50 MB của Telegram Bot). "
                 f"Video vẫn được lưu tại {video_path}."
             )
+        vid_w, vid_h, vid_dur = width, height, 0
+        try:
+            import shutil
+            import subprocess
+
+            ffprobe_bin = shutil.which("ffprobe")
+            if ffprobe_bin:
+                out = subprocess.check_output(
+                    [
+                        ffprobe_bin,
+                        "-v",
+                        "error",
+                        "-select_streams",
+                        "v:0",
+                        "-show_entries",
+                        "stream=width,height,duration",
+                        "-of",
+                        "csv=p=0:s=x",
+                        str(video_path),
+                    ],
+                    text=True,
+                ).strip()
+                parts = out.splitlines()[0].split("x")
+                if len(parts) >= 2:
+                    vid_w = int(float(parts[0]))
+                    vid_h = int(float(parts[1]))
+                if len(parts) >= 3 and parts[2] not in ("N/A", ""):
+                    vid_dur = max(1, int(round(float(parts[2]))))
+        except Exception:
+            pass
+
+        payload: Dict[str, Any] = {
+            "chat_id": str(chat_id),
+            "caption": caption[:1024],
+            "supports_streaming": "true" if supports_streaming else "false",
+            "width": str(vid_w),
+            "height": str(vid_h),
+        }
+        if vid_dur > 0:
+            payload["duration"] = str(vid_dur)
+
         with video_path.open("rb") as fh:
             return self._post(
                 "sendVideo",
-                data={
-                    "chat_id": str(chat_id),
-                    "caption": caption[:1024],
-                    "supports_streaming": "true" if supports_streaming else "false",
-                },
+                data=payload,
                 files={"video": (video_path.name, fh, "video/mp4")},
             )
 

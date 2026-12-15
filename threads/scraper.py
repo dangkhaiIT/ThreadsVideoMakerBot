@@ -358,14 +358,42 @@ def _round_card_corners(image_path: Path, radius: int = 24) -> None:
         rgba.save(image_path)
 
 
+def _reveal_card_hidden_media(locator: Any, page: Page) -> None:
+    """Click Threads sensitive/spoiler overlay buttons (e.g. 'Tiết lộ nội dung', 'Show content') before capture."""
+    try:
+        clicked = locator.evaluate(
+            """
+            (card) => {
+                let count = 0;
+                const revealRe = /^(?:Tiết lộ nội dung|Hiển thị nội dung|Xem nội dung|Xem ảnh|Hiển thị ảnh|Show content|Reveal content|See photo|View content|Show media)$/i;
+                for (const btn of card.querySelectorAll('button, div[role="button"], span[role="button"]')) {
+                    if (btn.closest('a[href*="/post/"]')) continue;
+                    const txt = (btn.innerText || '').trim();
+                    const aria = (btn.getAttribute('aria-label') || '').trim();
+                    if (revealRe.test(txt) || revealRe.test(aria)) {
+                        btn.click();
+                        count += 1;
+                    }
+                }
+                return count;
+            }
+            """
+        )
+        if clicked:
+            page.wait_for_timeout(550)
+    except Exception:
+        pass
+
+
 def _capture_card_screenshot(locator: Any, output_path: Path, page: Page) -> None:
-    """Center a card in viewport, wait for its media images, hide sticky overlays, and screenshot."""
+    """Center a card in viewport, reveal hidden media if gated, wait for images, hide sticky overlays, and screenshot."""
     locator.evaluate("el => el.scrollIntoView({ block: 'center', inline: 'nearest' })")
+    _reveal_card_hidden_media(locator, page)
     locator.evaluate(
         """
         async (card) => {
             const imgs = Array.from(card.querySelectorAll('img'));
-            await Promise.all(imgs.map(img => img.complete ? null : new Promise(r => {
+            await Promise.all(imgs.map(img => (img.complete && img.naturalWidth > 0) ? null : new Promise(r => {
                 img.addEventListener('load', r, {once: true});
                 img.addEventListener('error', r, {once: true});
                 setTimeout(r, 4000);
@@ -373,7 +401,7 @@ def _capture_card_screenshot(locator: Any, output_path: Path, page: Page) -> Non
         }
         """
     )
-    page.wait_for_timeout(220)
+    page.wait_for_timeout(250)
     _dismiss_popups(page)
     locator.screenshot(path=str(output_path))
     _round_card_corners(output_path, radius=24)

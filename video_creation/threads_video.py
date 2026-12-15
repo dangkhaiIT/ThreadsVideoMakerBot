@@ -466,13 +466,24 @@ def batch_research_background_videos(
                     seen_ids.add(vid_id)
                     candidates.append((vid_id, vid_url, title))
 
-        random.shuffle(candidates)
-        for vid_id, vid_url, title in candidates:
+        # Prioritize native YouTube /shorts/ (vertical 9:16) over horizontal /watch?v= videos
+        vertical_cands = [c for c in candidates if "/shorts/" in c[1]]
+        other_cands = [c for c in candidates if "/shorts/" not in c[1]]
+        random.shuffle(vertical_cands)
+        random.shuffle(other_cands)
+        ordered_candidates = [*vertical_cands, *other_cands]
+
+        landscape_fallbacks: List[Path] = []
+        for vid_id, vid_url, title in ordered_candidates:
             if len(downloaded) >= max(1, count):
                 break
             target = target_dir / f"{prefix}_{vid_id}.mp4"
             if target.is_file() and target.stat().st_size > 10_000:
-                downloaded.append(target)
+                vw, vh = _probe_video_size(target)
+                if vh > vw > 0:
+                    downloaded.append(target)
+                else:
+                    landscape_fallbacks.append(target)
                 continue
             dl_opts = {
                 "format": "bestvideo[width<=1080][height<=1920][ext=mp4]/best[width<=1080][height<=1920][ext=mp4]/best[ext=mp4]",
@@ -486,10 +497,20 @@ def batch_research_background_videos(
                 with yt_dlp.YoutubeDL(dl_opts) as dl_ydl:
                     dl_ydl.download([vid_url])
                 if target.is_file() and target.stat().st_size > 10_000:
-                    downloaded.append(target)
-                    print_substep(f"Đã tải clip nền: {target.name} ({title[:48]})", style="green")
+                    vw, vh = _probe_video_size(target)
+                    if vw > vh > 0 and "/shorts/" not in vid_url:
+                        # Avoid filling cache with blurry zoomed 16:9 landscape videos
+                        target.unlink(missing_ok=True)
+                        continue
+                    if vh > vw > 0:
+                        downloaded.append(target)
+                        print_substep(f"Đã tải clip dọc 9:16: {target.name} ({vw}x{vh}, {title[:42]})", style="green")
+                    else:
+                        landscape_fallbacks.append(target)
             except Exception:
                 target.unlink(missing_ok=True)
+        if not downloaded and landscape_fallbacks:
+            downloaded.extend(landscape_fallbacks[: max(1, count)])
     except Exception as exc:
         print_substep(f"Research video nền lỗi ({exc}).", style="yellow")
 
@@ -739,13 +760,13 @@ def render_threads_video(
             video_x = (width - panel_w) // 2
             video_y = _even(int(height * 0.52))
             filter_parts.append(
-                f"[{bg_vid_idx}:v]fps=30,scale={panel_w}:{panel_h}:force_original_aspect_ratio=increase,"
+                f"[{bg_vid_idx}:v]fps=30,scale={panel_w}:{panel_h}:force_original_aspect_ratio=increase:flags=lanczos,"
                 f"crop={panel_w}:{panel_h},setsar=1[bgvid]"
             )
             filter_parts.append(f"{base_stream}[bgvid]overlay=x={video_x}:y={video_y}[vbase]")
         else:
             filter_parts.append(
-                f"[{bg_vid_idx}:v]fps=30,scale={width}:{height}:force_original_aspect_ratio=increase,"
+                f"[{bg_vid_idx}:v]fps=30,scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
                 f"crop={width}:{height},setsar=1[vbase]"
             )
         current_v = "[vbase]"
@@ -784,7 +805,7 @@ def render_threads_video(
         card_idx = input_idx
         input_idx += 1
 
-        filter_parts.append(f"[{card_idx}:v]scale={scaled_w}:{scaled_h}[card{seg_idx}]")
+        filter_parts.append(f"[{card_idx}:v]scale={scaled_w}:{scaled_h}:flags=lanczos,setsar=1[card{seg_idx}]")
         out_label = f"[v{seg_idx}]"
         filter_parts.append(
             f"{current_v}[card{seg_idx}]overlay=x={card_x}:y={card_y}:"
@@ -835,9 +856,9 @@ def render_threads_video(
         ]
     )
     if encoder == "h264_nvenc":
-        cmd.extend(["-b:v", "12M"])
+        cmd.extend(["-b:v", "8M"])
     else:
-        cmd.extend(["-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p"])
+        cmd.extend(["-preset", "medium", "-crf", "21", "-maxrate", "5500k", "-bufsize", "11000k", "-pix_fmt", "yuv420p"])
 
     cmd.extend(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(final_path)])
 
