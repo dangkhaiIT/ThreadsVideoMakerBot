@@ -1,3 +1,5 @@
+> 🇻🇳 **Phiên bản Tiếng Việt (Threads Video Maker + Web GUI + Telegram Bot + Trend Agent):** Xem hướng dẫn cài đặt & sử dụng chi tiết tại [HUONG_DAN_SU_DUNG.md](HUONG_DAN_SU_DUNG.md).
+
 # Reddit Video Maker Bot 🎥
 
 All done WITHOUT video editing or asset compiling. Just pure ✨programming magic✨.

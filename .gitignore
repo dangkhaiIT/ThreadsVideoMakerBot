@@ -246,3 +246,12 @@ video_creation/data/envvars.txt
 
 config.toml
 *.exe
+
+# Threads maker local secrets, session cookies, runtime state & sample media
+threads_auth.json
+threads_auto.json
+sample_voice.mp4
+assets/voices/*.onnx
+video_creation/data/telegram_*.json
+video_creation/data/telegram_bot.log
+video_creation/data/threads_*.json

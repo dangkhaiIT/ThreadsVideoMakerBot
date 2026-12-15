@@ -1,0 +1,1713 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import json
+import mimetypes
+import subprocess
+import sys
+import threading
+import urllib.parse
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from TTS.fpt_tts import FPT_VOICES
+from TTS.piper_tts import discover_piper_voices
+from threads.scraper import has_valid_threads_session, import_threads_cookies
+from threads.telegram_bot import detect_telegram_chat_id, read_telegram_gui_status
+from threads.trend_agent import TREND_TOPICS, load_trends_report
+from video_creation.threads_video import AUDIO_EXTS, VIDEO_EXTS, _synthesize_text
+
+ROOT_DIR = Path(__file__).resolve().parent
+AUTO_CONFIG_PATH = ROOT_DIR / "threads_auto.json"
+RESULTS_DIR = ROOT_DIR / "results" / "threads"
+AUTH_FILE_PATH = ROOT_DIR / "threads_auth.json"
+TG_STATE_PATH = ROOT_DIR / "video_creation" / "data" / "telegram_state.json"
+TG_LOG_PATH = ROOT_DIR / "video_creation" / "data" / "telegram_bot.log"
+BG_AUDIO_DIR = ROOT_DIR / "assets" / "backgrounds" / "audio"
+BG_VIDEO_DIR = ROOT_DIR / "assets" / "backgrounds" / "video"
+PREVIEW_AUDIO_PATH = ROOT_DIR / "assets" / "temp" / "_preview_voice.mp3"
+
+HOST = "127.0.0.1"
+PORT = 4500
+
+
+class JobManager:
+    """Manage a single background threads_maker.py process and stream its logs."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.process: Optional[subprocess.Popen[str]] = None
+        self.running: bool = False
+        self.logs: List[str] = []
+        self.last_exit_code: Optional[int] = None
+        self.mode: str = ""
+
+    def start(self, args: List[str], mode: str) -> bool:
+        with self._lock:
+            if self.running:
+                return False
+            self.running = True
+            self.logs = [f"$ {sys.executable} threads_maker.py {' '.join(args)}"]
+            self.last_exit_code = None
+            self.mode = mode
+
+        def _worker() -> None:
+            cmd = [sys.executable, "-u", str(ROOT_DIR / "threads_maker.py"), *args]
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(ROOT_DIR),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            with self._lock:
+                self.process = proc
+
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                with self._lock:
+                    self.logs.append(line.rstrip("\n"))
+                    if len(self.logs) > 400:
+                        self.logs = self.logs[-400:]
+
+            code = proc.wait()
+            with self._lock:
+                self.last_exit_code = code
+                self.running = False
+                self.process = None
+                self.logs.append(f"[Hoàn tất với mã thoát: {code}]")
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return True
+
+    def send_input(self, text: str) -> bool:
+        with self._lock:
+            if self.process and self.running and self.process.stdin:
+                try:
+                    self.process.stdin.write(text)
+                    self.process.stdin.flush()
+                    return True
+                except Exception:
+                    return False
+            return False
+
+    def stop(self) -> bool:
+        with self._lock:
+            if self.process and self.running:
+                self.process.terminate()
+                self.logs.append("[Đã gửi lệnh dừng tiến trình...]")
+                return True
+            return False
+
+    def status(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "running": self.running,
+                "mode": self.mode,
+                "last_exit_code": self.last_exit_code,
+                "logged_in": has_valid_threads_session(AUTH_FILE_PATH),
+                "logs": list(self.logs),
+            }
+
+
+JOBS = JobManager()
+
+
+class TelegramBotRunner:
+    """Manage the standalone Telegram Bot listener daemon separately from one-off render jobs."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.process: Optional[subprocess.Popen[str]] = None
+        self.logs: List[str] = []
+
+    def is_running(self) -> bool:
+        with self._lock:
+            return self.process is not None and self.process.poll() is None
+
+    def start(self) -> bool:
+        with self._lock:
+            if self.process is not None and self.process.poll() is None:
+                return False
+            cmd = [sys.executable, "-u", str(ROOT_DIR / "threads_maker.py"), "--telegram-bot"]
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(ROOT_DIR),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            self.process = proc
+            self.logs = ["[Telegram Bot đã khởi động...]"]
+
+        def _drain() -> None:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                with self._lock:
+                    self.logs.append(line.rstrip("\n"))
+                    if len(self.logs) > 80:
+                        self.logs = self.logs[-80:]
+            code = proc.wait()
+            with self._lock:
+                self.logs.append(f"[Telegram Bot đã dừng (code={code})]")
+
+        threading.Thread(target=_drain, daemon=True).start()
+        return True
+
+    def stop(self) -> bool:
+        with self._lock:
+            if self.process is not None and self.process.poll() is None:
+                self.process.terminate()
+                self.logs.append("[Đã tắt Telegram Bot]")
+                return True
+            return False
+
+    def recent_logs(self) -> List[str]:
+        with self._lock:
+            return list(self.logs[-15:])
+
+
+TG_BOT = TelegramBotRunner()
+
+
+def _read_auto_config() -> Dict[str, Any]:
+    defaults: Dict[str, Any] = {
+        "keywords": ["tâm sự", "layoff", "đi làm", "người yêu"],
+        "users": [],
+        "feed": False,
+        "vietnamese_only": True,
+        "count": 2,
+        "min_likes": 50,
+        "min_replies": 10,
+        "max_comments": 8,
+        "max_duration": 55,
+        "tts": "edgetts",
+        "voice": "vi-VN-HoaiMyNeural",
+        "comment_tts": "",
+        "comment_voice": "",
+        "fpt_api_key": "",
+        "ai_spellcheck_provider": "none",
+        "ai_spellcheck_api_key": "",
+        "ai_spellcheck_model": "",
+        "speed": 1.08,
+        "layout": "overlay",
+        "card_theme": "light",
+        "sort": "likes",
+        "hide_author": False,
+        "no_grid": False,
+        "bg_video": "",
+        "bg_video_preset": "",
+        "bg_audio": "",
+        "bg_audio_preset": "lofi",
+        "bg_volume": 0.15,
+        "blocked_words": ["ib", "zalo", "tuyển ctv", "việc nhẹ lương cao"],
+        "cdp_url": "",
+        "telegram_bot_token": "",
+        "telegram_chat_id": "",
+        "telegram_allowed_chat_ids": [],
+        "telegram_public_mode": True,
+        "telegram_auto_schedule": False,
+        "telegram_schedule_time": "20:00",
+        "telegram_topic": "all",
+        "telegram_limit": 5,
+    }
+    if not AUTO_CONFIG_PATH.exists():
+        return defaults
+    loaded = json.loads(AUTO_CONFIG_PATH.read_text(encoding="utf-8"))
+    if isinstance(loaded, dict):
+        defaults.update(loaded)
+    return defaults
+
+
+def _list_videos() -> List[Dict[str, Any]]:
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    videos: List[Dict[str, Any]] = []
+    for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True):
+        stat = p.stat()
+        videos.append(
+            {
+                "name": p.name,
+                "size_mb": round(stat.st_size / (1024 * 1024), 2),
+                "mtime": int(stat.st_mtime),
+                "url": f"/videos/{urllib.parse.quote(p.name)}",
+            }
+        )
+    return videos
+
+
+def _list_local_media() -> Dict[str, Any]:
+    audio_files: List[Dict[str, str]] = []
+    if BG_AUDIO_DIR.is_dir():
+        for p in sorted(BG_AUDIO_DIR.iterdir()):
+            if p.is_file() and p.suffix.lower() in AUDIO_EXTS:
+                audio_files.append(
+                    {
+                        "name": p.name,
+                        "path": str(p),
+                        "url": f"/media/audio/{urllib.parse.quote(p.name)}",
+                    }
+                )
+
+    video_files: List[Dict[str, str]] = []
+    if BG_VIDEO_DIR.is_dir():
+        for p in sorted(BG_VIDEO_DIR.iterdir()):
+            if p.is_file() and p.suffix.lower() in VIDEO_EXTS:
+                video_files.append(
+                    {
+                        "name": p.name,
+                        "path": str(p),
+                        "url": f"/media/video/{urllib.parse.quote(p.name)}",
+                    }
+                )
+
+    def _load_preset_keys(json_rel: str) -> List[str]:
+        jp = ROOT_DIR / json_rel
+        if not jp.exists():
+            return []
+        try:
+            obj = json.loads(jp.read_text(encoding="utf-8"))
+            obj.pop("__comment", None)
+            return list(obj.keys())
+        except Exception:
+            return []
+
+    return {
+        "audio_files": audio_files,
+        "video_files": video_files,
+        "audio_presets": _load_preset_keys("utils/background_audios.json"),
+        "video_presets": _load_preset_keys("utils/background_videos.json"),
+    }
+
+
+def _browse_macos_path(kind: str, pick: str) -> Optional[str]:
+    if sys.platform != "darwin":
+        return None
+    if pick == "folder":
+        script = 'POSIX path of (choose folder with prompt "Chọn thư mục chứa file")'
+    elif kind == "audio":
+        script = 'POSIX path of (choose file of type {"mp3","wav","m4a","aac","ogg"} with prompt "Chọn file nhạc nền")'
+    else:
+        script = 'POSIX path of (choose file of type {"mp4","mov","mkv","webm"} with prompt "Chọn file video nền")'
+    res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+    if res.returncode != 0:
+        return None
+    return res.stdout.strip() or None
+
+
+HTML_PAGE = r"""<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Threads Video Maker - Giao Diện Điều Khiển</title>
+  <style>
+    :root {
+      --bg: #0d0f14;
+      --card: #161922;
+      --border: #272c3a;
+      --text: #f3f5f7;
+      --muted: #98a2b3;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --success: #22c55e;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container { max-width: 1120px; margin: 0 auto; padding: 24px 18px 60px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; margin-bottom: 22px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: 22px; font-weight: 700; }
+    .subtitle { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    .grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 18px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 18px;
+    }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .tab-btn {
+      flex: 1; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border);
+      background: #10131a; color: var(--muted); font-weight: 600; cursor: pointer;
+    }
+    .tab-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+    label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 5px; font-weight: 500; }
+    input[type="text"], input[type="number"], select, textarea {
+      width: 100%; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--border);
+      background: #0e1117; color: var(--text); font-size: 14px;
+    }
+    textarea { min-height: 68px; resize: vertical; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+    .chip {
+      padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border);
+      background: #10131a; color: #d0d7e2; font-size: 12px; cursor: pointer;
+    }
+    .chip:hover { border-color: var(--accent); color: #fff; }
+    .checks { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; font-size: 13px; }
+    .checks label { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text); cursor: pointer; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+    .btn {
+      padding: 11px 16px; border-radius: 10px; border: none; font-weight: 600;
+      font-size: 14px; cursor: pointer;
+    }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary { background: #232836; color: var(--text); border: 1px solid var(--border); }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px;
+      border-radius: 999px; font-size: 12px; font-weight: 600; background: #1e2430;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.running { background: var(--success); box-shadow: 0 0 8px var(--success); }
+    .console {
+      margin-top: 12px; background: #0a0c10; border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px; height: 290px; overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+      white-space: pre-wrap; color: #d1d5db;
+    }
+    .video-list { margin-top: 14px; display: flex; flex-direction: column; gap: 12px; max-height: 460px; overflow-y: auto; }
+    .video-item {
+      border: 1px solid var(--border); border-radius: 10px; padding: 10px; background: #10131a;
+    }
+    .video-meta { display: flex; justify-content: space-between; align-items: center; font-size: 13px; margin-bottom: 8px; }
+    video { width: 100%; max-height: 300px; border-radius: 8px; background: #000; }
+    a.dl { color: #60a5fa; text-decoration: none; font-size: 12px; font-weight: 600; }
+    .trend-list { margin-top: 14px; display: flex; flex-direction: column; gap: 12px; max-height: 540px; overflow-y: auto; }
+    .trend-card {
+      border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: #10131a;
+    }
+    .trend-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+    .trend-score { background: rgba(59,130,246,.18); color: #93c5fd; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+    .trend-reason { color: #86efac; font-size: 12px; margin-top: 5px; }
+    .trend-body { margin-top: 8px; font-size: 14px; white-space: pre-wrap; }
+    .trend-cmts { margin-top: 9px; border-top: 1px dashed var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+    .trend-cmt { font-size: 12.5px; color: #d1d5db; background: #0b0e14; padding: 7px 9px; border-radius: 8px; }
+    .trend-cmt strong { color: #93c5fd; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1>🎬 Threads Video Maker</h1>
+      <div class="subtitle">Tự động lấy bài &amp; top comment trên Threads → Giọng đọc tiếng Việt + Nhạc nền + Video 9:16 (0 token AI)</div>
+    </div>
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <span class="status-pill"><span id="statusDot" class="dot"></span><span id="statusText">Sẵn sàng</span></span>
+      <span id="authBadge" class="status-pill" style="color:var(--muted);">⚪ Chưa đăng nhập</span>
+      <button id="btnConfirmLogin" class="btn btn-primary" style="display:none; background:var(--success);" onclick="confirmLogin()">✅ Lưu phiên đăng nhập</button>
+      <button id="btnHeaderStop" class="btn btn-danger" style="display:none;" onclick="stopJob()">⏹ Dừng</button>
+      <button class="btn btn-secondary" onclick="startLogin()">🔑 Đăng nhập Threads (1 lần)</button>
+      <button class="btn btn-secondary" onclick="toggleCookiePanel()">🍪 Nhập Cookie sẵn</button>
+    </div>
+  </header>
+
+  <div id="cookieImportPanel" class="card" style="display:none; margin-bottom:18px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+      <strong>🍪 Nhập Cookie Threads có sẵn từ trình duyệt Chrome (khỏi bị reCAPTCHA)</strong>
+      <button type="button" class="btn btn-secondary" style="padding:5px 10px; font-size:12px;" onclick="toggleCookiePanel()">Đóng</button>
+    </div>
+    <div class="subtitle" style="margin-top:6px;">
+      1. Trên Chrome đang đăng nhập sẵn <code>threads.com</code>, bấm <code>Option + Cmd + I</code> → tab <b>Application</b> → <b>Cookies</b> → <code>https://www.threads.com</code> → copy giá trị dòng <b><code>sessionid</code></b> (hoặc dùng extension <b>Cookie-Editor</b> bấm Export JSON).<br/>
+      2. Dán JSON / chuỗi <code>sessionid=...</code> / hoặc chỉ riêng giá trị <code>sessionid</code> vào ô dưới đây rồi bấm <b>Lưu Cookie</b>:
+    </div>
+    <textarea id="rawCookieInput" placeholder='Dán JSON Cookie-Editor, hoặc "sessionid=...", hoặc chỉ dán giá trị sessionid...' style="margin-top:10px; min-height:78px; font-family:ui-monospace,monospace; font-size:12px;"></textarea>
+    <div class="actions" style="margin-top:10px;">
+      <button type="button" class="btn btn-primary" onclick="importCookies()">💾 Lưu Cookie vào threads_auth.json</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="tabs">
+        <button class="tab-btn active" onclick="switchTab('single', this)">🔗 Tạo từ 1 Link</button>
+        <button class="tab-btn" onclick="switchTab('auto', this)">🤖 Auto Bot (Tự tìm bài hot)</button>
+        <button class="tab-btn" onclick="switchTab('trends', this)">🔥 Nghiên cứu Trend</button>
+      </div>
+
+      <!-- TAB 1: SINGLE LINK -->
+      <div id="tab-single" class="tab-pane active">
+        <label>Link bài viết Threads</label>
+        <input id="s_url" type="text" placeholder="https://www.threads.com/@user/post/..." />
+        <div class="actions" style="margin-top:12px;">
+          <button id="btnRunSingle" class="btn btn-primary" onclick="runSingle()">▶ Tạo Video từ Link</button>
+          <button class="btn btn-danger" onclick="stopJob()">⏹ Dừng</button>
+        </div>
+      </div>
+
+      <!-- TAB 2: AUTO BOT -->
+      <div id="tab-auto" class="tab-pane">
+        <label>Từ khoá chủ đề Threads (cách nhau bằng dấu phẩy)</label>
+        <input id="a_keywords" type="text" />
+        <div class="chips">
+          <button class="chip" onclick="applyPreset('tâm sự,chữa lành,overthinking,cô đơn')">+ Tâm sự Gen Z</button>
+          <button class="chip" onclick="applyPreset('first date,người yêu cũ,chia tay,red flag')">+ Tình yêu &amp; First Date</button>
+          <button class="chip" onclick="applyPreset('đi làm,layoff,nhảy việc,deal lương,sếp')">+ Đi làm &amp; Công sở</button>
+          <button class="chip" onclick="applyPreset('thuê trọ,mua nhà,tiết kiệm,tài chính cá nhân')">+ Nhà trọ &amp; Tài chính</button>
+          <button class="chip" onclick="applyPreset('các bảnh,xin vía,kinh nghiệm,review')">+ Hỏi đáp &amp; Review</button>
+        </div>
+
+        <label>Danh sách @username muốn theo dõi (tuỳ chọn, cách nhau bằng dấu phẩy)</label>
+        <input id="a_users" type="text" placeholder="vd: yensaocaocapthanhnhi, thuankl" />
+
+        <div class="row">
+          <div>
+            <label>Số video muốn tạo mỗi lượt</label>
+            <input id="a_count" type="number" min="1" max="20" value="2" />
+          </div>
+          <div>
+            <label>Ngưỡng tối thiểu (Likes / Replies)</label>
+            <div style="display:flex; gap:8px;">
+              <input id="a_min_likes" type="number" min="0" value="50" title="Min Likes" />
+              <input id="a_min_replies" type="number" min="0" value="10" title="Min Replies" />
+            </div>
+          </div>
+        </div>
+
+        <label>Từ khoá chặn (bỏ qua bài/comment rác)</label>
+        <input id="a_blocked" type="text" />
+
+        <div class="checks">
+          <label><input id="a_vi_only" type="checkbox" checked /> Chỉ lấy bài viết Việt Nam (tiếng Việt)</label>
+          <label><input id="a_feed" type="checkbox" /> Quét thêm Feed trang chủ (nên đăng nhập trước)</label>
+        </div>
+
+        <div class="actions" style="margin-top:12px;">
+          <button id="btnRunAuto" class="btn btn-primary" onclick="runAuto()">🤖 Chạy Auto Bot Ngay</button>
+          <button class="btn btn-danger" onclick="stopJob()">⏹ Dừng</button>
+        </div>
+      </div>
+
+      <!-- TAB 3: TREND RESEARCH AGENT -->
+      <div id="tab-trends" class="tab-pane">
+        <div class="row">
+          <div>
+            <label>Chủ đề nghiên cứu</label>
+            <select id="t_topic">
+              <option value="all">🔥 Tổng hợp đang Hot (Việt Nam)</option>
+              <option value="tam_su">🌙 Tâm sự &amp; Chữa lành</option>
+              <option value="tinh_yeu">💔 Tình yêu &amp; First Date</option>
+              <option value="cong_so">💼 Đi làm &amp; Công sở</option>
+              <option value="tai_chinh">💸 Nhà trọ &amp; Tài chính</option>
+              <option value="gen_z">⚡ Trend Gen Z &amp; Hỏi đáp</option>
+              <option value="goc_nhin">🗣️ Góc nhìn &amp; Tranh luận</option>
+            </select>
+          </div>
+          <div>
+            <label>Số bài Agent lọc ra</label>
+            <input id="t_limit" type="number" min="1" max="15" value="6" />
+          </div>
+        </div>
+
+        <label>Từ khoá bổ sung (tuỳ chọn, cách nhau bằng dấu phẩy)</label>
+        <input id="t_keywords" type="text" placeholder="vd: tiền lương, sếp khó tính, tình yêu tuổi 25..." />
+
+        <div class="checks">
+          <label><input id="t_feed" type="checkbox" /> Quét thêm Feed trang chủ (ưu tiên bài VN)</label>
+        </div>
+
+        <div class="actions" style="margin-top:12px;">
+          <button id="btnRunResearch" class="btn btn-primary" onclick="runResearch()">🔎 Agent Nghiên Cứu Trend Ngay</button>
+          <button class="btn btn-danger" onclick="stopJob()">⏹ Dừng</button>
+        </div>
+
+        <div id="trendMeta" style="margin-top:14px; font-size:13px; color:var(--muted);"></div>
+        <div id="trendHotTerms" class="chips"></div>
+        <div id="trendList" class="trend-list"></div>
+
+        <div style="margin-top:16px; border:1px solid var(--border); border-radius:12px; padding:12px 14px; background:#10131a;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <strong>🤖 Telegram Bot (Duyệt trên ĐT &amp; Nhận Video + Caption TikTok)</strong>
+            <span id="tgStatusPill" class="status-pill" style="font-size:11.5px;">⚪ Bot đang tắt</span>
+          </div>
+          <div class="subtitle" style="margin-top:4px;">Tạo bot qua <code>@BotFather</code> trên Telegram → dán Token → nhắn <code>/start</code> cho bot → bấm Tự dò Chat ID.</div>
+
+          <div class="row">
+            <div>
+              <label>Telegram Bot Token</label>
+              <input id="tg_token" type="text" placeholder="123456789:AAH..." />
+            </div>
+            <div>
+              <label>Chat ID nhận tin</label>
+              <div style="display:flex; gap:6px;">
+                <input id="tg_chat_id" type="text" placeholder="vd: 987654321" />
+                <button type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="detectTelegramChat()">🔍 Tự dò</button>
+              </div>
+            </div>
+          </div>
+
+          <label>Chat ID được phép thêm (chỉ áp dụng khi bỏ tick Mở công khai)</label>
+          <input id="tg_allowed_ids" type="text" placeholder="vd: 111222333, 444555666" />
+
+          <div class="row">
+            <div>
+              <label>Giờ tự quét &amp; gửi mỗi ngày (HH:MM)</label>
+              <input id="tg_schedule_time" type="text" value="20:00" placeholder="20:00" />
+            </div>
+            <div>
+              <label>Số bài gửi mỗi đợt</label>
+              <input id="tg_limit" type="number" min="1" max="10" value="5" />
+            </div>
+          </div>
+
+          <div class="checks">
+            <label><input id="tg_public_mode" type="checkbox" checked /> 🌐 Mở công khai (ai nhắn /start cũng dùng được Bot)</label>
+            <label><input id="tg_auto_schedule" type="checkbox" /> ⏰ Tự quét &amp; gửi qua Telegram hằng ngày</label>
+          </div>
+
+          <div class="actions" style="margin-top:12px;">
+            <button id="btnTgToggle" type="button" class="btn btn-primary" onclick="toggleTelegramBot()">▶ Bật Bot Lắng Nghe</button>
+            <button id="btnTgPush" type="button" class="btn btn-secondary" onclick="pushTelegramNow()">📤 Quét &amp; Gửi Telegram Ngay</button>
+          </div>
+          <div id="tgLogBox" style="margin-top:8px; font-size:11.5px; color:var(--muted); white-space:pre-wrap;"></div>
+        </div>
+      </div>
+
+      <!-- SHARED VIDEO SETTINGS (USED BY BOTH TABS) -->
+      <hr style="border:none; border-top:1px solid var(--border); margin:20px 0 14px;" />
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+        <strong>⚙️ Cài đặt Video chung (dùng cho cả 2 chế độ)</strong>
+        <button class="btn btn-secondary" style="padding:6px 12px; font-size:12px;" onclick="saveAutoConfig()">💾 Lưu mặc định</button>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Bố cục Video</label>
+          <select id="v_layout">
+            <option value="overlay">Toàn màn hình 9:16 + Card giữa (kiểu TikTok)</option>
+            <option value="split">Chia đôi kiểu Reel (Top card + Clip 16:9)</option>
+          </select>
+        </div>
+        <div>
+          <label>Màu thẻ Threads</label>
+          <select id="v_card_theme">
+            <option value="light">⬜ Sáng - Nền trắng chữ đen</option>
+            <option value="dark">⬛ Tối - Nền đen chữ trắng</option>
+          </select>
+        </div>
+      </div>
+
+      <label>Thứ tự comment</label>
+      <select id="v_sort">
+        <option value="likes">Nhiều tim nhất lên trước</option>
+        <option value="top">Theo thứ tự "Hàng đầu" của Threads</option>
+      </select>
+
+      <div class="row">
+        <div>
+          <label>Video nền (file/thư mục hoặc bỏ trống)</label>
+          <div style="display:flex; gap:6px;">
+            <input id="v_bg_video" type="text" placeholder="/Users/.../video_nen.mp4" />
+            <button type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="browseMedia('v_bg_video','video','file')">📂 File</button>
+            <button type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="browseMedia('v_bg_video','video','folder')">📁</button>
+          </div>
+        </div>
+        <div>
+          <label>Hoặc Preset Video YouTube</label>
+          <select id="v_bg_video_preset">
+            <option value="">-- Không tải preset --</option>
+            <option value="minecraft">Minecraft Parkour</option>
+            <option value="gta">GTA Stunt</option>
+            <option value="csgo-surf">CSGO Surf</option>
+            <option value="cluster-truck">Cluster Truck</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Chọn nhạc nền (File sẵn / Preset)</label>
+          <select id="v_bg_audio_choice" onchange="onAudioChoiceChange()"></select>
+        </div>
+        <div>
+          <label>Âm lượng nhạc nền (0.0 – 1.0)</label>
+          <input id="v_bg_volume" type="number" step="0.02" min="0" max="1" value="0.15" />
+        </div>
+      </div>
+
+      <div id="v_custom_audio_wrap" style="display:none;">
+        <label>Đường dẫn file hoặc thư mục nhạc riêng</label>
+        <div style="display:flex; gap:6px;">
+          <input id="v_bg_audio" type="text" placeholder="/Users/.../nhac_nen.mp3" />
+          <button type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="browseMedia('v_bg_audio','audio','file')">📂 File</button>
+          <button type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="browseMedia('v_bg_audio','audio','folder')">📁</button>
+        </div>
+      </div>
+
+      <div id="v_audio_preview_wrap" style="display:none; margin-top:8px;">
+        <audio id="v_audio_player" controls style="width:100%; height:34px;"></audio>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Giọng 1 - Bài chính (TTS)</label>
+          <select id="v_tts" onchange="syncVoiceOptions()">
+            <option value="edgetts">EdgeTTS (Hoài Mỹ / Nam Minh)</option>
+            <option value="fpt">FPT.AI TTS (Miễn phí 100k ký tự/tháng)</option>
+            <option value="piper">Piper ONNX (Offline trên máy)</option>
+          </select>
+        </div>
+        <div>
+          <label>Chọn giọng 1 (Người đăng bài)</label>
+          <div style="display:flex; gap:6px;">
+            <select id="v_voice"></select>
+            <button type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="previewVoice('primary')">🔊 Nghe thử</button>
+          </div>
+        </div>
+      </div>
+      <div id="v_voice_preview_wrap" style="display:none; margin-top:8px;">
+        <audio id="v_voice_player" controls style="width:100%; height:34px;"></audio>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Giọng 2 - Comment / Người 2</label>
+          <select id="v_comment_tts" onchange="syncVoiceOptions()">
+            <option value="">Giống giọng 1 (1 giọng cả video)</option>
+            <option value="fpt">FPT.AI TTS (Ban Mai, Thu Minh...)</option>
+            <option value="edgetts">EdgeTTS (Hoài Mỹ / Nam Minh)</option>
+            <option value="piper">Piper ONNX (Offline trên máy)</option>
+          </select>
+        </div>
+        <div>
+          <label>Chọn giọng 2 (Người bình luận)</label>
+          <div style="display:flex; gap:6px;">
+            <select id="v_comment_voice"></select>
+            <button type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="previewVoice('comment')">🔊 Nghe thử</button>
+          </div>
+        </div>
+      </div>
+      <div id="v_comment_voice_preview_wrap" style="display:none; margin-top:8px;">
+        <audio id="v_comment_voice_player" controls style="width:100%; height:34px;"></audio>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Số Top Comment tối đa</label>
+          <input id="v_max_comments" type="number" min="1" max="20" value="8" />
+        </div>
+        <div>
+          <label>Thời lượng tối đa (giây)</label>
+          <input id="v_max_duration" type="number" min="10" max="240" value="55" />
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Tốc độ đọc (0.8 – 1.4x)</label>
+          <input id="v_speed" type="number" step="0.02" min="0.8" max="1.4" value="1.08" />
+        </div>
+        <div id="v_fpt_wrap" style="display:none;">
+          <label>FPT.AI API Key (<a href="https://console.fpt.ai/" target="_blank" style="color:#60a5fa;">lấy miễn phí</a>)</label>
+          <input id="v_fpt_key" type="text" placeholder="Dán API Key FPT.AI..." />
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>🤖 AI sửa chính tả trước khi gen voice</label>
+          <select id="v_ai_provider" onchange="syncAiSpellcheckUi()">
+            <option value="none">Tắt (Chỉ dùng bộ quy tắc sẵn - 0 token)</option>
+            <option value="gemini">Google Gemini Flash (Miễn phí Free Tier)</option>
+            <option value="groq">Groq Llama 3.3 (Miễn phí nhanh)</option>
+            <option value="ollama">Ollama (Offline trên máy)</option>
+            <option value="openai">OpenAI (GPT-4o-mini)</option>
+          </select>
+        </div>
+        <div id="v_ai_key_wrap" style="display:none;">
+          <label id="v_ai_key_label">AI API Key (<a href="https://aistudio.google.com/apikey" target="_blank" style="color:#60a5fa;">lấy miễn phí Gemini</a>)</label>
+          <input id="v_ai_key" type="text" placeholder="Dán API Key..." />
+        </div>
+      </div>
+      <div id="v_ai_model_wrap" style="display:none;">
+        <label>Tên Model AI (để trống = tự chọn model mặc định tốt nhất)</label>
+        <input id="v_ai_model" type="text" placeholder="vd: gemini-2.5-flash-lite hoặc qwen2.5:3b" />
+      </div>
+
+      <div class="checks">
+        <label><input id="v_hide_author" type="checkbox" /> Ẩn tên tác giả trên card</label>
+        <label><input id="v_no_grid" type="checkbox" /> Tắt lưới nền</label>
+      </div>
+      <label>Chrome CDP URL (tuỳ chọn nếu dùng Chrome đang đăng nhập sẵn, vd: http://127.0.0.1:9222)</label>
+      <input id="v_cdp_url" type="text" placeholder="Để trống nếu dùng mặc định, hoặc http://127.0.0.1:9222" />
+    </div>
+
+    <!-- RIGHT PANEL: LOGS + OUTPUT VIDEOS -->
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+        <strong>📟 Nhật ký chạy (Logs)</strong>
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <button id="btnLogAuto" type="button" class="btn btn-primary" style="padding:4px 9px; font-size:12px;" onclick="setLogMode('auto')">⚡ Tự động</button>
+          <button id="btnLogWeb" type="button" class="btn btn-secondary" style="padding:4px 9px; font-size:12px;" onclick="setLogMode('web')">🌐 Web</button>
+          <button id="btnLogTg" type="button" class="btn btn-secondary" style="padding:4px 9px; font-size:12px;" onclick="setLogMode('tg')">🤖 Telegram</button>
+          <button class="btn btn-secondary" style="padding:4px 9px; font-size:12px;" onclick="refreshAll()">🔄 Làm mới</button>
+        </div>
+      </div>
+      <div id="logSourceHint" style="font-size:12px; color:var(--muted); margin-top:6px;">Đang xem log tự động (Web &amp; Telegram).</div>
+      <div id="consoleBox" class="console">Chưa có tiến trình nào đang chạy.</div>
+
+      <div style="margin-top:18px; display:flex; justify-content:space-between; align-items:center;">
+        <strong>🎥 Video đã tạo (<span id="vidCount">0</span>)</strong>
+        <button class="btn btn-secondary" style="padding:5px 10px; font-size:12px;" onclick="openFolder()">📂 Mở thư mục</button>
+      </div>
+      <div id="videoList" class="video-list"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  function switchTab(name, btn) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + name).classList.add('active');
+  }
+
+  function applyPreset(csv) {
+    document.getElementById('a_keywords').value = csv;
+  }
+
+  async function api(path, method='GET', body=null) {
+    const opts = { method, headers: { 'Content-Type': 'application/json' } };
+    if (body) opts.body = JSON.stringify(body);
+    const res = await fetch(path, opts);
+    return res.json();
+  }
+
+  let piperVoices = [];
+  let fptVoices = [];
+  let localMedia = { audio_files: [], video_files: [], audio_presets: [], video_presets: [] };
+  const edgeVoices = [
+    { value: 'vi-VN-HoaiMyNeural', label: 'Nữ Hoài Mỹ (vi-VN-HoaiMyNeural)' },
+    { value: 'vi-VN-NamMinhNeural', label: 'Nam Minh (vi-VN-NamMinhNeural)' },
+  ];
+  const preferredLabels = {
+    ngochuyen: 'ngochuyen (Nữ tâm sự ấm - khuyên dùng)',
+    ngochuyen1: 'ngochuyen1 (Nữ tâm sự)',
+    ngochuyen2: 'ngochuyen2 (Nữ tâm sự)',
+    banmai: 'banmai (Nữ Bắc chuẩn)',
+    maiphuong: 'maiphuong (Nữ mượt)',
+    manhdung: 'manhdung (Nam trầm ấm)',
+    minhquang: 'minhquang (Nam)',
+    minhkhang: 'minhkhang (Nam)',
+    chieuthanh: 'chieuthanh',
+  };
+
+  function _buildVoiceOptions(mode) {
+    if (mode === 'piper') {
+      return (piperVoices.length ? piperVoices : ['ngochuyen']).map(v => ({
+        value: v,
+        label: preferredLabels[v] || (v + '.onnx'),
+      }));
+    }
+    if (mode === 'fpt') {
+      return fptVoices.map(item => ({ value: item[0], label: item[1] }));
+    }
+    if (mode === 'edgetts') {
+      return edgeVoices;
+    }
+    if (mode === 'gtts') {
+      return [{ value: 'vi', label: 'Google Tiếng Việt (vi)' }];
+    }
+    return [{ value: '', label: '-- Dùng chung giọng 1 --' }];
+  }
+
+  function _populateVoiceSelect(selectEl, mode, preferredVoice=null) {
+    const opts = _buildVoiceOptions(mode);
+    selectEl.disabled = !mode;
+    selectEl.innerHTML = opts.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
+    if (preferredVoice && opts.some(o => o.value === preferredVoice)) {
+      selectEl.value = preferredVoice;
+    } else if (mode === 'piper' && opts.some(o => o.value === 'ngochuyen')) {
+      selectEl.value = 'ngochuyen';
+    } else if (mode === 'fpt' && opts.some(o => o.value === 'banmai')) {
+      selectEl.value = 'banmai';
+    }
+  }
+
+  function syncVoiceOptions(selectedVoice=null, selectedCommentVoice=null) {
+    const ttsEl = document.getElementById('v_tts');
+    const voiceEl = document.getElementById('v_voice');
+    const cTtsEl = document.getElementById('v_comment_tts');
+    const cVoiceEl = document.getElementById('v_comment_voice');
+    const fptWrap = document.getElementById('v_fpt_wrap');
+    const mode1 = ttsEl.value;
+    const mode2 = cTtsEl.value;
+    if (fptWrap) fptWrap.style.display = (mode1 === 'fpt' || mode2 === 'fpt') ? 'block' : 'none';
+    _populateVoiceSelect(voiceEl, mode1, selectedVoice ?? voiceEl.value);
+    _populateVoiceSelect(cVoiceEl, mode2, selectedCommentVoice ?? cVoiceEl.value);
+  }
+
+  function syncAiSpellcheckUi() {
+    const prov = document.getElementById('v_ai_provider').value;
+    const keyWrap = document.getElementById('v_ai_key_wrap');
+    const modelWrap = document.getElementById('v_ai_model_wrap');
+    const lbl = document.getElementById('v_ai_key_label');
+    if (keyWrap) keyWrap.style.display = (prov !== 'none' && prov !== 'ollama') ? 'block' : 'none';
+    if (modelWrap) modelWrap.style.display = (prov !== 'none') ? 'block' : 'none';
+    if (lbl) {
+      if (prov === 'gemini') {
+        lbl.innerHTML = 'Gemini API Key (<a href="https://aistudio.google.com/apikey" target="_blank" style="color:#60a5fa;">lấy miễn phí tại Google AI Studio</a>)';
+      } else if (prov === 'groq') {
+        lbl.innerHTML = 'Groq API Key (<a href="https://console.groq.com/keys" target="_blank" style="color:#60a5fa;">lấy miễn phí tại Groq</a>)';
+      } else {
+        lbl.textContent = 'OpenAI API Key';
+      }
+    }
+  }
+
+  function syncAudioChoiceOptions(bgAudio='', bgPreset='lofi') {
+    const sel = document.getElementById('v_bg_audio_choice');
+    const opts = [];
+    for (const af of (localMedia.audio_files || [])) {
+      opts.push({ value: 'file:' + af.path, label: '🎵 Có sẵn: ' + af.name });
+    }
+    for (const p of (localMedia.audio_presets || ['lofi', 'lofi-2', 'chill-summer'])) {
+      opts.push({ value: 'preset:' + p, label: '☁️ Preset YouTube: ' + p });
+    }
+    opts.push({ value: 'custom', label: '📂 Chọn file / thư mục nhạc riêng...' });
+    opts.push({ value: 'none', label: '🔇 Không nhạc nền' });
+    sel.innerHTML = opts.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
+
+    if (bgAudio) {
+      const matched = (localMedia.audio_files || []).find(f => f.path === bgAudio);
+      if (matched) {
+        sel.value = 'file:' + matched.path;
+      } else {
+        sel.value = 'custom';
+        document.getElementById('v_bg_audio').value = bgAudio;
+      }
+    } else if (bgPreset) {
+      sel.value = 'preset:' + bgPreset;
+    } else {
+      sel.value = 'none';
+    }
+    onAudioChoiceChange();
+  }
+
+  function onAudioChoiceChange() {
+    const val = document.getElementById('v_bg_audio_choice').value;
+    const customWrap = document.getElementById('v_custom_audio_wrap');
+    const prevWrap = document.getElementById('v_audio_preview_wrap');
+    const player = document.getElementById('v_audio_player');
+    customWrap.style.display = (val === 'custom') ? 'block' : 'none';
+    if (val.startsWith('file:')) {
+      const path = val.slice(5);
+      const found = (localMedia.audio_files || []).find(f => f.path === path);
+      if (found) {
+        player.src = found.url;
+        prevWrap.style.display = 'block';
+        return;
+      }
+    }
+    player.pause();
+    prevWrap.style.display = 'none';
+  }
+
+  function resolveAudioSelection() {
+    const val = document.getElementById('v_bg_audio_choice').value;
+    if (val.startsWith('file:')) return { bg_audio: val.slice(5), bg_audio_preset: '' };
+    if (val.startsWith('preset:')) return { bg_audio: '', bg_audio_preset: val.slice(7) };
+    if (val === 'custom') return { bg_audio: document.getElementById('v_bg_audio').value.trim(), bg_audio_preset: '' };
+    return { bg_audio: '', bg_audio_preset: '' };
+  }
+
+  async function browseMedia(inputId, kind, pick) {
+    const res = await api('/api/browse', 'POST', { kind, pick });
+    if (res.ok && res.path) {
+      document.getElementById(inputId).value = res.path;
+    }
+  }
+
+  async function previewVoice(which='primary') {
+    const isComment = (which === 'comment' && document.getElementById('v_comment_tts').value);
+    const payload = {
+      tts: isComment ? document.getElementById('v_comment_tts').value : document.getElementById('v_tts').value,
+      voice: isComment ? document.getElementById('v_comment_voice').value : document.getElementById('v_voice').value,
+      speed: Number(document.getElementById('v_speed').value || 1.08),
+      fpt_api_key: document.getElementById('v_fpt_key').value.trim(),
+    };
+    const wrap = document.getElementById(isComment ? 'v_comment_voice_preview_wrap' : 'v_voice_preview_wrap');
+    const player = document.getElementById(isComment ? 'v_comment_voice_player' : 'v_voice_player');
+    const res = await api('/api/preview-voice', 'POST', payload);
+    if (!res.ok) {
+      alert(res.error || 'Không thể tạo giọng nghe thử');
+      return;
+    }
+    player.src = res.url;
+    wrap.style.display = 'block';
+    player.play().catch(() => {});
+  }
+
+  function collectSharedConfig() {
+    const splitCsv = v => v.split(',').map(s => s.trim()).filter(Boolean);
+    const aud = resolveAudioSelection();
+    return {
+      keywords: splitCsv(document.getElementById('a_keywords').value),
+      users: splitCsv(document.getElementById('a_users').value),
+      feed: document.getElementById('a_feed').checked,
+      vietnamese_only: document.getElementById('a_vi_only').checked,
+      count: Number(document.getElementById('a_count').value || 2),
+      min_likes: Number(document.getElementById('a_min_likes').value || 50),
+      min_replies: Number(document.getElementById('a_min_replies').value || 10),
+      blocked_words: splitCsv(document.getElementById('a_blocked').value),
+      layout: document.getElementById('v_layout').value,
+      card_theme: document.getElementById('v_card_theme').value,
+      sort: document.getElementById('v_sort').value,
+      max_comments: Number(document.getElementById('v_max_comments').value || 8),
+      max_duration: Number(document.getElementById('v_max_duration').value || 55),
+      tts: document.getElementById('v_tts').value,
+      voice: document.getElementById('v_voice').value,
+      comment_tts: document.getElementById('v_comment_tts').value,
+      comment_voice: document.getElementById('v_comment_voice').value,
+      fpt_api_key: document.getElementById('v_fpt_key').value.trim(),
+      ai_spellcheck_provider: document.getElementById('v_ai_provider').value,
+      ai_spellcheck_api_key: document.getElementById('v_ai_key').value.trim(),
+      ai_spellcheck_model: document.getElementById('v_ai_model').value.trim(),
+      speed: Number(document.getElementById('v_speed').value || 1.08),
+      bg_video: document.getElementById('v_bg_video').value.trim(),
+      bg_video_preset: document.getElementById('v_bg_video_preset').value,
+      bg_audio: aud.bg_audio,
+      bg_audio_preset: aud.bg_audio_preset,
+      bg_volume: Number(document.getElementById('v_bg_volume').value || 0.15),
+      hide_author: document.getElementById('v_hide_author').checked,
+      no_grid: document.getElementById('v_no_grid').checked,
+      cdp_url: document.getElementById('v_cdp_url').value.trim(),
+      telegram_bot_token: document.getElementById('tg_token').value.trim(),
+      telegram_chat_id: document.getElementById('tg_chat_id').value.trim(),
+      telegram_allowed_chat_ids: splitCsv(document.getElementById('tg_allowed_ids').value),
+      telegram_public_mode: document.getElementById('tg_public_mode').checked,
+      telegram_auto_schedule: document.getElementById('tg_auto_schedule').checked,
+      telegram_schedule_time: document.getElementById('tg_schedule_time').value.trim() || '20:00',
+      telegram_topic: document.getElementById('t_topic').value,
+      telegram_limit: Number(document.getElementById('tg_limit').value || 5),
+    };
+  }
+
+  async function loadConfig() {
+    const [vres, mres, cfg] = await Promise.all([
+      api('/api/voices'),
+      api('/api/media'),
+      api('/api/config'),
+    ]);
+    piperVoices = vres.piper || [];
+    fptVoices = vres.fpt || [];
+    localMedia = mres || localMedia;
+    document.getElementById('a_keywords').value = (cfg.keywords || []).join(', ');
+    document.getElementById('a_users').value = (cfg.users || []).join(', ');
+    document.getElementById('a_count').value = cfg.count ?? 2;
+    document.getElementById('a_min_likes').value = cfg.min_likes ?? 50;
+    document.getElementById('a_min_replies').value = cfg.min_replies ?? 10;
+    document.getElementById('a_blocked').value = (cfg.blocked_words || []).join(', ');
+    document.getElementById('a_vi_only').checked = cfg.vietnamese_only !== false;
+    document.getElementById('a_feed').checked = Boolean(cfg.feed);
+
+    document.getElementById('v_layout').value = cfg.layout || 'overlay';
+    document.getElementById('v_card_theme').value = cfg.card_theme || 'light';
+    document.getElementById('v_sort').value = cfg.sort || 'likes';
+    document.getElementById('v_bg_video').value = cfg.bg_video || '';
+    document.getElementById('v_bg_video_preset').value = cfg.bg_video_preset || '';
+    document.getElementById('v_max_comments').value = cfg.max_comments ?? 8;
+    document.getElementById('v_max_duration').value = cfg.max_duration ?? 55;
+    document.getElementById('v_bg_volume').value = cfg.bg_volume ?? 0.15;
+    document.getElementById('v_tts').value = cfg.tts || 'edgetts';
+    document.getElementById('v_comment_tts').value = cfg.comment_tts ?? '';
+    document.getElementById('v_fpt_key').value = cfg.fpt_api_key || '';
+    document.getElementById('v_ai_provider').value = cfg.ai_spellcheck_provider || 'none';
+    document.getElementById('v_ai_key').value = cfg.ai_spellcheck_api_key || '';
+    document.getElementById('v_ai_model').value = cfg.ai_spellcheck_model || '';
+    document.getElementById('v_speed').value = cfg.speed ?? 1.08;
+    document.getElementById('v_hide_author').checked = Boolean(cfg.hide_author);
+    document.getElementById('v_no_grid').checked = Boolean(cfg.no_grid);
+    document.getElementById('v_cdp_url').value = cfg.cdp_url || '';
+    document.getElementById('tg_token').value = cfg.telegram_bot_token || '';
+    document.getElementById('tg_chat_id').value = cfg.telegram_chat_id || '';
+    document.getElementById('tg_allowed_ids').value = (cfg.telegram_allowed_chat_ids || []).join(', ');
+    document.getElementById('tg_public_mode').checked = cfg.telegram_public_mode !== false;
+    document.getElementById('tg_auto_schedule').checked = Boolean(cfg.telegram_auto_schedule);
+    document.getElementById('tg_schedule_time').value = cfg.telegram_schedule_time || '20:00';
+    document.getElementById('tg_limit').value = cfg.telegram_limit ?? 5;
+    if (cfg.telegram_topic) document.getElementById('t_topic').value = cfg.telegram_topic;
+    syncVoiceOptions(cfg.voice || null, cfg.comment_voice || null);
+    syncAiSpellcheckUi();
+    syncAudioChoiceOptions(cfg.bg_audio || '', cfg.bg_audio_preset ?? 'lofi');
+  }
+
+  async function saveAutoConfig() {
+    await api('/api/config', 'POST', collectSharedConfig());
+    alert('Đã lưu cài đặt mặc định vào threads_auto.json!');
+  }
+
+  async function runSingle() {
+    const url = document.getElementById('s_url').value.trim();
+    if (!url) { alert('Bạn chưa dán link Threads!'); return; }
+    const shared = collectSharedConfig();
+    await api('/api/config', 'POST', shared);
+    const res = await api('/api/run', 'POST', { mode: 'single', url, ...shared });
+    if (!res.ok) alert(res.error || 'Không thể chạy');
+    refreshStatus();
+  }
+
+  async function runAuto() {
+    await api('/api/config', 'POST', collectSharedConfig());
+    const res = await api('/api/run', 'POST', { mode: 'auto' });
+    if (!res.ok) alert(res.error || 'Không thể chạy');
+    refreshStatus();
+  }
+
+  function escHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  async function runResearch() {
+    const shared = collectSharedConfig();
+    await api('/api/config', 'POST', shared);
+    const customKws = document.getElementById('t_keywords').value.trim();
+    const res = await api('/api/run', 'POST', {
+      mode: 'research',
+      topic: document.getElementById('t_topic').value,
+      keywords: customKws,
+      limit: Number(document.getElementById('t_limit').value || 6),
+      feed: document.getElementById('t_feed').checked,
+      min_likes: shared.min_likes,
+      min_replies: shared.min_replies,
+      vietnamese_only: shared.vietnamese_only,
+    });
+    if (!res.ok) alert(res.error || 'Không thể chạy Agent');
+    refreshStatus();
+  }
+
+  async function detectTelegramChat() {
+    const token = document.getElementById('tg_token').value.trim();
+    if (!token) { alert('Hãy dán Telegram Bot Token trước!'); return; }
+    const res = await api('/api/telegram/detect', 'POST', { token });
+    if (!res.ok) { alert(res.error || 'Không thể kết nối Telegram Bot'); return; }
+    if (!res.chat_id) {
+      alert('Đã kết nối bot @' + (res.bot_username || '') + '! Bạn hãy mở Telegram nhắn /start cho bot đó rồi bấm Tự dò lại.');
+      return;
+    }
+    document.getElementById('tg_chat_id').value = res.chat_id;
+    await api('/api/config', 'POST', collectSharedConfig());
+    alert('Đã nhận Chat ID: ' + res.chat_id + ' (@' + (res.username || '') + ') và lưu vào cấu hình!');
+  }
+
+  let tgRunningState = false;
+  async function toggleTelegramBot() {
+    await api('/api/config', 'POST', collectSharedConfig());
+    const endpoint = tgRunningState ? '/api/telegram/stop' : '/api/telegram/start';
+    const res = await api(endpoint, 'POST', {});
+    if (!res.ok) alert(res.error || 'Không thể đổi trạng thái Bot');
+    refreshStatus();
+  }
+
+  async function pushTelegramNow() {
+    const shared = collectSharedConfig();
+    if (!shared.telegram_bot_token || !shared.telegram_chat_id) {
+      alert('Vui lòng nhập Bot Token và Chat ID trước khi gửi qua Telegram!');
+      return;
+    }
+    await api('/api/config', 'POST', shared);
+    const res = await api('/api/run', 'POST', {
+      mode: 'push_telegram',
+      topic: shared.telegram_topic,
+      limit: shared.telegram_limit,
+    });
+    if (!res.ok) alert(res.error || 'Không thể chạy');
+    refreshStatus();
+  }
+
+  async function createVideoFromTrend(url) {
+    const shared = collectSharedConfig();
+    await api('/api/config', 'POST', shared);
+    const res = await api('/api/run', 'POST', { mode: 'single', url, ...shared });
+    if (!res.ok) {
+      alert(res.error || 'Không thể tạo video');
+      return;
+    }
+    document.getElementById('s_url').value = url;
+    refreshStatus();
+  }
+
+  async function loadTrends() {
+    const data = await api('/api/trends');
+    const report = data.report || {};
+    const items = report.items || [];
+    const metaEl = document.getElementById('trendMeta');
+    const termsEl = document.getElementById('trendHotTerms');
+    const listEl = document.getElementById('trendList');
+
+    if (!report.updated_at) {
+      metaEl.textContent = 'Chưa có dữ liệu nghiên cứu. Chọn chủ đề rồi bấm "Agent Nghiên Cứu Trend Ngay" (0 tốn token AI).';
+      termsEl.innerHTML = '';
+      listEl.innerHTML = '';
+      return;
+    }
+
+    const dt = new Date(report.updated_at * 1000).toLocaleString('vi-VN');
+    metaEl.innerHTML = `<strong>${escHtml(report.topic_label || '')}</strong> • Cập nhật: ${escHtml(dt)} • Đã quét ${report.total_scanned || 0} bài VN, lọc top ${items.length} bài hay nhất:`;
+
+    const terms = report.hot_terms || [];
+    termsEl.innerHTML = terms.length
+      ? '<span style="font-size:12px;color:var(--muted);align-self:center;">Cụm từ hot:</span>' +
+        terms.map(t => `<button type="button" class="chip" data-term="${escHtml(t)}" onclick="document.getElementById('t_keywords').value=this.dataset.term">${escHtml(t)}</button>`).join('')
+      : '';
+
+    if (!items.length) {
+      listEl.innerHTML = '<div style="color:var(--muted);font-size:13px;">Chưa tìm thấy bài phù hợp ngưỡng hiện tại (thử giảm Min Likes/Replies hoặc đổi chủ đề).</div>';
+      return;
+    }
+
+    listEl.innerHTML = items.map((item, idx) => {
+      const cmts = (item.top_comments || []).slice(0, 4).map(c => `
+        <div class="trend-cmt">
+          <strong>@${escHtml(c.author || 'ẩn danh')}</strong> (${c.likes || 0} ♥): ${escHtml(c.text)}
+        </div>
+      `).join('');
+      return `
+        <div class="trend-card">
+          <div class="trend-head">
+            <span><strong>#${idx + 1} @${escHtml(item.author || 'threads')}</strong></span>
+            <span class="trend-score">Điểm Trend: ${item.trend_score}</span>
+          </div>
+          <div class="trend-reason">✨ ${escHtml(item.reason)}</div>
+          <div class="trend-body">${escHtml(item.text)}</div>
+          ${cmts ? `<div class="trend-cmts">${cmts}</div>` : ''}
+          <div class="actions" style="margin-top:10px;">
+            <button type="button" class="btn btn-primary" style="padding:8px 13px;font-size:13px;" onclick='createVideoFromTrend(${JSON.stringify(item.url)})'>🎬 Tạo Video Bài Này</button>
+            <a class="btn btn-secondary" style="padding:8px 13px;font-size:13px;text-decoration:none;" href="${escHtml(item.url)}" target="_blank">🔗 Mở trên Threads</a>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function toggleCookiePanel() {
+    const el = document.getElementById('cookieImportPanel');
+    el.style.display = (el.style.display === 'none') ? 'block' : 'none';
+  }
+
+  async function importCookies() {
+    const raw = document.getElementById('rawCookieInput').value.trim();
+    if (!raw) { alert('Bạn chưa dán cookie hoặc sessionid!'); return; }
+    const res = await api('/api/threads/import-cookies', 'POST', { raw });
+    if (!res.ok) {
+      alert(res.error || 'Không thể lưu cookie');
+      return;
+    }
+    document.getElementById('rawCookieInput').value = '';
+    document.getElementById('cookieImportPanel').style.display = 'none';
+    alert('✅ Đã lưu cookie đăng nhập Threads thành công!');
+    refreshStatus();
+  }
+
+  async function startLogin() {
+    const shared = collectSharedConfig();
+    await api('/api/config', 'POST', shared);
+    const res = await api('/api/run', 'POST', { mode: 'login', cdp_url: shared.cdp_url });
+    if (!res.ok) alert(res.error || 'Đang có tiến trình khác chạy');
+    refreshStatus();
+  }
+
+  async function confirmLogin() {
+    await api('/api/confirm-login', 'POST');
+    refreshStatus();
+  }
+
+  async function stopJob() {
+    await api('/api/stop', 'POST');
+    refreshStatus();
+  }
+
+  async function openFolder() {
+    await api('/api/open-results', 'POST');
+  }
+
+  let prevRunning = false;
+  let prevTgActive = false;
+  let prevTgFinishedAt = null;
+  let prevVideoCount = null;
+  let logViewMode = 'auto';
+  let autoPreferSource = 'web';
+  let lastStatusPayload = null;
+
+  function setLogMode(mode) {
+    logViewMode = mode;
+    const map = { auto: 'btnLogAuto', web: 'btnLogWeb', tg: 'btnLogTg' };
+    Object.entries(map).forEach(([k, id]) => {
+      const btn = document.getElementById(id);
+      if (btn) btn.className = 'btn ' + (k === mode ? 'btn-primary' : 'btn-secondary');
+    });
+    if (lastStatusPayload) renderConsole(lastStatusPayload);
+  }
+
+  function renderConsole(st) {
+    const box = document.getElementById('consoleBox');
+    const hint = document.getElementById('logSourceHint');
+    const webLogs = st.logs || [];
+    const tgLogs = st.tg_logs || [];
+    let src = logViewMode;
+    if (src === 'auto') {
+      if (st.running) {
+        src = 'web';
+      } else if (st.tg_active_job) {
+        src = 'tg';
+      } else if (autoPreferSource === 'tg' && tgLogs.length) {
+        src = 'tg';
+      } else if (!webLogs.length && tgLogs.length) {
+        src = 'tg';
+      } else {
+        src = 'web';
+      }
+    }
+    const lines = (src === 'tg') ? tgLogs : webLogs;
+    if (hint) {
+      if (src === 'tg') {
+        hint.textContent = st.tg_active_job
+          ? ('🤖 Telegram đang chạy: ' + (st.tg_active_job.label || 'Xử lý'))
+          : '🤖 Đang hiển thị nhật ký Telegram Bot (kể cả khi chạy từ Run_Telegram_Bot.command).';
+      } else {
+        hint.textContent = st.running
+          ? ('🌐 Web đang chạy: ' + st.mode)
+          : '🌐 Đang hiển thị nhật ký từ nút bấm trên Web.';
+      }
+    }
+    if (lines.length) {
+      box.textContent = lines.join('\n');
+      box.scrollTop = box.scrollHeight;
+    } else {
+      box.textContent = (src === 'tg')
+        ? 'Chưa có nhật ký Telegram Bot (hãy bật Bot hoặc mở Run_Telegram_Bot.command).'
+        : 'Chưa có tiến trình Web nào đang chạy.';
+    }
+  }
+
+  async function refreshStatus() {
+    const st = await api('/api/status');
+    lastStatusPayload = st;
+    const dot = document.getElementById('statusDot');
+    const txt = document.getElementById('statusText');
+    const authBadge = document.getElementById('authBadge');
+    const btnConfirm = document.getElementById('btnConfirmLogin');
+    const btnHeaderStop = document.getElementById('btnHeaderStop');
+    const tgActive = Boolean(st.tg_active_job);
+    dot.className = 'dot' + ((st.running || tgActive) ? ' running' : '');
+    if (st.running) {
+      txt.textContent = 'Đang chạy: ' + st.mode;
+    } else if (tgActive) {
+      txt.textContent = 'Telegram: ' + (st.tg_active_job.label || 'Đang tạo video');
+    } else if (st.tg_running) {
+      txt.textContent = 'Sẵn sàng • Bot Telegram bật';
+    } else {
+      txt.textContent = 'Sẵn sàng';
+    }
+    authBadge.textContent = st.logged_in ? '🟢 Đã lưu phiên Threads' : '⚪ Chưa đăng nhập';
+    authBadge.style.color = st.logged_in ? '#4ade80' : 'var(--muted)';
+    btnConfirm.style.display = (st.running && st.mode === 'login') ? 'inline-block' : 'none';
+    btnHeaderStop.style.display = st.running ? 'inline-block' : 'none';
+    document.getElementById('btnRunSingle').disabled = st.running;
+    document.getElementById('btnRunAuto').disabled = st.running;
+    const btnRes = document.getElementById('btnRunResearch');
+    if (btnRes) btnRes.disabled = st.running;
+    const btnPush = document.getElementById('btnTgPush');
+    if (btnPush) btnPush.disabled = st.running;
+
+    tgRunningState = Boolean(st.tg_running);
+    const tgPill = document.getElementById('tgStatusPill');
+    const btnTg = document.getElementById('btnTgToggle');
+    const tgLogBox = document.getElementById('tgLogBox');
+    if (tgPill && btnTg) {
+      tgPill.textContent = tgRunningState ? '🟢 Bot đang lắng nghe' : '⚪ Bot đang tắt';
+      tgPill.style.color = tgRunningState ? '#4ade80' : 'var(--muted)';
+      btnTg.textContent = tgRunningState ? '⏹ Tắt Bot Lắng Nghe' : '▶ Bật Bot Lắng Nghe';
+      btnTg.className = 'btn ' + (tgRunningState ? 'btn-danger' : 'btn-primary');
+    }
+    if (tgLogBox && st.tg_logs) {
+      tgLogBox.textContent = st.tg_logs.slice(-6).join('\n');
+    }
+
+    if (st.running && !prevRunning) {
+      autoPreferSource = 'web';
+    } else if (tgActive || (prevTgFinishedAt !== null && st.tg_last_finished_at > prevTgFinishedAt)) {
+      autoPreferSource = 'tg';
+    } else if (prevTgFinishedAt === null && st.tg_last_finished_at > 0 && !(st.logs || []).length) {
+      autoPreferSource = 'tg';
+    }
+    renderConsole(st);
+
+    const tgDone = (prevTgActive && !tgActive) || (prevTgFinishedAt !== null && st.tg_last_finished_at > prevTgFinishedAt);
+    const vidChanged = (prevVideoCount !== null && st.video_count !== prevVideoCount);
+    if ((prevRunning && !st.running) || tgDone || vidChanged) {
+      loadVideos();
+      loadTrends();
+    }
+    prevRunning = st.running;
+    prevTgActive = tgActive;
+    prevTgFinishedAt = st.tg_last_finished_at || 0;
+    prevVideoCount = (typeof st.video_count === 'number') ? st.video_count : prevVideoCount;
+  }
+
+  async function loadVideos() {
+    const data = await api('/api/videos');
+    const list = document.getElementById('videoList');
+    document.getElementById('vidCount').textContent = data.videos.length;
+    if (!data.videos.length) {
+      list.innerHTML = '<div style="color:var(--muted);font-size:13px;">Chưa có video nào trong results/threads/</div>';
+      return;
+    }
+    list.innerHTML = data.videos.map(v => `
+      <div class="video-item">
+        <div class="video-meta">
+          <span><strong>${v.name}</strong> (${v.size_mb} MB)</span>
+          <a class="dl" href="${v.url}" download="${v.name}">⬇ Tải về</a>
+        </div>
+        <video controls preload="metadata" src="${v.url}"></video>
+      </div>
+    `).join('');
+  }
+
+  function refreshAll() {
+    refreshStatus();
+    loadVideos();
+    loadTrends();
+  }
+
+  loadConfig();
+  refreshAll();
+  setInterval(refreshStatus, 1800);
+</script>
+</body>
+</html>
+"""
+
+
+class ThreadsGUIHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def _send_json(self, data: Any, status: int = 200) -> None:
+        raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _read_json_body(self) -> Dict[str, Any]:
+        length = int(self.headers.get("Content-Length", "0"))
+        if length <= 0:
+            return {}
+        return json.loads(self.rfile.read(length).decode("utf-8"))
+
+    def _serve_file_with_range(self, file_path: Path, default_mime: str) -> None:
+        mime, _ = mimetypes.guess_type(str(file_path))
+        file_size = file_path.stat().st_size
+        range_hdr = self.headers.get("Range")
+        if range_hdr and range_hdr.startswith("bytes="):
+            spec = range_hdr.replace("bytes=", "").split(",")[0].strip()
+            start_s, _, end_s = spec.partition("-")
+            start = int(start_s) if start_s else 0
+            end = int(end_s) if end_s else file_size - 1
+            end = min(end, file_size - 1)
+            length = max(0, end - start + 1)
+            with file_path.open("rb") as f:
+                f.seek(start)
+                chunk = f.read(length)
+            self.send_response(HTTPStatus.PARTIAL_CONTENT)
+            self.send_header("Content-Type", mime or default_mime)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+            self.send_header("Content-Length", str(length))
+            self.end_headers()
+            self.wfile.write(chunk)
+            return
+
+        data = file_path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", mime or default_mime)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/":
+            body = HTML_PAGE.encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/api/config":
+            self._send_json(_read_auto_config())
+            return
+        if parsed.path == "/api/voices":
+            self._send_json(
+                {
+                    "piper": list(discover_piper_voices().keys()),
+                    "fpt": FPT_VOICES,
+                }
+            )
+            return
+        if parsed.path == "/api/media":
+            self._send_json(_list_local_media())
+            return
+        if parsed.path == "/api/status":
+            st_payload = JOBS.status()
+            tg_shared = read_telegram_gui_status(state_file=TG_STATE_PATH, log_file=TG_LOG_PATH)
+            st_payload["tg_running"] = TG_BOT.is_running() or tg_shared["tg_external_active"]
+            st_payload["tg_active_job"] = tg_shared["tg_active_job"]
+            st_payload["tg_last_finished_at"] = tg_shared["tg_last_finished_at"]
+            st_payload["tg_logs"] = tg_shared["tg_file_logs"] or TG_BOT.recent_logs()
+            st_payload["video_count"] = len(list(RESULTS_DIR.glob("*.mp4"))) if RESULTS_DIR.exists() else 0
+            self._send_json(st_payload)
+            return
+        if parsed.path == "/api/videos":
+            self._send_json({"videos": _list_videos()})
+            return
+        if parsed.path == "/api/trends":
+            topics = [{"id": k, "label": v["label"], "keywords": v["keywords"]} for k, v in TREND_TOPICS.items()]
+            self._send_json({"topics": topics, "report": load_trends_report()})
+            return
+        if parsed.path == "/preview-voice.mp3":
+            if not PREVIEW_AUDIO_PATH.is_file():
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self._serve_file_with_range(PREVIEW_AUDIO_PATH, "audio/mpeg")
+            return
+        if parsed.path.startswith("/media/audio/"):
+            filename = Path(urllib.parse.unquote(parsed.path[len("/media/audio/"):])).name
+            file_path = (BG_AUDIO_DIR / filename).resolve()
+            if not file_path.is_file() or file_path.parent != BG_AUDIO_DIR.resolve():
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self._serve_file_with_range(file_path, "audio/mpeg")
+            return
+        if parsed.path.startswith("/videos/"):
+            filename = Path(urllib.parse.unquote(parsed.path[len("/videos/"):])).name
+            file_path = (RESULTS_DIR / filename).resolve()
+            if not file_path.is_file() or file_path.parent != RESULTS_DIR.resolve():
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self._serve_file_with_range(file_path, "video/mp4")
+            return
+        self.send_error(HTTPStatus.NOT_FOUND)
+
+    def do_POST(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/config":
+            data = self._read_json_body()
+            AUTO_CONFIG_PATH.write_text(
+                json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/run":
+            data = self._read_json_body()
+            mode = data.get("mode", "single")
+            args: List[str] = []
+
+            if mode == "login":
+                args = ["--login"]
+                if data.get("cdp_url"):
+                    args.extend(["--cdp", str(data["cdp_url"])])
+            elif mode == "auto":
+                args = ["--auto"]
+            elif mode == "research":
+                args = [
+                    "--research",
+                    "--topic", str(data.get("topic", "all")),
+                    "--research-limit", str(data.get("limit", 6)),
+                    "--min-likes", str(data.get("min_likes", 40)),
+                    "--min-replies", str(data.get("min_replies", 8)),
+                ]
+                if data.get("keywords"):
+                    args.extend(["--keywords", str(data["keywords"])])
+                if data.get("feed"):
+                    args.append("--feed")
+                if data.get("vietnamese_only") is False:
+                    args.append("--all-languages")
+            elif mode == "push_telegram":
+                args = [
+                    "--push-telegram",
+                    "--topic", str(data.get("telegram_topic") or data.get("topic") or "all"),
+                    "--research-limit", str(data.get("telegram_limit") or data.get("limit") or 5),
+                ]
+            else:
+                url = str(data.get("url", "")).strip()
+                if not url:
+                    self._send_json({"ok": False, "error": "Thiếu link Threads."}, status=400)
+                    return
+                args = [
+                    url,
+                    "--tts", str(data.get("tts", "edgetts")),
+                    "--voice", str(data.get("voice", "vi-VN-HoaiMyNeural")),
+                    "--speed", str(data.get("speed", 1.08)),
+                    "--layout", str(data.get("layout", "overlay")),
+                    "--card-theme", str(data.get("card_theme", "light")),
+                    "--bg-audio-preset", str(data.get("bg_audio_preset", "lofi")),
+                    "--bg-volume", str(data.get("bg_volume", 0.15)),
+                    "--max-comments", str(data.get("max_comments", 8)),
+                    "--max-duration", str(data.get("max_duration", 55)),
+                    "--sort", str(data.get("sort", "likes")),
+                ]
+                if data.get("comment_tts"):
+                    args.extend(["--comment-tts", str(data["comment_tts"])])
+                if data.get("comment_voice"):
+                    args.extend(["--comment-voice", str(data["comment_voice"])])
+                if data.get("fpt_api_key"):
+                    args.extend(["--fpt-api-key", str(data["fpt_api_key"])])
+                if data.get("ai_spellcheck_provider") and data.get("ai_spellcheck_provider") != "none":
+                    args.extend(["--ai-spellcheck", str(data["ai_spellcheck_provider"])])
+                if data.get("ai_spellcheck_api_key"):
+                    args.extend(["--ai-api-key", str(data["ai_spellcheck_api_key"])])
+                if data.get("ai_spellcheck_model"):
+                    args.extend(["--ai-model", str(data["ai_spellcheck_model"])])
+                if data.get("bg_audio"):
+                    args.extend(["--bg-audio", str(data["bg_audio"])])
+                if data.get("bg_video"):
+                    args.extend(["--bg-video", str(data["bg_video"])])
+                if data.get("bg_video_preset"):
+                    args.extend(["--bg-video-preset", str(data["bg_video_preset"])])
+                if data.get("hide_author"):
+                    args.append("--hide-author")
+                if data.get("no_grid"):
+                    args.append("--no-grid")
+                if data.get("cdp_url"):
+                    args.extend(["--cdp", str(data["cdp_url"])])
+
+            started = JOBS.start(args, mode=mode)
+            if not started:
+                self._send_json(
+                    {"ok": False, "error": "Đang có tiến trình khác chạy. Vui lòng đợi hoặc bấm Dừng."},
+                    status=409,
+                )
+                return
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/browse":
+            data = self._read_json_body()
+            picked = _browse_macos_path(
+                kind=str(data.get("kind", "video")),
+                pick=str(data.get("pick", "file")),
+            )
+            self._send_json({"ok": bool(picked), "path": picked or ""})
+            return
+
+        if parsed.path == "/api/preview-voice":
+            data = self._read_json_body()
+            PREVIEW_AUDIO_PATH.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                _synthesize_text(
+                    text="Xin chào, đây là giọng đọc thử cho video Threads của bạn.",
+                    filepath=PREVIEW_AUDIO_PATH,
+                    tts_provider=str(data.get("tts", "edgetts")),
+                    voice=str(data.get("voice", "vi-VN-HoaiMyNeural")),
+                    speed=float(data.get("speed", 1.08)),
+                    fpt_api_key=str(data.get("fpt_api_key", "")).strip() or None,
+                )
+                import time
+
+                self._send_json({"ok": True, "url": f"/preview-voice.mp3?t={int(time.time() * 1000)}"})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/confirm-login":
+            self._send_json({"ok": JOBS.send_input("\n")})
+            return
+
+        if parsed.path == "/api/threads/import-cookies":
+            data = self._read_json_body()
+            try:
+                import_threads_cookies(str(data.get("raw", "")), AUTH_FILE_PATH)
+                self._send_json({"ok": True, "logged_in": has_valid_threads_session(AUTH_FILE_PATH)})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/stop":
+            self._send_json({"ok": JOBS.stop()})
+            return
+
+        if parsed.path == "/api/open-results":
+            RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+            if sys.platform == "darwin":
+                subprocess.Popen(["open", str(RESULTS_DIR)])
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/telegram/detect":
+            data = self._read_json_body()
+            token = str(data.get("token", "")).strip()
+            try:
+                info = detect_telegram_chat_id(token) or {}
+                self._send_json({"ok": True, **info})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/telegram/start":
+            cfg = _read_auto_config()
+            if not str(cfg.get("telegram_bot_token", "")).strip():
+                self._send_json({"ok": False, "error": "Chưa nhập Telegram Bot Token."}, status=400)
+                return
+            TG_BOT.start()
+            self._send_json({"ok": True, "tg_running": TG_BOT.is_running()})
+            return
+
+        if parsed.path == "/api/telegram/stop":
+            self._send_json({"ok": TG_BOT.stop(), "tg_running": TG_BOT.is_running()})
+            return
+
+        self.send_error(HTTPStatus.NOT_FOUND)
+
+
+def main() -> None:
+    cfg = _read_auto_config()
+    if (
+        str(cfg.get("telegram_bot_token", "")).strip()
+        and str(cfg.get("telegram_chat_id", "")).strip()
+        and cfg.get("telegram_auto_schedule")
+    ):
+        TG_BOT.start()
+    server = ThreadingHTTPServer((HOST, PORT), ThreadsGUIHandler)
+    url = f"http://{HOST}:{PORT}"
+    print(f"Threads Video Maker GUI đang chạy tại: {url}")
+    print("Nhấn Ctrl+C để tắt.")
+    threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nĐang tắt GUI...")
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    main()

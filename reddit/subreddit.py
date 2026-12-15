@@ -95,7 +95,10 @@ def get_subreddit_threads(POST_ID: str):
     if submission is None:
         return get_subreddit_threads(POST_ID)  # submission already done. rerun
 
-    elif not submission.num_comments and settings.config["settings"]["storymode"] == "false":
+    # Sort comments by top upvotes before PRAW fetches the submission/comments
+    submission.comment_sort = "top"
+
+    if not submission.num_comments and settings.config["settings"]["storymode"] == "false":
         print_substep("No comments found. Skipping.")
         exit()
 

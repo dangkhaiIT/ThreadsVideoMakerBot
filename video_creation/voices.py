@@ -3,6 +3,7 @@ from typing import Tuple
 from rich.console import Console
 
 from TTS.aws_polly import AWSPolly
+from TTS.edge_tts import EdgeTTS
 from TTS.elevenlabs import elevenlabs
 from TTS.engine_wrapper import TTSEngine
 from TTS.GTTS import GTTS
@@ -17,6 +18,7 @@ console = Console()
 
 TTSProviders = {
     "GoogleTranslate": GTTS,
+    "EdgeTTS": EdgeTTS,
     "AWSPolly": AWSPolly,
     "StreamlabsPolly": StreamlabsPolly,
     "TikTok": TikTok,

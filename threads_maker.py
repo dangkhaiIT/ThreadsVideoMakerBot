@@ -1,0 +1,596 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from threads.discovery import (
+    DEFAULT_DONE_FILE,
+    DEFAULT_KEYWORDS,
+    discover_threads_posts,
+    mark_thread_done,
+)
+from threads.scraper import extract_threads_post, parse_threads_url, save_threads_login_state
+from threads.telegram_bot import push_trends_to_telegram, run_telegram_bot_loop
+from threads.trend_agent import DEFAULT_TRENDS_FILE, research_threads_trends
+from utils.console import print_step, print_substep
+from video_creation.threads_video import (
+    generate_threads_tts,
+    render_threads_video,
+    resolve_background_audio,
+    resolve_background_video,
+)
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Generate vertical Reel/TikTok videos from Threads posts and top comments."
+    )
+    parser.add_argument(
+        "url",
+        nargs="?",
+        help="Threads post URL (e.g. https://www.threads.com/@user/post/<id>). Optional when using --auto or --login.",
+    )
+    parser.add_argument(
+        "--auto",
+        action="store_true",
+        help="Auto-discover high-engagement Threads posts (0 AI tokens) and batch-generate videos.",
+    )
+    parser.add_argument(
+        "--config",
+        default="threads_auto.json",
+        help="Optional JSON config file for --auto mode defaults (default: threads_auto.json if present).",
+    )
+    parser.add_argument(
+        "--count",
+        type=int,
+        default=None,
+        help="Number of videos to generate in --auto mode (default: 1).",
+    )
+    parser.add_argument(
+        "--keywords",
+        default=None,
+        help="Comma-separated Threads search keywords for --auto mode (e.g. 'tâm sự,layoff,đi làm').",
+    )
+    parser.add_argument(
+        "--users",
+        default=None,
+        help="Comma-separated Threads handles to monitor in --auto mode (e.g. 'user1,user2').",
+    )
+    parser.add_argument(
+        "--feed",
+        action="store_true",
+        help="Include Threads home feed in --auto discovery (works best after --login).",
+    )
+    parser.add_argument(
+        "--min-likes",
+        type=int,
+        default=None,
+        help="Minimum post likes required in --auto mode (default: 50).",
+    )
+    parser.add_argument(
+        "--min-replies",
+        type=int,
+        default=None,
+        help="Minimum post replies required in --auto mode (default: 10).",
+    )
+    parser.add_argument(
+        "--blocked-words",
+        default=None,
+        help="Comma-separated blocked words/phrases to skip in posts and comments.",
+    )
+    parser.add_argument(
+        "--all-languages",
+        action="store_true",
+        help="Allow non-Vietnamese/foreign Threads posts in --auto discovery (disabled by default).",
+    )
+    parser.add_argument(
+        "--done-file",
+        default=str(DEFAULT_DONE_FILE),
+        help=f"JSON history file to avoid duplicate videos (default: {DEFAULT_DONE_FILE}).",
+    )
+    parser.add_argument(
+        "--research",
+        action="store_true",
+        help="Run Trend Research Agent to scan & rank Vietnamese posts and top comments without rendering yet.",
+    )
+    parser.add_argument(
+        "--topic",
+        default="all",
+        help="Topic key for --research (all, tam_su, tinh_yeu, cong_so, tai_chinh, gen_z, goc_nhin).",
+    )
+    parser.add_argument(
+        "--research-limit",
+        type=int,
+        default=6,
+        help="Number of top researched posts to output in --research mode (default: 6).",
+    )
+    parser.add_argument(
+        "--trends-file",
+        default=str(DEFAULT_TRENDS_FILE),
+        help=f"Output JSON file for Trend Research Agent (default: {DEFAULT_TRENDS_FILE}).",
+    )
+    parser.add_argument(
+        "--telegram-bot",
+        action="store_true",
+        help="Start Telegram Bot listener (handles inline video approval & daily auto-research).",
+    )
+    parser.add_argument(
+        "--push-telegram",
+        action="store_true",
+        help="Run Trend Research Agent once and send top picks with buttons to Telegram.",
+    )
+    parser.add_argument(
+        "--login",
+        action="store_true",
+        help="Open a browser window to log into Threads once and save session cookies.",
+    )
+    parser.add_argument(
+        "--auth-file",
+        default="threads_auth.json",
+        help="Path to Playwright storage_state JSON for Threads login (default: threads_auth.json).",
+    )
+    parser.add_argument(
+        "--cdp",
+        default=None,
+        help="Optional Chrome DevTools URL (e.g. http://127.0.0.1:9222) to reuse an open Chrome session.",
+    )
+    parser.add_argument(
+        "--max-comments",
+        type=int,
+        default=8,
+        help="Maximum number of top comments to extract per post (default: 8).",
+    )
+    parser.add_argument(
+        "--min-length",
+        type=int,
+        default=1,
+        help="Minimum comment character length (default: 1).",
+    )
+    parser.add_argument(
+        "--max-length",
+        type=int,
+        default=800,
+        help="Maximum comment character length (default: 800).",
+    )
+    parser.add_argument(
+        "--sort",
+        choices=["likes", "top"],
+        default="likes",
+        help="Comment ordering: 'likes' (highest likes first) or 'top' (Threads 'Hàng đầu' order). Default: likes.",
+    )
+    parser.add_argument(
+        "--hide-author",
+        action="store_true",
+        help="Hide author username and timestamp on Threads cards (shown by default).",
+    )
+    parser.add_argument(
+        "--show-author",
+        action="store_true",
+        help="Deprecated no-op (author username and timestamp are now shown by default).",
+    )
+    parser.add_argument(
+        "--tts",
+        choices=["edgetts", "fpt", "gtts", "piper"],
+        default="edgetts",
+        help="TTS engine for voiceover (default: edgetts).",
+    )
+    parser.add_argument(
+        "--voice",
+        default="vi-VN-HoaiMyNeural",
+        help="Voice name or .onnx path (default: vi-VN-HoaiMyNeural).",
+    )
+    parser.add_argument(
+        "--comment-tts",
+        choices=["", "edgetts", "fpt", "gtts", "piper"],
+        default="",
+        help="Optional separate TTS engine for comments (e.g. fpt). Leave empty to reuse --tts.",
+    )
+    parser.add_argument(
+        "--comment-voice",
+        default="",
+        help="Optional separate voice for comments (e.g. banmai).",
+    )
+    parser.add_argument(
+        "--fpt-api-key",
+        default=None,
+        help="FPT.AI TTS API key (optional; can also be set via FPT_API_KEY env or threads_auto.json).",
+    )
+    parser.add_argument(
+        "--ai-spellcheck",
+        choices=["none", "gemini", "groq", "openai", "ollama"],
+        default="none",
+        help="Optional AI provider to contextually fix Vietnamese spelling before TTS (default: none).",
+    )
+    parser.add_argument(
+        "--ai-api-key",
+        default=None,
+        help="API key for AI spellcheck (Gemini/Groq/OpenAI; optional if set in threads_auto.json or env).",
+    )
+    parser.add_argument(
+        "--ai-model",
+        default="",
+        help="Optional model override for AI spellcheck (e.g. gemini-2.5-flash-lite).",
+    )
+    parser.add_argument(
+        "--speed",
+        type=float,
+        default=1.05,
+        help="Reading speed multiplier for Piper ONNX (e.g. 1.05 slightly faster, default: 1.05).",
+    )
+    parser.add_argument(
+        "--lang",
+        default="vi",
+        help="Language code for gTTS fallback (default: vi).",
+    )
+    parser.add_argument(
+        "--max-duration",
+        type=float,
+        default=60.0,
+        help="Target maximum video duration in seconds (default: 60).",
+    )
+    parser.add_argument(
+        "--silence",
+        type=float,
+        default=0.25,
+        help="Silence pause between cards in seconds (default: 0.25).",
+    )
+    parser.add_argument(
+        "--bg-video",
+        default=None,
+        help="Path to local background .mp4 file or folder of videos.",
+    )
+    parser.add_argument(
+        "--bg-video-preset",
+        default="",
+        help="Optional background video preset key from utils/background_videos.json (e.g. minecraft).",
+    )
+    parser.add_argument(
+        "--bg-audio",
+        default=None,
+        help="Path to local background music .mp3/.wav file or folder.",
+    )
+    parser.add_argument(
+        "--bg-audio-preset",
+        default="lofi",
+        help="Background music preset key from utils/background_audios.json (default: lofi; pass '' to disable).",
+    )
+    parser.add_argument(
+        "--bg-volume",
+        type=float,
+        default=0.15,
+        help="Background music volume relative to voice (default: 0.15).",
+    )
+    parser.add_argument(
+        "--layout",
+        choices=["split", "overlay"],
+        default="overlay",
+        help="Video layout: 'overlay' (full 9:16 background video + centered card) or 'split' (Reel top card + bottom 16:9 clip). Default: overlay.",
+    )
+    parser.add_argument(
+        "--card-theme",
+        choices=["light", "dark"],
+        default="light",
+        help="Threads card background theme: 'light' (white card) or 'dark' (dark card). Default: light.",
+    )
+    parser.add_argument(
+        "--no-grid",
+        action="store_true",
+        help="Disable the subtle retro wireframe grid on the black canvas.",
+    )
+    parser.add_argument(
+        "--width",
+        type=int,
+        default=1080,
+        help="Output video width in pixels (default: 1080).",
+    )
+    parser.add_argument(
+        "--height",
+        type=int,
+        default=1920,
+        help="Output video height in pixels (default: 1920).",
+    )
+    parser.add_argument(
+        "--output",
+        default=None,
+        help="Output MP4 path (default: results/threads/<post_id>.mp4).",
+    )
+    parser.add_argument(
+        "--headed",
+        action="store_true",
+        help="Run Playwright Chromium with a visible window while scraping Threads.",
+    )
+    return parser
+
+
+def _load_auto_config(config_path: Optional[str]) -> Dict[str, Any]:
+    if not config_path:
+        return {}
+    p = Path(config_path)
+    if not p.exists():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception as exc:
+        print_substep(f"Warning: could not parse {p} ({exc}); using CLI defaults.", style="yellow")
+        return {}
+
+
+def _split_csv(raw: Optional[str]) -> List[str]:
+    if not raw:
+        return []
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def _process_single_thread(
+    url: str,
+    args: argparse.Namespace,
+    blocked_words: List[str],
+    output_path: Optional[Path] = None,
+) -> tuple[Dict[str, Any], Path]:
+    _, shortcode = parse_threads_url(url)
+    temp_dir = Path("assets/temp") / shortcode
+
+    threads_obj = extract_threads_post(
+        url=url,
+        max_comments=args.max_comments,
+        min_comment_length=args.min_length,
+        max_comment_length=args.max_length,
+        sort_mode=args.sort,
+        mask_author=bool(getattr(args, "hide_author", False)),
+        headless=not args.headed,
+        cdp_url=args.cdp,
+        storage_state=args.auth_file,
+        blocked_words=blocked_words,
+        vietnamese_only_comments=bool(getattr(args, "vietnamese_only_comments", False)),
+        card_theme=str(getattr(args, "card_theme", "light")),
+        output_dir=temp_dir,
+    )
+
+    voice_path, segments, total_duration = generate_threads_tts(
+        threads_obj=threads_obj,
+        temp_dir=temp_dir,
+        tts_provider=args.tts,
+        voice=args.voice,
+        comment_tts_provider=getattr(args, "comment_tts", "") or None,
+        comment_voice=getattr(args, "comment_voice", "") or None,
+        lang=args.lang,
+        max_duration=args.max_duration,
+        silence_duration=args.silence,
+        speed=args.speed,
+        fpt_api_key=getattr(args, "fpt_api_key", None),
+        ai_spellcheck_provider=getattr(args, "ai_spellcheck", "none"),
+        ai_spellcheck_api_key=getattr(args, "ai_api_key", None),
+        ai_spellcheck_model=getattr(args, "ai_model", "") or None,
+    )
+
+    bg_video_path = resolve_background_video(args.bg_video, preset=args.bg_video_preset)
+    bg_audio_path = resolve_background_audio(args.bg_audio, preset=args.bg_audio_preset)
+
+    final_path = render_threads_video(
+        threads_obj=threads_obj,
+        segments=segments,
+        voice_path=voice_path,
+        total_duration=total_duration,
+        temp_dir=temp_dir,
+        output_path=output_path,
+        bg_video_path=bg_video_path,
+        bg_audio_path=bg_audio_path,
+        bg_audio_volume=args.bg_volume,
+        width=args.width,
+        height=args.height,
+        layout=args.layout,
+        grid_bg=not args.no_grid,
+    )
+    return threads_obj, final_path
+
+
+def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    cfg = _load_auto_config(args.config)
+
+    if args.login:
+        save_threads_login_state(args.auth_file, cdp_url=args.cdp or cfg.get("cdp_url") or None)
+        if not args.url and not args.auto and not args.research and not args.telegram_bot and not args.push_telegram:
+            return None
+
+    blocked_words = (
+        _split_csv(args.blocked_words)
+        if args.blocked_words is not None
+        else [str(w).strip() for w in cfg.get("blocked_words", []) if str(w).strip()]
+    )
+
+    if args.telegram_bot:
+        run_telegram_bot_loop(
+            config_path=Path(args.config),
+            headless=not args.headed,
+        )
+        return None
+
+    if args.push_telegram:
+        bot_token = str(cfg.get("telegram_bot_token", "")).strip()
+        chat_id = str(cfg.get("telegram_chat_id", "")).strip()
+        if not bot_token or not chat_id:
+            raise ValueError("Thiếu telegram_bot_token hoặc telegram_chat_id trong threads_auto.json.")
+        push_trends_to_telegram(
+            bot_token=bot_token,
+            chat_id=chat_id,
+            topic=args.topic if "--topic" in (argv or []) else str(cfg.get("telegram_topic", "all")),
+            limit=args.research_limit if "--research-limit" in (argv or []) else int(cfg.get("telegram_limit", 5)),
+            config_path=Path(args.config),
+            trends_file=Path(args.trends_file),
+            done_file=Path(args.done_file),
+            headless=not args.headed,
+        )
+        return None
+
+    if args.research:
+        custom_kws = _split_csv(args.keywords) if args.keywords is not None else None
+        use_feed = bool(args.feed or cfg.get("feed", False))
+        min_likes = args.min_likes if args.min_likes is not None else int(cfg.get("min_likes", 40))
+        min_replies = (
+            args.min_replies if args.min_replies is not None else int(cfg.get("min_replies", 8))
+        )
+        vietnamese_only = (not args.all_languages) and bool(cfg.get("vietnamese_only", True))
+        research_threads_trends(
+            topic=args.topic,
+            custom_keywords=custom_kws,
+            use_feed=use_feed,
+            limit=max(1, args.research_limit),
+            min_likes=min_likes,
+            min_replies=min_replies,
+            blocked_words=blocked_words,
+            vietnamese_only=vietnamese_only,
+            done_file=Path(args.done_file),
+            trends_file=Path(args.trends_file),
+            headless=not args.headed,
+            cdp_url=args.cdp,
+            storage_state=args.auth_file,
+        )
+        return None
+
+    if args.auto:
+        keywords = (
+            _split_csv(args.keywords)
+            if args.keywords is not None
+            else [str(k).strip() for k in cfg.get("keywords", []) if str(k).strip()]
+        )
+        users = (
+            _split_csv(args.users)
+            if args.users is not None
+            else [str(u).strip() for u in cfg.get("users", []) if str(u).strip()]
+        )
+        use_feed = bool(args.feed or cfg.get("feed", False))
+        if not keywords and not users and not use_feed:
+            keywords = list(DEFAULT_KEYWORDS)
+
+        count = args.count if args.count is not None else int(cfg.get("count", 1))
+        min_likes = args.min_likes if args.min_likes is not None else int(cfg.get("min_likes", 50))
+        min_replies = (
+            args.min_replies if args.min_replies is not None else int(cfg.get("min_replies", 10))
+        )
+
+        # Apply optional media/TTS overrides from threads_auto.json when not explicitly passed on CLI
+        if args.bg_video is None and cfg.get("bg_video"):
+            args.bg_video = cfg["bg_video"]
+        if not args.bg_video_preset and cfg.get("bg_video_preset"):
+            args.bg_video_preset = cfg["bg_video_preset"]
+        if args.bg_audio is None and cfg.get("bg_audio"):
+            args.bg_audio = cfg["bg_audio"]
+        if args.bg_audio_preset == "lofi" and "bg_audio_preset" in cfg:
+            args.bg_audio_preset = cfg["bg_audio_preset"]
+        if "bg_volume" in cfg and args.bg_volume == 0.15:
+            args.bg_volume = float(cfg["bg_volume"])
+        if "max_duration" in cfg and args.max_duration == 60.0:
+            args.max_duration = float(cfg["max_duration"])
+        if "max_comments" in cfg and args.max_comments == 8:
+            args.max_comments = int(cfg["max_comments"])
+        if cfg.get("tts") and "--tts" not in (argv or []):
+            args.tts = str(cfg["tts"])
+        if cfg.get("voice") and "--voice" not in (argv or []):
+            args.voice = str(cfg["voice"])
+        if cfg.get("comment_tts") is not None and "--comment-tts" not in (argv or []):
+            args.comment_tts = str(cfg.get("comment_tts") or "")
+        if cfg.get("comment_voice") is not None and "--comment-voice" not in (argv or []):
+            args.comment_voice = str(cfg.get("comment_voice") or "")
+        if "speed" in cfg and "--speed" not in (argv or []):
+            args.speed = float(cfg["speed"])
+        if cfg.get("fpt_api_key") and "--fpt-api-key" not in (argv or []):
+            args.fpt_api_key = str(cfg["fpt_api_key"])
+        if cfg.get("ai_spellcheck_provider") and "--ai-spellcheck" not in (argv or []):
+            args.ai_spellcheck = str(cfg["ai_spellcheck_provider"])
+        if cfg.get("ai_spellcheck_api_key") and "--ai-api-key" not in (argv or []):
+            args.ai_api_key = str(cfg["ai_spellcheck_api_key"])
+        if cfg.get("ai_spellcheck_model") and "--ai-model" not in (argv or []):
+            args.ai_model = str(cfg["ai_spellcheck_model"])
+        if cfg.get("hide_author") and "--hide-author" not in (argv or []):
+            args.hide_author = True
+        if cfg.get("layout") and "--layout" not in (argv or []):
+            args.layout = str(cfg["layout"])
+        if cfg.get("card_theme") and "--card-theme" not in (argv or []):
+            args.card_theme = str(cfg["card_theme"])
+        if cfg.get("sort") and "--sort" not in (argv or []):
+            args.sort = str(cfg["sort"])
+        if cfg.get("no_grid") and "--no-grid" not in (argv or []):
+            args.no_grid = True
+        if args.cdp is None and cfg.get("cdp_url"):
+            args.cdp = str(cfg["cdp_url"])
+        vietnamese_only = (not args.all_languages) and bool(cfg.get("vietnamese_only", True))
+        args.vietnamese_only_comments = vietnamese_only
+
+        candidates = discover_threads_posts(
+            keywords=keywords,
+            users=users,
+            use_feed=use_feed,
+            limit=max(count * 2, count),
+            min_likes=min_likes,
+            min_replies=min_replies,
+            blocked_words=blocked_words,
+            vietnamese_only=vietnamese_only,
+            done_file=Path(args.done_file),
+            headless=not args.headed,
+            cdp_url=args.cdp,
+            storage_state=args.auth_file,
+        )
+
+        if not candidates:
+            print_substep("No new qualifying Threads posts found.", style="yellow")
+            return None
+
+        rendered_paths: List[Path] = []
+        done_path = Path(args.done_file)
+        for item in candidates:
+            if len(rendered_paths) >= count:
+                break
+            print_step(
+                f"Auto video {len(rendered_paths) + 1}/{count}: @{item['author']} "
+                f"({item['likes']} likes, {item['replies']} replies)"
+            )
+            try:
+                threads_obj, out_path = _process_single_thread(
+                    url=item["url"],
+                    args=args,
+                    blocked_words=blocked_words,
+                )
+                if not threads_obj.get("comments"):
+                    print_substep(
+                        f"Skipped {item['post_id']} (no qualifying comments after filtering).",
+                        style="yellow",
+                    )
+                    continue
+                mark_thread_done(
+                    done_file=done_path,
+                    post_id=threads_obj["thread_id"],
+                    url=threads_obj["thread_url"],
+                    author=threads_obj["thread_author"],
+                    likes=threads_obj["thread_likes"],
+                    output_path=str(out_path),
+                    title=threads_obj["thread_title"],
+                )
+                rendered_paths.append(out_path)
+            except Exception as exc:
+                print_substep(f"Failed {item['url']} ({exc}); trying next candidate...", style="red")
+                continue
+
+        return rendered_paths[-1] if rendered_paths else None
+
+    url = args.url or input("Nhập link bài viết Threads (https://www.threads.com/@.../post/...): ").strip()
+    if not url:
+        raise ValueError("Threads URL is required.")
+
+    output_path = Path(args.output) if args.output else None
+    _, final_path = _process_single_thread(
+        url=url,
+        args=args,
+        blocked_words=blocked_words,
+        output_path=output_path,
+    )
+    return final_path
+
+
+if __name__ == "__main__":
+    run_threads_pipeline()

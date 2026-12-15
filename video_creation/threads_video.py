@@ -1,0 +1,588 @@
+from __future__ import annotations
+
+import json
+import random
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from PIL import Image, ImageDraw
+
+from TTS.edge_tts import EdgeTTS
+from TTS.fpt_tts import FPTTTS
+from TTS.piper_tts import PiperTTS
+from utils.console import print_step, print_substep
+from utils.ffmpeg_utils import detect_h264_encoder
+from utils.vi_text import ai_correct_batch_for_tts, ai_correct_vietnamese_for_tts
+
+VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm"}
+AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
+
+
+def _even(value: int) -> int:
+    return value if value % 2 == 0 else value - 1
+
+
+def _clean_raw_threads_text(text: str, remove_emojis: bool = True) -> str:
+    """Strip Threads metadata headers, links, mentions, and emojis before spelling normalization."""
+    cleaned = re.sub(
+        r"^(?:(?:khoảng\s+)?\d+\s*(?:giây|phút|giờ|ngày|tuần|tháng|năm)(?:\s+trước)?|\d{1,2}/\d{1,2}/\d{2,4})\s*\n+",
+        "",
+        text.strip(),
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\n+(?:Dịch|Translate)\s*$", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"https?://\S+", " ", cleaned)
+    cleaned = re.sub(r"@[A-Za-z0-9_.]+", " ", cleaned)
+    cleaned = re.sub(r"\n+", ". ", cleaned)
+    if remove_emojis:
+        # Remove common Unicode emoji/pictograph blocks while preserving Vietnamese diacritics
+        cleaned = re.sub(
+            r"[\U0001F300-\U0001FAFF\U00002700-\U000027BF\U00002600-\U000026FF\uFE0F]",
+            " ",
+            cleaned,
+        )
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _finalize_spoken_punctuation(text: str) -> str:
+    cleaned = (text or "").strip()
+    if cleaned.endswith(":"):
+        cleaned = cleaned[:-1].rstrip()
+    if cleaned and cleaned[-1] not in ".!?…":
+        cleaned += "."
+    return cleaned
+
+
+def prepare_tts_text(
+    text: str,
+    remove_emojis: bool = True,
+    ai_provider: str = "none",
+    ai_api_key: Optional[str] = None,
+    ai_model: Optional[str] = None,
+) -> str:
+    """Clean Threads text and fix Vietnamese spelling/slang before TTS without stripping accents."""
+    cleaned = _clean_raw_threads_text(text, remove_emojis=remove_emojis)
+    if not cleaned:
+        return ""
+    corrected = ai_correct_vietnamese_for_tts(
+        cleaned,
+        provider=ai_provider,
+        api_key=ai_api_key,
+        model=ai_model,
+    )
+    return _finalize_spoken_punctuation(corrected)
+
+
+def probe_duration(media_path: Path) -> float:
+    """Return exact duration in seconds of a media file using ffprobe."""
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin:
+        raise RuntimeError("ffprobe not found in PATH. Please install ffmpeg.")
+    res = subprocess.run(
+        [
+            ffprobe_bin,
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(media_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return float(res.stdout.strip())
+
+
+def create_silence_mp3(output_path: Path, duration: float) -> None:
+    """Generate a short silent MP3 clip using ffmpeg."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise RuntimeError("ffmpeg not found in PATH.")
+    subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=stereo",
+            "-t",
+            f"{duration:.3f}",
+            "-q:a",
+            "9",
+            str(output_path),
+        ],
+        capture_output=True,
+        check=True,
+    )
+
+
+def create_canvas_image(output_path: Path, width: int, height: int, grid_bg: bool = True) -> None:
+    """Create a 9:16 black canvas with an optional subtle retro perspective wireframe grid."""
+    img = Image.new("RGB", (width, height), color=(0, 0, 0))
+    if grid_bg:
+        draw = ImageDraw.Draw(img)
+        cx, cy = width // 2, int(height * 0.48)
+        line_color = (42, 42, 46)
+        # Radial perspective rays from center vanishing point
+        num_rays = 20
+        for i in range(num_rays):
+            x_edge = int(i * width / (num_rays - 1))
+            draw.line([(cx, cy), (x_edge, 0)], fill=line_color, width=1)
+            draw.line([(cx, cy), (x_edge, height)], fill=line_color, width=1)
+        for j in range(1, 10):
+            y_edge = int(j * height / 10)
+            draw.line([(cx, cy), (0, y_edge)], fill=line_color, width=1)
+            draw.line([(cx, cy), (width, y_edge)], fill=line_color, width=1)
+        # Concentric perspective rectangles
+        for scale in (0.12, 0.2, 0.3, 0.42, 0.56, 0.72, 0.88, 1.05):
+            rw = int(width * scale * 0.52)
+            rh = int(height * scale * 0.52)
+            draw.rectangle(
+                [(cx - rw, cy - rh), (cx + rw, cy + rh)],
+                outline=line_color,
+                width=1,
+            )
+    img.save(output_path)
+
+
+def _synthesize_text(
+    text: str,
+    filepath: Path,
+    tts_provider: str = "edgetts",
+    voice: str = "vi-VN-HoaiMyNeural",
+    lang: str = "vi",
+    speed: float = 1.0,
+    fpt_api_key: Optional[str] = None,
+) -> None:
+    """Synthesize a single text string into an MP3 file."""
+    provider = tts_provider.casefold()
+    if provider in ("fpt", "fptai", "fpt_ai"):
+        FPTTTS(voice=voice or "banmai", api_key=fpt_api_key, speed=speed).run(text, str(filepath))
+        return
+
+    if provider in ("piper", "onnx", "piper_tts"):
+        PiperTTS(voice=voice or "ngochuyen", speed=speed).run(text, str(filepath))
+        return
+
+    if provider in ("edgetts", "edge", "edge_tts"):
+        EdgeTTS(voice=voice).run(text, str(filepath))
+        return
+
+    if provider in ("gtts", "googletranslate"):
+        from gtts import gTTS
+
+        gTTS(text=text, lang=lang or "vi", slow=False).save(str(filepath))
+        return
+
+    raise ValueError(f"Unsupported Threads TTS provider: {tts_provider!r}")
+
+
+def generate_threads_tts(
+    threads_obj: Dict[str, Any],
+    temp_dir: Path,
+    tts_provider: str = "edgetts",
+    voice: str = "vi-VN-HoaiMyNeural",
+    comment_tts_provider: Optional[str] = None,
+    comment_voice: Optional[str] = None,
+    lang: str = "vi",
+    max_duration: float = 60.0,
+    silence_duration: float = 0.25,
+    speed: float = 1.0,
+    fpt_api_key: Optional[str] = None,
+    ai_spellcheck_provider: str = "none",
+    ai_spellcheck_api_key: Optional[str] = None,
+    ai_spellcheck_model: Optional[str] = None,
+) -> Tuple[Path, List[Tuple[Path, float, float]], float]:
+    """Generate TTS MP3 files for the main Threads post + top comments and concatenate them."""
+    print_step("Generating Vietnamese voiceover (TTS)...")
+    mp3_dir = temp_dir / "mp3"
+    png_dir = temp_dir / "png"
+    mp3_dir.mkdir(parents=True, exist_ok=True)
+
+    silence_path = mp3_dir / "silence.mp3"
+    if silence_duration > 0:
+        create_silence_mp3(silence_path, silence_duration)
+
+    items: List[Tuple[str, str, Path]] = [
+        ("title", threads_obj["thread_title"], png_dir / "title.png")
+    ]
+    for idx, c in enumerate(threads_obj.get("comments", [])):
+        c_png = Path(c.get("screenshot_path") or (png_dir / f"comment_{idx}.png"))
+        items.append((f"comment_{idx}", c["comment_body"], c_png))
+
+    cleaned_items: List[Tuple[str, str, Path]] = []
+    for clip_name, raw_text, png_path in items:
+        raw_clean = _clean_raw_threads_text(raw_text)
+        if raw_clean:
+            cleaned_items.append((clip_name, raw_clean, png_path))
+
+    if not cleaned_items:
+        raise RuntimeError("No TTS text available after cleaning.")
+
+    if (ai_spellcheck_provider or "none").strip().lower() not in ("", "none", "off", "false", "0"):
+        print_substep(
+            f"Đang chỉnh chính tả tiếng Việt bằng AI ({ai_spellcheck_provider}) trước khi gen voice..."
+        )
+    corrected_texts = ai_correct_batch_for_tts(
+        [txt for _, txt, _ in cleaned_items],
+        provider=ai_spellcheck_provider,
+        api_key=ai_spellcheck_api_key,
+        model=ai_spellcheck_model,
+    )
+
+    concat_files: List[Path] = []
+    segments: List[Tuple[Path, float, float]] = []
+    current_t = 0.0
+    secondary_provider = (comment_tts_provider or "").strip()
+    secondary_voice = (comment_voice or "").strip()
+
+    for item_idx, ((clip_name, _, png_path), corrected) in enumerate(zip(cleaned_items, corrected_texts)):
+        spoken = _finalize_spoken_punctuation(corrected)
+        if not spoken:
+            continue
+        clip_path = mp3_dir / f"{clip_name}.mp3"
+        if item_idx == 0 or not secondary_provider:
+            active_provider = tts_provider
+            active_voice = voice
+        else:
+            active_provider = secondary_provider
+            active_voice = secondary_voice or (voice if active_provider == tts_provider else "")
+
+        _synthesize_text(
+            spoken,
+            clip_path,
+            tts_provider=active_provider,
+            voice=active_voice,
+            lang=lang,
+            speed=speed,
+            fpt_api_key=fpt_api_key,
+        )
+        dur = probe_duration(clip_path)
+
+        # Stop before adding another comment if we've passed max_duration (keep at least title + 1 comment)
+        if item_idx >= 2 and (current_t + dur) > max_duration:
+            clip_path.unlink(missing_ok=True)
+            break
+
+        if item_idx > 0 and silence_duration > 0:
+            concat_files.append(silence_path)
+            current_t += silence_duration
+
+        start_t = current_t
+        end_t = current_t + dur
+        concat_files.append(clip_path)
+        segments.append((png_path, start_t, end_t))
+        current_t = end_t
+        print_substep(f"  {clip_name}: {dur:.2f}s ({active_provider}:{active_voice or 'default'}) -> {spoken}")
+
+    if not concat_files:
+        raise RuntimeError("No TTS audio clips were generated.")
+
+    list_file = mp3_dir / "concat.txt"
+    list_file.write_text(
+        "\n".join(f"file '{p.resolve()}'" for p in concat_files),
+        encoding="utf-8",
+    )
+    voice_all = temp_dir / "voice_all.mp3"
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise RuntimeError("ffmpeg not found in PATH.")
+
+    subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(list_file),
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "192k",
+            str(voice_all),
+        ],
+        capture_output=True,
+        check=True,
+    )
+    total_duration = probe_duration(voice_all)
+    # Extend the last card segment cleanly to total_duration
+    if segments:
+        last_png, last_start, _ = segments[-1]
+        segments[-1] = (last_png, last_start, total_duration)
+
+    print_substep(f"Total voiceover duration: {total_duration:.2f}s ({len(segments)} cards)", style="bold green")
+    return voice_all, segments, total_duration
+
+
+def _pick_local_media(path_str: Optional[str], valid_exts: set[str]) -> Optional[Path]:
+    if not path_str:
+        return None
+    p = Path(path_str)
+    if p.is_file():
+        return p
+    if p.is_dir():
+        candidates = [f for f in p.iterdir() if f.is_file() and f.suffix.lower() in valid_exts]
+        if candidates:
+            return random.choice(candidates)
+    return None
+
+
+def resolve_background_video(bg_video: Optional[str], preset: str = "") -> Optional[Path]:
+    """Locate a local background video or download a preset via yt-dlp if requested."""
+    local = _pick_local_media(bg_video, VIDEO_EXTS)
+    if local:
+        return local
+
+    bg_dir = Path("assets/backgrounds/video")
+    if not preset:
+        existing = _pick_local_media(str(bg_dir), VIDEO_EXTS)
+        if existing:
+            return existing
+        return None
+
+    json_path = Path("utils/background_videos.json")
+    if not json_path.exists():
+        return None
+    options = json.loads(json_path.read_text(encoding="utf-8"))
+    options.pop("__comment", None)
+    if preset not in options:
+        return None
+
+    uri, filename, credit, _ = options[preset]
+    bg_dir.mkdir(parents=True, exist_ok=True)
+    target = bg_dir / f"{credit}-{filename}"
+    if target.is_file():
+        return target
+
+    try:
+        import yt_dlp
+
+        print_substep(f"Downloading background video preset '{preset}'...")
+        ydl_opts = {
+            "format": "bestvideo[height<=1080][ext=mp4]/best[ext=mp4]",
+            "outtmpl": str(target),
+            "retries": 5,
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            ydl.download([uri])
+        return target if target.is_file() else None
+    except Exception as exc:
+        print_substep(f"Could not download background video ({exc}); using canvas background.", style="yellow")
+        return None
+
+
+def resolve_background_audio(bg_audio: Optional[str], preset: str = "") -> Optional[Path]:
+    """Locate a local background music file or download a preset via yt-dlp if requested."""
+    local = _pick_local_media(bg_audio, AUDIO_EXTS)
+    if local:
+        return local
+
+    bg_dir = Path("assets/backgrounds/audio")
+    if not preset:
+        existing = _pick_local_media(str(bg_dir), AUDIO_EXTS)
+        if existing:
+            return existing
+        return None
+
+    json_path = Path("utils/background_audios.json")
+    if not json_path.exists():
+        return None
+    options = json.loads(json_path.read_text(encoding="utf-8"))
+    options.pop("__comment", None)
+    if preset not in options:
+        return None
+
+    uri, filename, credit = options[preset]
+    bg_dir.mkdir(parents=True, exist_ok=True)
+    target = bg_dir / f"{credit}-{filename}"
+    if target.is_file():
+        return target
+
+    try:
+        import yt_dlp
+
+        print_substep(f"Downloading background music preset '{preset}'...")
+        ydl_opts = {
+            "outtmpl": str(target),
+            "format": "bestaudio/best",
+            "extract_audio": True,
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            ydl.download([uri])
+        return target if target.is_file() else None
+    except Exception as exc:
+        print_substep(f"Could not download background audio ({exc}); continuing voice-only.", style="yellow")
+        return None
+
+
+def render_threads_video(
+    threads_obj: Dict[str, Any],
+    segments: List[Tuple[Path, float, float]],
+    voice_path: Path,
+    total_duration: float,
+    temp_dir: Path,
+    output_path: Optional[Path] = None,
+    bg_video_path: Optional[Path] = None,
+    bg_audio_path: Optional[Path] = None,
+    bg_audio_volume: float = 0.15,
+    width: int = 1080,
+    height: int = 1920,
+    layout: str = "split",
+    grid_bg: bool = True,
+) -> Path:
+    """Render the vertical 9:16 Threads Reel video with FFmpeg."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise RuntimeError("ffmpeg not found in PATH.")
+
+    print_step("Rendering final Threads video...")
+    width = _even(width)
+    height = _even(height)
+
+    results_dir = Path("results/threads")
+    results_dir.mkdir(parents=True, exist_ok=True)
+    final_path = output_path or (results_dir / f"{threads_obj['thread_id']}.mp4")
+    final_path.parent.mkdir(parents=True, exist_ok=True)
+
+    canvas_path = temp_dir / "canvas.png"
+    create_canvas_image(canvas_path, width, height, grid_bg=grid_bg)
+
+    cmd: List[str] = [ffmpeg_bin, "-y"]
+    filter_parts: List[str] = []
+
+    # Input 0: base 9:16 canvas (looped image at 30fps)
+    cmd.extend(["-framerate", "30", "-loop", "1", "-t", f"{total_duration:.3f}", "-i", str(canvas_path)])
+    base_stream = "[0:v]"
+
+    input_idx = 1
+
+    # Optional background video input
+    if bg_video_path and bg_video_path.is_file():
+        vid_dur = probe_duration(bg_video_path)
+        if vid_dur > total_duration + 2:
+            start_offset = random.uniform(0, max(0.0, vid_dur - total_duration - 1))
+            cmd.extend(["-ss", f"{start_offset:.2f}", "-t", f"{total_duration:.3f}", "-i", str(bg_video_path)])
+        else:
+            cmd.extend(["-stream_loop", "-1", "-t", f"{total_duration:.3f}", "-i", str(bg_video_path)])
+        bg_vid_idx = input_idx
+        input_idx += 1
+
+        if layout == "split":
+            panel_w = _even(int(width * 0.90))
+            panel_h = _even(int(panel_w * 9 / 16))
+            video_x = (width - panel_w) // 2
+            video_y = _even(int(height * 0.52))
+            filter_parts.append(
+                f"[{bg_vid_idx}:v]fps=30,scale={panel_w}:{panel_h}:force_original_aspect_ratio=increase,"
+                f"crop={panel_w}:{panel_h},setsar=1[bgvid]"
+            )
+            filter_parts.append(f"{base_stream}[bgvid]overlay=x={video_x}:y={video_y}[vbase]")
+        else:
+            filter_parts.append(
+                f"[{bg_vid_idx}:v]fps=30,scale={width}:{height}:force_original_aspect_ratio=increase,"
+                f"crop={width}:{height},setsar=1[vbase]"
+            )
+        current_v = "[vbase]"
+    else:
+        video_y = _even(int(height * 0.52))
+        current_v = base_stream
+
+    # Card PNG inputs
+    card_w_target = _even(int(width * (0.86 if layout == "overlay" else 0.90)))
+    max_card_h = max(240, (video_y - 110) if layout == "split" else int(height * 0.65))
+
+    for seg_idx, (png_path, start_t, end_t) in enumerate(segments):
+        with Image.open(png_path) as im:
+            orig_w, orig_h = im.size
+        scaled_w = card_w_target
+        scaled_h = max(2, _even(int(orig_h * scaled_w / orig_w)))
+        if scaled_h > max_card_h:
+            scaled_h = _even(max_card_h)
+            scaled_w = max(2, _even(int(orig_w * scaled_h / orig_h)))
+
+        card_x = (width - scaled_w) // 2
+        if layout == "split":
+            upper_zone_bottom = video_y - 36
+            card_y = max(80, (upper_zone_bottom - scaled_h) // 2 + 40)
+            if card_y + scaled_h > upper_zone_bottom:
+                card_y = max(40, upper_zone_bottom - scaled_h)
+        else:
+            card_y = (height - scaled_h) // 2
+
+        cmd.extend(["-loop", "1", "-t", f"{total_duration:.3f}", "-i", str(png_path)])
+        card_idx = input_idx
+        input_idx += 1
+
+        filter_parts.append(f"[{card_idx}:v]scale={scaled_w}:{scaled_h}[card{seg_idx}]")
+        out_label = f"[v{seg_idx}]"
+        filter_parts.append(
+            f"{current_v}[card{seg_idx}]overlay=x={card_x}:y={card_y}:"
+            f"enable='between(t,{start_t:.3f},{end_t:.3f})'{out_label}"
+        )
+        current_v = out_label
+
+    # Voice audio input
+    cmd.extend(["-i", str(voice_path)])
+    voice_idx = input_idx
+    input_idx += 1
+
+    # Optional background music input
+    if bg_audio_path and bg_audio_path.is_file() and bg_audio_volume > 0:
+        aud_dur = probe_duration(bg_audio_path)
+        if aud_dur > total_duration + 2:
+            aud_offset = random.uniform(0, max(0.0, aud_dur - total_duration - 1))
+            cmd.extend(
+                ["-ss", f"{aud_offset:.2f}", "-t", f"{total_duration:.3f}", "-i", str(bg_audio_path)]
+            )
+        else:
+            cmd.extend(["-stream_loop", "-1", "-t", f"{total_duration:.3f}", "-i", str(bg_audio_path)])
+        music_idx = input_idx
+        input_idx += 1
+        filter_parts.append(f"[{music_idx}:a]volume={bg_audio_volume:.3f}[bgmusic]")
+        filter_parts.append(
+            f"[{voice_idx}:a][bgmusic]amix=inputs=2:duration=first:normalize=0[aout]"
+        )
+        audio_map = "[aout]"
+    else:
+        audio_map = f"{voice_idx}:a"
+
+    filter_complex = ";".join(filter_parts)
+    encoder = detect_h264_encoder()
+
+    cmd.extend(
+        [
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            current_v,
+            "-map",
+            audio_map,
+            "-t",
+            f"{total_duration:.3f}",
+            "-c:v",
+            encoder,
+        ]
+    )
+    if encoder == "h264_nvenc":
+        cmd.extend(["-b:v", "12M"])
+    else:
+        cmd.extend(["-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p"])
+
+    cmd.extend(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(final_path)])
+
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"FFmpeg render failed:\n{res.stderr}")
+
+    print_substep(f"Done! Video saved to: {final_path}", style="bold green")
+    return final_path
