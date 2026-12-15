@@ -25,6 +25,7 @@ BUILTIN_VIENEU_VOICES: List[Tuple[str, str]] = [
 
 _CLONE_FRIENDLY_LABELS: Dict[str, str] = {
     "nho-ngot-ngao": "Nhỏ Ngọt Ngào (Clone VieNeu)",
+    "vitkechuyen": "Vịt Kể Chuyện (Clone giọng tâm sự TikTok)",
     "thanh-khue": "Thanh Khuê (Clone VieNeu - nhanh sắc nét)",
 }
 
