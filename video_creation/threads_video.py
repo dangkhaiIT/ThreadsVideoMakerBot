@@ -388,7 +388,7 @@ def download_video_from_url(url: str, bg_dir: Optional[Path] = None) -> Optional
 
         print_substep(f"Đang tải video nền từ link: {clean_url}...")
         ydl_opts = {
-            "format": "bestvideo[height<=1080][ext=mp4]/best[height<=1080][ext=mp4]/best[ext=mp4]/best",
+            "format": "bestvideo[width<=1080][height<=1920][ext=mp4]/best[width<=1080][height<=1920][ext=mp4]/best[ext=mp4]/best",
             "outtmpl": str(target),
             "retries": 5,
             "socket_timeout": 15,
@@ -475,7 +475,7 @@ def batch_research_background_videos(
                 downloaded.append(target)
                 continue
             dl_opts = {
-                "format": "bestvideo[height<=1080][ext=mp4]/best[height<=1080][ext=mp4]/best[ext=mp4]",
+                "format": "bestvideo[width<=1080][height<=1920][ext=mp4]/best[width<=1080][height<=1920][ext=mp4]/best[ext=mp4]",
                 "outtmpl": str(target),
                 "retries": 3,
                 "socket_timeout": 15,
@@ -520,6 +520,47 @@ def auto_fetch_background_video(
     return random.choice(cached) if cached else None
 
 
+def _probe_video_size(video_path: Path) -> Tuple[int, int]:
+    """Return (width, height) of the first video stream, or (0, 0) on failure."""
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin:
+        return 0, 0
+    try:
+        res = subprocess.run(
+            [
+                ffprobe_bin,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height",
+                "-of",
+                "csv=p=0:s=x",
+                str(video_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        w_s, h_s = res.stdout.strip().splitlines()[0].split("x", 1)
+        return int(w_s), int(h_s)
+    except Exception:
+        return 0, 0
+
+
+def _choose_preferred_video(candidates: List[Path]) -> Optional[Path]:
+    """Prefer vertical 9:16 background videos (height > width) when available."""
+    if not candidates:
+        return None
+    vertical = []
+    for c in candidates:
+        w, h = _probe_video_size(c)
+        if h > w > 0:
+            vertical.append(c)
+    return random.choice(vertical or candidates)
+
+
 def resolve_background_video(bg_video: Optional[str], preset: str = "") -> Optional[Path]:
     """Locate a local background video, download a pasted URL, or auto-fetch/download a preset via yt-dlp."""
     bg_str = (bg_video or "").strip()
@@ -534,19 +575,15 @@ def resolve_background_video(bg_video: Optional[str], preset: str = "") -> Optio
 
     bg_dir = Path("assets/backgrounds/video")
     if not preset:
-        existing = _pick_local_media(str(bg_dir), VIDEO_EXTS)
-        if existing:
-            return existing
-        return None
+        candidates = [f for f in bg_dir.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXTS] if bg_dir.is_dir() else []
+        return _choose_preferred_video(candidates)
 
     if preset in AUTO_BG_VIDEO_PRESETS or preset.startswith("auto:"):
         auto_vid = auto_fetch_background_video(preset, bg_dir=bg_dir)
         if auto_vid:
             return auto_vid
-        existing = _pick_local_media(str(bg_dir), VIDEO_EXTS)
-        if existing:
-            return existing
-        return None
+        candidates = [f for f in bg_dir.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXTS] if bg_dir.is_dir() else []
+        return _choose_preferred_video(candidates)
 
     json_path = Path("utils/background_videos.json")
     if not json_path.exists():
@@ -623,6 +660,27 @@ def resolve_background_audio(bg_audio: Optional[str], preset: str = "") -> Optio
         return None
 
 
+def _add_card_shadow(png_path: Path, out_path: Path, radius: int = 18, pad: int = 24) -> Path:
+    """Add a soft drop shadow around a card PNG so overlay cards pop crisply over bright cooking videos."""
+    try:
+        from PIL import ImageFilter
+
+        with Image.open(png_path) as im:
+            card = im.convert("RGBA")
+        cw, ch = card.size
+        shadow_canvas = Image.new("RGBA", (cw + pad * 2, ch + pad * 2), (0, 0, 0, 0))
+        alpha = card.getchannel("A")
+        shadow_shape = Image.new("RGBA", (cw, ch), (0, 0, 0, 115))
+        shadow_canvas.paste(shadow_shape, (pad, pad + 6), mask=alpha)
+        shadow_canvas = shadow_canvas.filter(ImageFilter.GaussianBlur(radius))
+        shadow_canvas.alpha_composite(card, (pad, pad))
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        shadow_canvas.save(out_path, "PNG")
+        return out_path
+    except Exception:
+        return png_path
+
+
 def render_threads_video(
     threads_obj: Dict[str, Any],
     segments: List[Tuple[Path, float, float]],
@@ -696,11 +754,16 @@ def render_threads_video(
         current_v = base_stream
 
     # Card PNG inputs
-    card_w_target = _even(int(width * (0.86 if layout == "overlay" else 0.90)))
+    card_w_target = _even(int(width * (0.91 if layout == "overlay" else 0.90)))
     max_card_h = max(240, (video_y - 110) if layout == "split" else int(height * 0.65))
 
     for seg_idx, (png_path, start_t, end_t) in enumerate(segments):
-        with Image.open(png_path) as im:
+        overlay_png = (
+            _add_card_shadow(png_path, temp_dir / f"shadow_{seg_idx}.png")
+            if layout == "overlay"
+            else png_path
+        )
+        with Image.open(overlay_png) as im:
             orig_w, orig_h = im.size
         scaled_w = card_w_target
         scaled_h = max(2, _even(int(orig_h * scaled_w / orig_w)))
@@ -717,7 +780,7 @@ def render_threads_video(
         else:
             card_y = (height - scaled_h) // 2
 
-        cmd.extend(["-loop", "1", "-t", f"{total_duration:.3f}", "-i", str(png_path)])
+        cmd.extend(["-loop", "1", "-t", f"{total_duration:.3f}", "-i", str(overlay_png)])
         card_idx = input_idx
         input_idx += 1
 
