@@ -333,46 +333,63 @@ HTML_PAGE = r"""<!DOCTYPE html>
       color: var(--text);
       line-height: 1.5;
     }
-    .container { max-width: 1120px; margin: 0 auto; padding: 24px 18px 60px; }
+    .container { max-width: 1320px; margin: 0 auto; padding: 20px 18px 56px; }
     header {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 12px; margin-bottom: 22px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
+      gap: 12px; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
     }
     h1 { margin: 0; font-size: 22px; font-weight: 700; }
-    .subtitle { color: var(--muted); font-size: 13px; margin-top: 2px; }
-    .grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 18px; }
-    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .subtitle { color: var(--muted); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
+      gap: 18px;
+      align-items: start;
+    }
     .card {
       background: var(--card); border: 1px solid var(--border);
       border-radius: 14px; padding: 18px;
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
-    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    @media (min-width: 981px) {
+      .panel-right { position: sticky; top: 18px; }
+    }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
     .tab-btn {
-      flex: 1; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border);
-      background: #10131a; color: var(--muted); font-weight: 600; cursor: pointer;
+      flex: 1 1 150px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: #10131a; color: var(--muted); font-weight: 600; font-size: 13.5px; cursor: pointer;
+      text-align: center;
     }
     .tab-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
     .tab-pane { display: none; }
     .tab-pane.active { display: block; }
     label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 5px; font-weight: 500; }
     input[type="text"], input[type="number"], select, textarea {
-      width: 100%; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--border);
+      width: 100%; max-width: 100%; min-width: 0;
+      padding: 10px 12px; border-radius: 9px; border: 1px solid var(--border);
       background: #0e1117; color: var(--text); font-size: 14px;
     }
+    select { text-overflow: ellipsis; overflow: hidden; }
     textarea { min-height: 68px; resize: vertical; }
-    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+    .row > div { min-width: 0; }
+    .row > div > div[style*="display:flex"] { min-width: 0; }
+    .row > div > div[style*="display:flex"] > input,
+    .row > div > div[style*="display:flex"] > select { flex: 1 1 0%; min-width: 0; }
+    .row > div > div[style*="display:flex"] > button { flex: 0 0 auto; }
     .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
     .chip {
       padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border);
       background: #10131a; color: #d0d7e2; font-size: 12px; cursor: pointer;
     }
     .chip:hover { border-color: var(--accent); color: #fff; }
-    .checks { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; font-size: 13px; }
+    .checks { display: flex; flex-wrap: wrap; gap: 12px 16px; margin-top: 12px; font-size: 13px; }
     .checks label { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text); cursor: pointer; }
     .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
     .btn {
-      padding: 11px 16px; border-radius: 10px; border: none; font-weight: 600;
-      font-size: 14px; cursor: pointer;
+      padding: 10px 15px; border-radius: 10px; border: none; font-weight: 600;
+      font-size: 13.5px; cursor: pointer; max-width: 100%;
     }
     .btn-primary { background: var(--accent); color: #fff; }
     .btn-primary:hover { background: var(--accent-hover); }
@@ -382,22 +399,24 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .status-pill {
       display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px;
       border-radius: 999px; font-size: 12px; font-weight: 600; background: #1e2430;
+      max-width: 100%;
     }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
     .dot.running { background: var(--success); box-shadow: 0 0 8px var(--success); }
     .console {
       margin-top: 12px; background: #0a0c10; border: 1px solid var(--border);
-      border-radius: 10px; padding: 12px; height: 290px; overflow-y: auto;
+      border-radius: 10px; padding: 12px; height: 290px; overflow: auto;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
-      white-space: pre-wrap; color: #d1d5db;
+      white-space: pre-wrap; word-break: break-word; color: #d1d5db;
     }
     .video-list { margin-top: 14px; display: flex; flex-direction: column; gap: 12px; max-height: 460px; overflow-y: auto; }
     .video-item {
       border: 1px solid var(--border); border-radius: 10px; padding: 10px; background: #10131a;
     }
-    .video-meta { display: flex; justify-content: space-between; align-items: center; font-size: 13px; margin-bottom: 8px; }
-    video { width: 100%; max-height: 300px; border-radius: 8px; background: #000; }
-    a.dl { color: #60a5fa; text-decoration: none; font-size: 12px; font-weight: 600; }
+    .video-meta { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; margin-bottom: 8px; }
+    .video-meta strong { word-break: break-all; }
+    video { width: 100%; max-height: 320px; border-radius: 8px; background: #000; display: block; }
+    a.dl { color: #60a5fa; text-decoration: none; font-size: 12px; font-weight: 600; white-space: nowrap; }
     .trend-list { margin-top: 14px; display: flex; flex-direction: column; gap: 12px; max-height: 540px; overflow-y: auto; }
     .trend-card {
       border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: #10131a;
@@ -405,10 +424,22 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .trend-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
     .trend-score { background: rgba(59,130,246,.18); color: #93c5fd; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; }
     .trend-reason { color: #86efac; font-size: 12px; margin-top: 5px; }
-    .trend-body { margin-top: 8px; font-size: 14px; white-space: pre-wrap; }
+    .trend-body { margin-top: 8px; font-size: 14px; white-space: pre-wrap; word-break: break-word; }
     .trend-cmts { margin-top: 9px; border-top: 1px dashed var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
-    .trend-cmt { font-size: 12.5px; color: #d1d5db; background: #0b0e14; padding: 7px 9px; border-radius: 8px; }
+    .trend-cmt { font-size: 12.5px; color: #d1d5db; background: #0b0e14; padding: 7px 9px; border-radius: 8px; word-break: break-word; }
     .trend-cmt strong { color: #93c5fd; }
+    @media (max-width: 980px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 680px) {
+      .container { padding: 14px 12px 42px; }
+      .card { padding: 14px; }
+      h1 { font-size: 19px; }
+      .row { grid-template-columns: 1fr; gap: 0; }
+      .row > div > div[style*="display:flex"] { flex-wrap: wrap; }
+      .tab-btn { flex: 1 1 100%; }
+      .console { height: 240px; }
+    }
   </style>
 </head>
 <body>
@@ -764,7 +795,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </div>
 
     <!-- RIGHT PANEL: LOGS + OUTPUT VIDEOS -->
-    <div class="card">
+    <div class="card panel-right">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
         <strong>📟 Nhật ký chạy (Logs)</strong>
         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
