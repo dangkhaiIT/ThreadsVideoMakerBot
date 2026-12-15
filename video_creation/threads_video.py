@@ -16,7 +16,7 @@ from TTS.piper_tts import PiperTTS
 from TTS.vieneu_tts import VieNeuTTS
 from utils.console import print_step, print_substep
 from utils.ffmpeg_utils import detect_h264_encoder
-from utils.vi_text import ai_correct_batch_for_tts, ai_correct_vietnamese_for_tts
+from utils.vi_text import ai_correct_batch_for_tts, ai_correct_vietnamese_for_tts, is_vietnamese_text
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
@@ -164,7 +164,8 @@ def _synthesize_text(
     """Synthesize a single text string into an MP3 file."""
     provider = tts_provider.casefold()
     if provider in ("vieneu", "vieneu_tts", "clone"):
-        VieNeuTTS(voice=voice or "clone:nho-ngot-ngao", speed=speed).run(text, str(filepath))
+        resolved_voice = "clone:vitkechuyen" if (voice or "").strip().lower() == "auto" else (voice or "clone:nho-ngot-ngao")
+        VieNeuTTS(voice=resolved_voice, speed=speed).run(text, str(filepath))
         return
 
     if provider in ("piper", "onnx", "piper_tts"):
@@ -184,6 +185,76 @@ def _synthesize_text(
     raise ValueError(f"Unsupported Threads TTS provider: {tts_provider!r}")
 
 
+_DEEP_TOPIC_WORDS_RE = re.compile(
+    r"(?i)(?:\b(?:tâm sự|chữa lành|cô đơn|buồn|khóc|nước mắt|áp lực|mệt mỏi|tủi thân|"
+    r"gia đình|bố mẹ|mẹ ơi|thuê trọ|tiền trọ|layoff|thất nghiệp|nhảy việc|deal lương|"
+    r"tiết kiệm|chia tay|từng tiếc|kỷ niệm|hối hận|nhật ký|trầm cảm|đêm khuya|một mình|"
+    r"chông chênh|bấp bênh|trưởng thành|tâm linh|ngưỡng cửa|công sở|công ty|đồng nghiệp|sếp)\b|overthinking)"
+)
+_LIGHT_TOPIC_WORDS_RE = re.compile(
+    r"(?i)(?:\b(?:góc thắc mắc|hỏi thật|hỏi nhẹ|xin vía|cứu tui|các bảnh|hài|haha|"
+    r"cute|đáng yêu|dễ thương|crush|first date|tỏ tình|người yêu|nữ chính|nam chính|"
+    r"ngôn tình|troll|lầy|flex|kiếp nạn|cười xỉu|ảo thật|red flag|mắc ỉa|chúng mày|vãi)\b|"
+    r"=+\)+|:\)+|\b(?:ny|nữ9|nam9|vl|vkl|vchg)\b)"
+)
+_COMMON_EN_TERMS_RE = re.compile(r"\b[a-zA-Z]{4,}\b")
+
+
+def select_auto_voice_for_threads(
+    threads_obj: Dict[str, Any],
+    topic_hint: str = "",
+) -> Tuple[str, str, str]:
+    """Choose the best `(tts_provider, voice, reason)` from post language, topic, and mood."""
+    title = str(threads_obj.get("thread_title") or "")
+    comments_txt = " ".join(str(c.get("comment_body") or "") for c in threads_obj.get("comments", []))
+    full_text = f"{title}\n{comments_txt}".strip()
+
+    # 1. Language check first: pure English -> English EdgeTTS; heavy Vietnamese+English mix -> EdgeTTS Hoài Mỹ
+    if full_text and not is_vietnamese_text(full_text):
+        return (
+            "edgetts",
+            "en-US-JennyNeural",
+            "Ngôn ngữ bài viết không phải tiếng Việt -> tự chọn EdgeTTS English (en-US-JennyNeural)",
+        )
+
+    ascii_words = [w for w in _COMMON_EN_TERMS_RE.findall(full_text) if w.isascii()]
+    all_words = re.findall(r"[a-zA-ZÀ-ỹ0-9]+", full_text)
+    if len(ascii_words) >= 5 and all_words and (len(ascii_words) / len(all_words)) >= 0.25:
+        return (
+            "edgetts",
+            "vi-VN-HoaiMyNeural",
+            "Bài tiếng Việt xen nhiều tiếng Anh -> tự chọn EdgeTTS Hoài Mỹ để đọc chuẩn Anh-Việt",
+        )
+
+    # 2. Topic & mood scoring (title weighted 2x, topic hint 2x)
+    hint = (topic_hint or str(threads_obj.get("topic") or "")).strip().lower()
+    deep_score = len(_DEEP_TOPIC_WORDS_RE.findall(title)) * 2 + len(_DEEP_TOPIC_WORDS_RE.findall(comments_txt))
+    light_score = len(_LIGHT_TOPIC_WORDS_RE.findall(title)) * 2 + len(_LIGHT_TOPIC_WORDS_RE.findall(comments_txt))
+
+    if hint in ("tam_su", "cong_so", "tai_chinh", "goc_nhin"):
+        deep_score += 2
+    elif hint in ("tinh_yeu", "gen_z"):
+        light_score += 2
+
+    if light_score > deep_score:
+        return (
+            "vieneu",
+            "clone:nho-ngot-ngao",
+            "Chủ đề Hài nhẹ / Tình yêu / Gen Z -> tự chọn 🎙️ Nhỏ Ngọt Ngào",
+        )
+    if deep_score > 0:
+        return (
+            "vieneu",
+            "clone:vitkechuyen",
+            "Chủ đề Tâm sự / Chữa lành / Đời sống -> tự chọn 🎙️ Vịt Kể Chuyện",
+        )
+    return (
+        "vieneu",
+        "clone:vitkechuyen",
+        "Bài tiếng Việt tổng hợp -> mặc định chọn 🎙️ Vịt Kể Chuyện",
+    )
+
+
 def generate_threads_tts(
     threads_obj: Dict[str, Any],
     temp_dir: Path,
@@ -198,6 +269,7 @@ def generate_threads_tts(
     ai_spellcheck_provider: str = "none",
     ai_spellcheck_api_key: Optional[str] = None,
     ai_spellcheck_model: Optional[str] = None,
+    topic_hint: str = "",
 ) -> Tuple[Path, List[Tuple[Path, float, float]], float]:
     """Generate TTS MP3 files for the main Threads post + top comments and concatenate them."""
     print_step("Generating Vietnamese voiceover (TTS)...")
@@ -242,17 +314,34 @@ def generate_threads_tts(
     secondary_provider = (comment_tts_provider or "").strip()
     secondary_voice = (comment_voice or "").strip()
 
+    resolved_primary_provider = tts_provider
+    resolved_primary_voice = voice
+    if (voice or "").strip().lower() == "auto":
+        auto_prov, auto_voice, auto_reason = select_auto_voice_for_threads(
+            threads_obj,
+            topic_hint=topic_hint,
+        )
+        resolved_primary_provider = auto_prov
+        resolved_primary_voice = auto_voice
+        print_substep(f"✨ {auto_reason} ({auto_prov}:{auto_voice})", style="cyan")
+
     for item_idx, ((clip_name, _, png_path), corrected) in enumerate(zip(cleaned_items, corrected_texts)):
         spoken = _finalize_spoken_punctuation(corrected)
         if not spoken:
             continue
         clip_path = mp3_dir / f"{clip_name}.mp3"
         if item_idx == 0 or not secondary_provider:
-            active_provider = tts_provider
-            active_voice = voice
+            active_provider = resolved_primary_provider
+            active_voice = resolved_primary_voice
         else:
             active_provider = secondary_provider
-            active_voice = secondary_voice or (voice if active_provider == tts_provider else "")
+            if (secondary_voice or "").strip().lower() == "auto":
+                _, auto_v2, _ = select_auto_voice_for_threads(threads_obj, topic_hint=topic_hint)
+                active_voice = auto_v2
+            else:
+                active_voice = secondary_voice or (
+                    resolved_primary_voice if active_provider == resolved_primary_provider else ""
+                )
 
         _synthesize_text(
             spoken,

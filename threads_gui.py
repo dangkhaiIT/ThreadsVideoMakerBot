@@ -195,8 +195,8 @@ def _read_auto_config() -> Dict[str, Any]:
         "min_replies": 10,
         "max_comments": 8,
         "max_duration": 55,
-        "tts": "edgetts",
-        "voice": "vi-VN-HoaiMyNeural",
+        "tts": "vieneu",
+        "voice": "auto",
         "comment_tts": "",
         "comment_voice": "",
         "ai_spellcheck_provider": "none",
@@ -882,6 +882,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
       selectEl.value = preferredVoice;
     } else if (mode === 'piper' && opts.some(o => o.value === 'ngochuyen')) {
       selectEl.value = 'ngochuyen';
+    } else if (mode === 'vieneu' && opts.some(o => o.value === 'auto')) {
+      selectEl.value = 'auto';
+    } else if (mode === 'vieneu' && opts.some(o => o.value === 'clone:vitkechuyen')) {
+      selectEl.value = 'clone:vitkechuyen';
     } else if (mode === 'vieneu' && opts.some(o => o.value === 'clone:nho-ngot-ngao')) {
       selectEl.value = 'clone:nho-ngot-ngao';
     }

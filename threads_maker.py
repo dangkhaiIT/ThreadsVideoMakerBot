@@ -174,13 +174,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--tts",
         choices=["edgetts", "vieneu", "gtts", "piper"],
-        default="edgetts",
-        help="TTS engine for voiceover (default: edgetts).",
+        default="vieneu",
+        help="TTS engine for voiceover (default: vieneu).",
     )
     parser.add_argument(
         "--voice",
-        default="vi-VN-HoaiMyNeural",
-        help="Voice name, clone:<name>, or .onnx path (default: vi-VN-HoaiMyNeural).",
+        default="auto",
+        help="Voice name, auto, clone:<name>, or .onnx path (default: auto).",
     )
     parser.add_argument(
         "--comment-tts",

@@ -501,6 +501,7 @@ def render_video_from_config(
     config_path: Path = DEFAULT_AUTO_CONFIG_PATH,
     done_file: Path = DEFAULT_DONE_FILE,
     headless: bool = True,
+    topic: str = "",
 ) -> tuple[Dict[str, Any], Path]:
     """Render a Threads video using shared settings in threads_auto.json."""
     cfg = _load_json_dict(config_path)
@@ -534,6 +535,7 @@ def render_video_from_config(
         ai_spellcheck_provider=str(cfg.get("ai_spellcheck_provider", "none") or "none"),
         ai_spellcheck_api_key=str(cfg.get("ai_spellcheck_api_key", "")).strip() or None,
         ai_spellcheck_model=str(cfg.get("ai_spellcheck_model", "")).strip() or None,
+        topic_hint=topic,
     )
 
     bg_video_path = resolve_background_video(
@@ -980,7 +982,12 @@ def _run_telegram_poll_loop(
                         threads_obj, mp4_path = (
                             render_fn(item["url"])
                             if render_fn
-                            else render_video_from_config(item["url"], config_path=config_path, headless=headless)
+                            else render_video_from_config(
+                                item["url"],
+                                config_path=config_path,
+                                headless=headless,
+                                topic=str(item.get("topic") or cfg.get("telegram_topic") or ""),
+                            )
                         )
                         caption = build_tiktok_caption(
                             title=threads_obj.get("thread_title") or item.get("text", ""),

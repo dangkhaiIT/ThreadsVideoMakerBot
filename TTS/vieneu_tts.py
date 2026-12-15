@@ -60,8 +60,10 @@ def discover_clone_voices() -> Dict[str, Path]:
 
 
 def list_vieneu_voices() -> List[Tuple[str, str]]:
-    """Return `[(voice_id, label), ...]` combining cloned voice samples and built-in VieNeu presets."""
-    options: List[Tuple[str, str]] = []
+    """Return `[(voice_id, label), ...]` combining auto topic routing, cloned voice samples, and presets."""
+    options: List[Tuple[str, str]] = [
+        ("auto", "✨ Tự động theo chủ đề & ngôn ngữ (Vịt Kể Chuyện / Nhỏ Ngọt Ngào / Hoài Mỹ)"),
+    ]
     clones = discover_clone_voices()
     for stem in sorted(clones.keys()):
         label = _CLONE_FRIENDLY_LABELS.get(stem, f"{stem} (Clone giọng mẫu)")

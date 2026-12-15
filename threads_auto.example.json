@@ -23,7 +23,7 @@
   "max_comments": 8,
   "max_duration": 200,
   "tts": "vieneu",
-  "voice": "clone:nho-ngot-ngao",
+  "voice": "auto",
   "comment_tts": "",
   "comment_voice": "",
   "ai_spellcheck_provider": "gemini",
