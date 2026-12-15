@@ -135,7 +135,16 @@ _EXTRACT_CARDS_JS = r"""
             }
             let text = (node.innerText || "").trim();
             text = text.replace(/\n+(?:Dịch|Translate)\s*$/i, "").trim();
+            // Strip Threads multi-part counter badge (e.g. "1/2", "2/3") attached at end of a post
+            text = text.replace(/\s+(\d{1,2})\/(\d{1,2})\s*$/, (full, a, b) => {
+                const na = Number(a), nb = Number(b);
+                return (na >= 1 && na <= nb && nb >= 2 && nb <= 20) ? "" : full;
+            }).trim();
             if (!text || ignoredTexts.has(text) || relTimeRe.test(text)) {
+                continue;
+            }
+            const partMatch = text.match(/^(\d{1,2})\/(\d{1,2})$/);
+            if (partMatch && Number(partMatch[1]) >= 1 && Number(partMatch[1]) <= Number(partMatch[2]) && Number(partMatch[2]) >= 2 && Number(partMatch[2]) <= 20) {
                 continue;
             }
             if (/^\d+(?:[.,]\d+)?\s*[KMB]?$/i.test(text)) {

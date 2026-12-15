@@ -168,13 +168,60 @@ def normalize_vietnamese_for_tts(text: str) -> str:
     # 1. Collapse stretched characters ("trờiiii" -> "trời", "buồnnn" -> "buồn")
     result = _collapse_stretched_letters(result)
 
-    # 2. Dates (06/12/2026 -> ngày 6 tháng 12 năm 2026, 06/12 -> ngày 6 tháng 12)
+    # 2. Strip trailing Threads multi-part badge (e.g. "...cho lắm... 1/2") and convert only genuine dates
+    result = re.sub(
+        r"(?:\s+|(?<=[.!?…]))(\d{1,2})/(\d{1,2})\s*$",
+        lambda m: ""
+        if (
+            1 <= int(m.group(1)) <= int(m.group(2)) <= 20
+            and int(m.group(2)) >= 2
+            and not re.search(
+                r"(?i)\b(?:ngày|hôm|mùng|mồng|tỉ lệ|tỷ lệ|chấm|điểm|đạt|được|mất|giảm|tăng|còn|khoảng|tầm)\s*$",
+                result[: m.start()],
+            )
+        )
+        else m.group(0),
+        result,
+    ).strip()
+
+    # Full DD/MM/YYYY dates (e.g. 06/12/2026 -> ngày 6 tháng 12 năm 2026, without 'ngày ngày')
     result = re.sub(
         r"\b0?(\d{1,2})/0?(\d{1,2})/(\d{4})\b",
-        r"ngày \1 tháng \2 năm \3",
+        lambda m: (
+            (
+                f"{int(m.group(1))} tháng {int(m.group(2))} năm {m.group(3)}"
+                if re.search(r"(?i)\b(?:ngày|hôm|mùng|mồng)\s*$", result[: m.start()])
+                else f"ngày {int(m.group(1))} tháng {int(m.group(2))} năm {m.group(3)}"
+            )
+            if 1 <= int(m.group(1)) <= 31 and 1 <= int(m.group(2)) <= 12
+            else m.group(0)
+        ),
         result,
     )
-    result = re.sub(r"\b0?(\d{1,2})/0?(\d{1,2})\b", r"ngày \1 tháng \2", result)
+
+    # Short DD/MM vs fractions/ratings (e.g. 1/2 -> 1 phần 2, while 20/11 or 01/02 or 'ngày 1/2' -> ngày ... tháng ...)
+    _DATE_CUE_RE = re.compile(
+        r"(?i)(?:\b(?:ngày|hôm|mùng|mồng|vào|từ|đến|tới|hạn|trước|sau|sáng|trưa|chiều|tối|đêm|lịch|sinh|tết|lễ|đợt|mùa|kỳ)\s*)$"
+    )
+    _NO_REPEAT_DAY_RE = re.compile(r"(?i)\b(?:ngày|hôm|mùng|mồng)\s*$")
+
+    def _replace_slash_pair(match: re.Match[str]) -> str:
+        raw_a, raw_b = match.group(1), match.group(2)
+        a, b = int(raw_a), int(raw_b)
+        prefix = result[: match.start()]
+        suffix = result[match.end() :]
+        has_leading_zero = (len(raw_a) == 2 and raw_a.startswith("0")) or (len(raw_b) == 2 and raw_b.startswith("0"))
+        has_date_cue = bool(_DATE_CUE_RE.search(prefix)) or bool(re.match(r"(?i)^\s*(?:-|đến|tới)\s*\d{1,2}/\d{1,2}\b", suffix))
+        is_date = 1 <= a <= 31 and 1 <= b <= 12 and (a > 12 or has_leading_zero or has_date_cue)
+        if is_date:
+            if _NO_REPEAT_DAY_RE.search(prefix):
+                return f"{a} tháng {b}"
+            return f"ngày {a} tháng {b}"
+        if 1 <= a and 2 <= b <= 100:
+            return f"{a} phần {b}"
+        return match.group(0)
+
+    result = re.sub(r"\b(\d{1,2})/(\d{1,2})\b", _replace_slash_pair, result)
 
     # 3. Time & units: 11h30 -> 11 giờ 30, 11h -> 11 giờ, 30p -> 30 phút, 20k -> 20 nghìn, 15tr -> 15 triệu
     result = re.sub(r"\b(\d{1,2})h(\d{1,2})\b", r"\1 giờ \2", result, flags=re.IGNORECASE)
@@ -257,7 +304,8 @@ _AI_SPELL_PROMPT = (
     "1. Sửa mọi lỗi sai chính tả, sai dấu thanh theo đúng ngữ cảnh câu (ví dụ: 'em móng mình' -> 'em mong mình', 'bài to6' -> 'bài tố', 'nghành' -> 'ngành').\n"
     "2. Chuyển tự nhiên toàn bộ viết tắt/teencode/số đo sang tiếng Việt đầy đủ (ví dụ: 'đc' -> 'được', 'C3' -> 'cấp 3', 'nv1' -> 'nguyện vọng 1', '11h' -> '11 giờ', 'sn 2k3' -> 'sinh năm 2003').\n"
     "3. Chuẩn hoá dấu chấm, dấu phẩy, viết hoa đầu câu cho giọng đọc ngắt nghỉ tự nhiên.\n"
-    "4. TUYỆT ĐỐI giữ nguyên ý nghĩa, ngôi kể và nội dung gốc; KHÔNG thêm bớt câu mới, KHÔNG giải thích."
+    "4. Không đổi ký hiệu số phần bài viết Threads (vd: 1/2, 2/3 ở cuối câu) hoặc phân số/điểm số (1/2, 3/4, 9/10) thành 'ngày ... tháng ...'; nếu cuối câu có badge số phần 1/2, 2/2 thì bỏ qua.\n"
+    "5. TUYỆT ĐỐI giữ nguyên ý nghĩa, ngôi kể và nội dung gốc; KHÔNG thêm bớt câu mới, KHÔNG giải thích."
 )
 
 
