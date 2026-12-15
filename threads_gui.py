@@ -221,7 +221,7 @@ def _read_auto_config() -> Dict[str, Any]:
         "bg_video_preset": "",
         "bg_audio": "",
         "bg_audio_preset": "auto",
-        "bg_volume": 0.22,
+        "bg_volume": 0.28,
         "director_prompt": "",
         "blocked_words": ["ib", "zalo", "tuyển ctv", "việc nhẹ lương cao"],
         "cdp_url": "",
@@ -696,7 +696,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         </div>
         <div>
           <label>Âm lượng nhạc nền (0.0 – 1.0)</label>
-          <input id="v_bg_volume" type="number" step="0.02" min="0" max="1" value="0.15" />
+          <input id="v_bg_volume" type="number" step="0.02" min="0" max="1" value="0.28" />
         </div>
       </div>
 
@@ -1061,7 +1061,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const payload = {
         director_prompt: document.getElementById('v_director_prompt').value.trim(),
         speed: Number(document.getElementById('v_speed').value || 1.15),
-        bg_volume: Number(document.getElementById('v_bg_volume').value || 0.22),
+        bg_volume: Number(document.getElementById('v_bg_volume').value || 0.28),
         bg_video: document.getElementById('v_bg_video').value.trim(),
         bg_video_preset: document.getElementById('v_bg_video_preset').value,
       };
@@ -1113,7 +1113,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       bg_video_preset: document.getElementById('v_bg_video_preset').value,
       bg_audio: aud.bg_audio,
       bg_audio_preset: aud.bg_audio_preset,
-      bg_volume: Number(document.getElementById('v_bg_volume').value || 0.22),
+      bg_volume: Number(document.getElementById('v_bg_volume').value || 0.28),
       director_prompt: document.getElementById('v_director_prompt').value.trim(),
       hide_author: document.getElementById('v_hide_author').checked,
       no_grid: document.getElementById('v_no_grid').checked,
@@ -1154,7 +1154,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     document.getElementById('v_bg_video_preset').value = cfg.bg_video_preset || '';
     document.getElementById('v_max_comments').value = cfg.max_comments ?? 8;
     document.getElementById('v_max_duration').value = cfg.max_duration ?? 55;
-    document.getElementById('v_bg_volume').value = cfg.bg_volume ?? 0.15;
+    document.getElementById('v_bg_volume').value = cfg.bg_volume ?? 0.28;
     document.getElementById('v_tts').value = cfg.tts || 'vieneu';
     document.getElementById('v_comment_tts').value = cfg.comment_tts ?? '';
     document.getElementById('v_ai_provider').value = cfg.ai_spellcheck_provider || 'none';
@@ -1534,7 +1534,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     const audVal = document.getElementById('remix_aud_' + safeId).value;
     const vidVal = document.getElementById('remix_vid_' + safeId).value;
     const promptVal = document.getElementById('remix_prompt_' + safeId).value.trim();
-    const volVal = Number(document.getElementById('remix_vol_' + safeId).value || 0.22);
+    const volVal = Number(document.getElementById('remix_vol_' + safeId).value || 0.28);
     if (audVal === 'keep' && vidVal === 'keep') {
       alert('Bạn hãy chọn ít nhất 1 thứ muốn đổi (Nhạc nền hoặc Video nền).');
       return;
@@ -1600,7 +1600,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
             </div>
             <div>
               <label style="margin-top:0;">Âm lượng nhạc</label>
-              <input id="remix_vol_${sid}" type="number" step="0.02" min="0" max="1" value="0.22" />
+              <input id="remix_vol_${sid}" type="number" step="0.02" min="0" max="1" value="0.28" />
             </div>
           </div>
           <button id="remix_btn_${sid}" type="button" class="btn btn-primary" style="margin-top:8px; padding:6px 10px; font-size:12px;" onclick="applyRemix('${escHtml(v.name)}', '${sid}')">⚡ Áp dụng đổi ngay</button>
@@ -1805,7 +1805,7 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     "--layout", str(data.get("layout", "overlay")),
                     "--card-theme", str(data.get("card_theme", "light")),
                     "--bg-audio-preset", str(data.get("bg_audio_preset", "auto")),
-                    "--bg-volume", str(data.get("bg_volume", 0.22)),
+                    "--bg-volume", str(data.get("bg_volume", 0.28)),
                     "--max-comments", str(data.get("max_comments", 8)),
                     "--max-duration", str(data.get("max_duration", 55)),
                     "--sort", str(data.get("sort", "likes")),
@@ -1876,7 +1876,7 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             prompt = str(data.get("director_prompt", "")).strip() or "tâm sự chữa lành piano buồn"
             speed = float(data.get("speed", 1.15))
-            bg_vol = float(data.get("bg_volume", 0.22))
+            bg_vol = float(data.get("bg_volume", 0.28))
             try:
                 import time
 
@@ -1955,7 +1955,7 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             aud_choice = str(data.get("audio_choice", "keep")).strip()
             vid_choice = str(data.get("video_choice", "keep")).strip()
             prompt = str(data.get("director_prompt", "")).strip()
-            bg_vol = float(data.get("bg_volume", 0.22))
+            bg_vol = float(data.get("bg_volume", 0.28))
             layout = str(data.get("layout", "overlay") or "overlay")
 
             change_audio = aud_choice != "keep"

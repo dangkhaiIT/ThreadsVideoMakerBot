@@ -67,12 +67,12 @@ MUSIC_PROFILES: Dict[str, MusicPlan] = {
         label="🎹 Piano buồn sâu lắng",
         preset_key="sad-piano",
         reason="Chủ đề Tâm sự / Chữa lành / Đời sống -> chọn nhạc piano buồn",
-        eq_filter="highpass=f=60,equalizer=f=1800:width_type=h:width=1600:g=-3.0,lowpass=f=12500,aecho=0.8:0.86:40:0.16",
+        eq_filter="highpass=f=55,equalizer=f=1800:width_type=h:width=1600:g=-2.8,lowpass=f=7500,aecho=0.8:0.86:40:0.14",
         fade_in=1.4,
         fade_out=2.2,
         min_skip_sec=14.0,
-        duck_threshold=0.025,
-        duck_ratio=4.5,
+        duck_threshold=0.045,
+        duck_ratio=1.8,
         search_queries=(
             "sad emotional piano instrumental no copyright chill",
             "melancholic soft piano background music no talking",
@@ -83,12 +83,12 @@ MUSIC_PROFILES: Dict[str, MusicPlan] = {
         label="🎧 Lofi chill nhẹ nhàng",
         preset_key="lofi",
         reason="Chủ đề Hài nhẹ / Tình yêu / Gen Z -> chọn nhạc lofi chill",
-        eq_filter="highpass=f=45,equalizer=f=2200:width_type=h:width=1400:g=-2.5,lowpass=f=10800",
+        eq_filter="highpass=f=45,equalizer=f=2200:width_type=h:width=1400:g=-2.5,lowpass=f=7800",
         fade_in=1.0,
         fade_out=1.8,
         min_skip_sec=10.0,
-        duck_threshold=0.028,
-        duck_ratio=4.0,
+        duck_threshold=0.045,
+        duck_ratio=1.8,
         search_queries=(
             "lofi chill beats no copyright background music",
             "aesthetic coffee lofi hip hop instrumental no talking",
@@ -99,12 +99,12 @@ MUSIC_PROFILES: Dict[str, MusicPlan] = {
         label="🎻 Nhạc nền drama / kịch tính",
         preset_key="dramatic-ambient",
         reason="Chủ đề Drama căng / Tâm linh / Bí ẩn -> chọn nhạc nền kịch tính",
-        eq_filter="highpass=f=50,equalizer=f=1600:width_type=h:width=1500:g=-3.5,lowpass=f=11500",
+        eq_filter="highpass=f=50,equalizer=f=1600:width_type=h:width=1500:g=-3.0,lowpass=f=8200",
         fade_in=1.2,
         fade_out=2.0,
         min_skip_sec=12.0,
-        duck_threshold=0.025,
-        duck_ratio=5.0,
+        duck_threshold=0.045,
+        duck_ratio=2.0,
         search_queries=(
             "dark suspense ambient piano background music no copyright",
             "dramatic emotional strings piano instrumental no copyright",
@@ -115,12 +115,12 @@ MUSIC_PROFILES: Dict[str, MusicPlan] = {
         label="🎸 Acoustic / Guitar ấm áp",
         preset_key="acoustic-warm",
         reason="Chủ đề Chữa lành nhẹ / Kỷ niệm / Bình yên -> chọn nhạc acoustic ấm",
-        eq_filter="highpass=f=65,equalizer=f=2000:width_type=h:width=1500:g=-2.8,lowpass=f=12000",
+        eq_filter="highpass=f=60,equalizer=f=2000:width_type=h:width=1500:g=-2.5,lowpass=f=8000",
         fade_in=1.2,
         fade_out=2.0,
         min_skip_sec=10.0,
-        duck_threshold=0.028,
-        duck_ratio=4.0,
+        duck_threshold=0.045,
+        duck_ratio=1.8,
         search_queries=(
             "warm acoustic guitar fingerstyle background music no copyright",
             "peaceful guitar chill instrumental no talking",
@@ -351,15 +351,42 @@ def research_track_for_plan(
     return candidates[0] if candidates else None
 
 
+def master_voice_for_storytelling(voice_path: Path, out_path: Path) -> Path:
+    """Apply warm storytelling EQ and lock voice loudness at -19 LUFS for balanced BGM pairing."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin or not voice_path.is_file():
+        return voice_path
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    voice_fx = (
+        "aformat=sample_rates=44100:channel_layouts=stereo,"
+        "highpass=f=70,"
+        "equalizer=f=180:width_type=h:width=160:g=2.2,"
+        "equalizer=f=4500:width_type=h:width=2500:g=-3.2,"
+        "lowpass=f=9200,"
+        "loudnorm=I=-19:TP=-2:LRA=6"
+    )
+    cmd = [ffmpeg_bin, "-y", "-i", str(voice_path), "-af", voice_fx]
+    if out_path.suffix.lower() == ".wav":
+        cmd.extend(["-c:a", "pcm_s16le", str(out_path)])
+    else:
+        cmd.extend(["-c:a", "libmp3lame", "-q:a", "2", str(out_path)])
+
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode == 0 and out_path.is_file():
+        return out_path
+    return voice_path
+
+
 def edit_background_music(
     source_audio: Path,
     out_path: Path,
     total_duration: float,
     plan: MusicPlan,
-    bg_volume: float = 0.20,
+    bg_volume: float = 0.28,
     voice_path: Optional[Path] = None,
 ) -> Path:
-    """Master background music with smart start cut, EQ, loudnorm, voice-aware ducking, and fades."""
+    """Master background music at -16 LUFS * bg_volume (~-27 LUFS at 0.28 -> ~8 dB under -19 LUFS voice)."""
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin:
         raise RuntimeError("ffmpeg not found in PATH.")
@@ -381,7 +408,7 @@ def edit_background_music(
     music_chain = (
         f"[0:a]aformat=sample_rates=44100:channel_layouts=stereo,"
         f"{plan.eq_filter},"
-        f"loudnorm=I=-23:TP=-2:LRA=8,"
+        f"loudnorm=I=-16:TP=-2:LRA=4,"
         f"volume={max(0.01, float(bg_volume)):.3f},"
         f"afade=t=in:st=0:d={fade_in:.2f},"
         f"afade=t=out:st={fade_out_start:.2f}:d={fade_out:.2f}[bgm_shaped]"
@@ -393,7 +420,7 @@ def edit_background_music(
             f"{music_chain};"
             f"[1:a]aformat=sample_rates=44100:channel_layouts=stereo[voice_ref];"
             f"[bgm_shaped][voice_ref]sidechaincompress="
-            f"threshold={plan.duck_threshold:.4f}:ratio={plan.duck_ratio:.2f}:attack=40:release=350:makeup=1[aout]"
+            f"threshold={plan.duck_threshold:.4f}:ratio={plan.duck_ratio:.2f}:attack=80:release=450:makeup=1[aout]"
         )
     else:
         filter_complex = f"{music_chain};[bgm_shaped]anull[aout]"

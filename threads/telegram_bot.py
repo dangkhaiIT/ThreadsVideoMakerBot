@@ -563,7 +563,7 @@ def render_video_from_config(
         temp_dir=temp_dir,
         bg_video_path=bg_video_path,
         bg_audio_path=bg_audio_path,
-        bg_audio_volume=float(cfg.get("bg_volume", 0.15)),
+        bg_audio_volume=float(cfg.get("bg_volume", 0.28)),
         layout=str(cfg.get("layout", "overlay")),
         grid_bg=not bool(cfg.get("no_grid", False)),
         topic_hint=topic,

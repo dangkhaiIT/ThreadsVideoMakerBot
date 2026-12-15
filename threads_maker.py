@@ -229,8 +229,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--silence",
         type=float,
-        default=0.25,
-        help="Silence pause between cards in seconds (default: 0.25).",
+        default=0.32,
+        help="Silence pause between cards in seconds (default: 0.32).",
     )
     parser.add_argument(
         "--bg-video",
@@ -260,8 +260,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--bg-volume",
         type=float,
-        default=0.15,
-        help="Background music volume relative to voice (default: 0.15).",
+        default=0.28,
+        help="Background music volume relative to voice (default: 0.28).",
     )
     parser.add_argument(
         "--layout",
@@ -498,7 +498,7 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
             args.bg_audio = cfg["bg_audio"]
         if "bg_audio_preset" in cfg and "--bg-audio-preset" not in (argv or []):
             args.bg_audio_preset = cfg["bg_audio_preset"]
-        if "bg_volume" in cfg and args.bg_volume == 0.15:
+        if "bg_volume" in cfg and "--bg-volume" not in (argv or []):
             args.bg_volume = float(cfg["bg_volume"])
         if "max_duration" in cfg and args.max_duration == 60.0:
             args.max_duration = float(cfg["max_duration"])

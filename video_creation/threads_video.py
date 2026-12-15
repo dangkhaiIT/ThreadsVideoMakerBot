@@ -18,6 +18,7 @@ from threads.music_agent import (
     analyze_music_brief,
     classify_threads_mood,
     edit_background_music,
+    master_voice_for_storytelling,
     research_track_for_plan,
 )
 from threads.video_editor_agent import _VISUAL_STYLES, build_video_edit_plan
@@ -229,7 +230,7 @@ def generate_threads_tts(
     comment_voice: Optional[str] = None,
     lang: str = "vi",
     max_duration: float = 60.0,
-    silence_duration: float = 0.25,
+    silence_duration: float = 0.32,
     speed: float = 1.0,
     ai_spellcheck_provider: str = "none",
     ai_spellcheck_api_key: Optional[str] = None,
@@ -1025,8 +1026,13 @@ def render_threads_video(
     filter_parts.append(f"{current_v}setsar=1,setdar=9/16{v_fade},format=yuv420p[vfinal]")
     current_v = "[vfinal]"
 
-    # Voice audio input
-    cmd.extend(["-i", str(voice_path)])
+    # Warm radio mastering on voice (-19 LUFS) when Director Agent is enabled
+    active_voice_path = (
+        master_voice_for_storytelling(voice_path, temp_dir / "mastered_voice.wav")
+        if edit_plan
+        else voice_path
+    )
+    cmd.extend(["-i", str(active_voice_path)])
     voice_idx = input_idx
     input_idx += 1
 
@@ -1036,7 +1042,7 @@ def render_threads_video(
         if edit_plan:
             try:
                 print_substep(
-                    f"🎛️ Music Agent đang edit nhạc ({edit_plan.music_plan.label}: cắt intro, EQ, loudnorm, auto-ducking)...",
+                    f"🎛️ Music Agent đang edit nhạc ({edit_plan.music_plan.label}: EQ ấm, -19/-27 LUFS, ducking mượt)...",
                     style="cyan",
                 )
                 mastered_bgm = edit_background_music(
@@ -1045,7 +1051,7 @@ def render_threads_video(
                     total_duration=total_duration,
                     plan=edit_plan.music_plan,
                     bg_volume=bg_audio_volume,
-                    voice_path=voice_path,
+                    voice_path=active_voice_path,
                 )
             except Exception as exc:
                 print_substep(f"Music Agent fallback mix chuẩn ({exc})", style="yellow")
@@ -1168,7 +1174,7 @@ def remix_rendered_video(
     bg_video_preset: str = "",
     bg_audio: Optional[str] = None,
     bg_audio_preset: str = "auto",
-    bg_volume: float = 0.22,
+    bg_volume: float = 0.28,
     director_prompt: str = "",
     layout: str = "overlay",
     change_video: bool = False,
@@ -1216,6 +1222,7 @@ def remix_rendered_video(
     # Fast path: ONLY swapping audio -> copy video stream directly (~1s)
     if not change_video:
         plan = build_video_edit_plan(threads_obj=threads_obj, director_prompt=director_prompt)
+        mastered_voice = master_voice_for_storytelling(voice_all, temp_dir / "mastered_voice.wav")
         tmp_out = video_path.with_name(f".remix_{video_path.name}")
         if resolved_audio and resolved_audio.is_file() and bg_volume > 0:
             mastered_bgm = edit_background_music(
@@ -1224,12 +1231,12 @@ def remix_rendered_video(
                 total_duration=total_duration,
                 plan=plan.music_plan,
                 bg_volume=bg_volume,
-                voice_path=voice_all,
+                voice_path=mastered_voice,
             )
             cmd = [
                 ffmpeg_bin, "-y",
                 "-i", str(video_path),
-                "-i", str(voice_all),
+                "-i", str(mastered_voice),
                 "-i", str(mastered_bgm),
                 "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=first:normalize=0[aout]",
                 "-map", "0:v:0",
