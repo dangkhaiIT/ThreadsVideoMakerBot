@@ -338,20 +338,37 @@ def _pick_local_media(path_str: Optional[str], valid_exts: set[str]) -> Optional
     return None
 
 
-AUTO_BG_VIDEO_PRESETS: Dict[str, Dict[str, str]] = {
+AUTO_BG_VIDEO_PRESETS: Dict[str, Dict[str, Any]] = {
     "auto-cooking": {
-        "label": "🍳 Nấu ăn ASMR (tự tìm video sạch)",
-        "query": "cooking ASMR chopping food preparation no talking vertical shorts",
+        "label": "🍳 Nấu ăn ASMR (tự tìm nhiều clip)",
+        "queries": [
+            "cooking ASMR chopping food preparation no talking #shorts",
+            "silent home cooking frying aesthetic cozy #shorts",
+            "street food cooking sizzling closeup no talking #shorts",
+            "chopping vegetables meat knife asmr #shorts",
+            "late night cooking noodles aesthetic no talking #shorts",
+        ],
     },
     "auto-cafe": {
-        "label": "☕ Pha chế / Cafe chill (tự tìm video sạch)",
-        "query": "aesthetic coffee making pouring ASMR no talking vertical shorts",
+        "label": "☕ Pha chế / Cafe chill (tự tìm)",
+        "queries": [
+            "aesthetic coffee making pouring ASMR no talking #shorts",
+            "matcha latte ice pouring cafe aesthetic #shorts",
+            "rainy coffee shop desk aesthetic lofi #shorts",
+        ],
     },
     "auto-satisfying": {
-        "label": "🧼 Cắt ghép / Slime ASMR (tự tìm video sạch)",
-        "query": "satisfying kinetic sand soap cutting ASMR no talking shorts",
+        "label": "🧼 Cắt ghép / ASMR (tự tìm)",
+        "queries": [
+            "satisfying kinetic sand soap cutting ASMR no talking #shorts",
+            "oddly satisfying clay slime mixing asmr #shorts",
+        ],
     },
 }
+
+_BG_SKIP_TITLE_RE = re.compile(
+    r"(?i)\b(?:how to|tutorial|tips|guide|shoot|camera|gear|setup|behind the scenes|react|review|podcast|explained)\b"
+)
 
 
 def download_video_from_url(url: str, bg_dir: Optional[Path] = None) -> Optional[Path]:
@@ -371,10 +388,10 @@ def download_video_from_url(url: str, bg_dir: Optional[Path] = None) -> Optional
 
         print_substep(f"Đang tải video nền từ link: {clean_url}...")
         ydl_opts = {
-            "format": "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-            "merge_output_format": "mp4",
+            "format": "bestvideo[height<=1080][ext=mp4]/best[height<=1080][ext=mp4]/best[ext=mp4]/best",
             "outtmpl": str(target),
             "retries": 5,
+            "socket_timeout": 15,
             "noplaylist": True,
             "quiet": True,
         }
@@ -386,88 +403,120 @@ def download_video_from_url(url: str, bg_dir: Optional[Path] = None) -> Optional
         return None
 
 
-def auto_fetch_background_video(
-    preset_or_query: str,
-    bg_dir: Optional[Path] = None,
-    max_cache: int = 5,
-    force_new: bool = False,
-) -> Optional[Path]:
-    """Search and download a clean vertical/aesthetic background clip via yt-dlp, rotating cached clips."""
+def _resolve_auto_queries(preset_or_query: str) -> Optional[Tuple[str, List[str]]]:
     raw = (preset_or_query or "").strip()
-    if not raw:
-        return None
-
-    target_dir = bg_dir or Path("assets/backgrounds/video")
-    target_dir.mkdir(parents=True, exist_ok=True)
-
     if raw in AUTO_BG_VIDEO_PRESETS:
         prefix = raw.replace("-", "_")
-        search_query = AUTO_BG_VIDEO_PRESETS[raw]["query"]
-    elif raw.startswith("auto:"):
+        queries = list(AUTO_BG_VIDEO_PRESETS[raw]["queries"])
+        return prefix, queries
+    if raw.startswith("auto:"):
         custom_q = raw[5:].strip()
         if not custom_q:
             return None
         prefix = f"auto_{hashlib.sha1(custom_q.lower().encode('utf-8')).hexdigest()[:6]}"
-        search_query = custom_q
-    else:
+        return prefix, [f"{custom_q} #shorts", custom_q]
+    return None
+
+
+def batch_research_background_videos(
+    preset_or_query: str = "auto-cooking",
+    count: int = 3,
+    bg_dir: Optional[Path] = None,
+) -> List[Path]:
+    """Research and download multiple varied clean vertical clips matching a cooking/aesthetic preset."""
+    resolved = _resolve_auto_queries(preset_or_query)
+    if not resolved:
+        return []
+    prefix, queries = resolved
+    target_dir = bg_dir or Path("assets/backgrounds/video")
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    downloaded: List[Path] = []
+    cached = sorted(p for p in target_dir.glob(f"{prefix}_*.mp4") if p.is_file() and p.stat().st_size > 10_000)
+    seen_ids = {p.stem.split("_")[-1] for p in cached}
+
+    try:
+        import yt_dlp
+
+        shuffled_queries = list(queries)
+        random.shuffle(shuffled_queries)
+        candidates: List[Tuple[str, str, str]] = []
+
+        with yt_dlp.YoutubeDL(
+            {"quiet": True, "extract_flat": "in_playlist", "socket_timeout": 10, "noplaylist": True}
+        ) as ydl:
+            for q in shuffled_queries[:3]:
+                print_substep(f"Research clip nền: {q}")
+                info = ydl.extract_info(f"ytsearch8:{q}", download=False)
+                for entry in (info or {}).get("entries") or []:
+                    if not isinstance(entry, dict):
+                        continue
+                    vid_id = str(entry.get("id") or "").strip()
+                    title = str(entry.get("title") or "").strip()
+                    vid_url = entry.get("url") or entry.get("webpage_url") or (
+                        f"https://www.youtube.com/watch?v={vid_id}" if vid_id else ""
+                    )
+                    dur = entry.get("duration")
+                    if not vid_id or not vid_url or vid_id in seen_ids:
+                        continue
+                    if _BG_SKIP_TITLE_RE.search(title):
+                        continue
+                    if dur is not None and not (12 <= float(dur) <= 240):
+                        continue
+                    seen_ids.add(vid_id)
+                    candidates.append((vid_id, vid_url, title))
+
+        random.shuffle(candidates)
+        for vid_id, vid_url, title in candidates:
+            if len(downloaded) >= max(1, count):
+                break
+            target = target_dir / f"{prefix}_{vid_id}.mp4"
+            if target.is_file() and target.stat().st_size > 10_000:
+                downloaded.append(target)
+                continue
+            dl_opts = {
+                "format": "bestvideo[height<=1080][ext=mp4]/best[height<=1080][ext=mp4]/best[ext=mp4]",
+                "outtmpl": str(target),
+                "retries": 3,
+                "socket_timeout": 15,
+                "noplaylist": True,
+                "quiet": True,
+            }
+            try:
+                with yt_dlp.YoutubeDL(dl_opts) as dl_ydl:
+                    dl_ydl.download([vid_url])
+                if target.is_file() and target.stat().st_size > 10_000:
+                    downloaded.append(target)
+                    print_substep(f"Đã tải clip nền: {target.name} ({title[:48]})", style="green")
+            except Exception:
+                target.unlink(missing_ok=True)
+    except Exception as exc:
+        print_substep(f"Research video nền lỗi ({exc}).", style="yellow")
+
+    return downloaded
+
+
+def auto_fetch_background_video(
+    preset_or_query: str,
+    bg_dir: Optional[Path] = None,
+    max_cache: int = 8,
+    force_new: bool = False,
+) -> Optional[Path]:
+    """Search and download a clean vertical/aesthetic background clip via yt-dlp, rotating cached clips."""
+    resolved = _resolve_auto_queries(preset_or_query)
+    if not resolved:
         return None
+    prefix, _ = resolved
+    target_dir = bg_dir or Path("assets/backgrounds/video")
+    target_dir.mkdir(parents=True, exist_ok=True)
 
     cached = sorted(p for p in target_dir.glob(f"{prefix}_*.mp4") if p.is_file() and p.stat().st_size > 10_000)
     if cached and not force_new and len(cached) >= max_cache:
         return random.choice(cached)
 
-    try:
-        import yt_dlp
-
-        print_substep(f"Đang tự tìm video nền mới ({search_query})...")
-        with yt_dlp.YoutubeDL({"quiet": True, "extract_flat": True, "noplaylist": True}) as ydl:
-            info = ydl.extract_info(f"ytsearch12:{search_query}", download=False)
-        entries = (info or {}).get("entries") or []
-        seen_ids = {p.stem.split("_")[-1] for p in cached}
-        fresh = []
-        fallback = []
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            vid_id = str(entry.get("id") or "").strip()
-            vid_url = entry.get("url") or entry.get("webpage_url") or (
-                f"https://www.youtube.com/watch?v={vid_id}" if vid_id else ""
-            )
-            dur = entry.get("duration")
-            if dur is not None and not (12 <= float(dur) <= 420):
-                continue
-            if not vid_id or not vid_url:
-                continue
-            if vid_id not in seen_ids:
-                fresh.append((vid_id, vid_url))
-            else:
-                fallback.append((vid_id, vid_url))
-
-        pool = fresh[:5] or fallback[:5]
-        if not pool:
-            return random.choice(cached) if cached else None
-
-        chosen_id, chosen_url = random.choice(pool)
-        target = target_dir / f"{prefix}_{chosen_id}.mp4"
-        if target.is_file() and target.stat().st_size > 10_000:
-            return target
-
-        ydl_opts = {
-            "format": "bestvideo[height<=1080][ext=mp4]/best[ext=mp4]/best",
-            "merge_output_format": "mp4",
-            "outtmpl": str(target),
-            "retries": 5,
-            "noplaylist": True,
-            "quiet": True,
-        }
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            ydl.download([chosen_url])
-        if target.is_file() and target.stat().st_size > 10_000:
-            print_substep(f"Đã tải video nền mới: {target.name}", style="green")
-            return target
-    except Exception as exc:
-        print_substep(f"Không tự tải được video nền mới ({exc}).", style="yellow")
-
+    newly = batch_research_background_videos(preset_or_query, count=1, bg_dir=target_dir)
+    if newly:
+        return newly[0]
     return random.choice(cached) if cached else None
 
 

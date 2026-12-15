@@ -23,6 +23,7 @@ from video_creation.threads_video import (
     VIDEO_EXTS,
     _synthesize_text,
     auto_fetch_background_video,
+    batch_research_background_videos,
     download_video_from_url,
     resolve_background_video,
 )
@@ -641,7 +642,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
               <option value="csgo-surf">CSGO Surf</option>
               <option value="cluster-truck">Cluster Truck</option>
             </select>
-            <button id="btnFetchBgVid" type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="fetchBgVideoNow()">⬇ Tải mẫu</button>
+            <button id="btnFetchBgVid" type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="fetchBgVideoNow()">🔍 Tải 3 clip</button>
           </div>
         </div>
       </div>
@@ -958,7 +959,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     btn.disabled = true;
     btn.textContent = '⏳ Đang tải...';
     try {
-      const res = await api('/api/backgrounds/fetch-video', 'POST', { bg_video: bgVideo, preset });
+      const res = await api('/api/backgrounds/fetch-video', 'POST', { bg_video: bgVideo, preset, count: 3 });
       if (!res.ok) {
         alert(res.error || 'Không tìm/tải được video nền.');
         return;
@@ -966,10 +967,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
       if (bgVideo.startsWith('http://') || bgVideo.startsWith('https://')) {
         document.getElementById('v_bg_video').value = res.path;
       }
-      alert('✅ Đã tải sẵn video nền: ' + res.name + '\nLưu tại: ' + res.path);
+      alert('✅ Đã tải ' + (res.count || 1) + ' video nền:\n' + (res.names || [res.name]).join('\n'));
     } finally {
       btn.disabled = false;
-      btn.textContent = '⬇ Tải mẫu';
+      btn.textContent = '🔍 Tải 3 clip';
     }
   }
 
@@ -1725,17 +1726,26 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             bg_video = str(data.get("bg_video", "")).strip()
             preset = str(data.get("preset", "")).strip() or "auto-cooking"
+            count = max(1, min(6, int(data.get("count", 3) or 3)))
             try:
                 if bg_video.startswith(("http://", "https://")):
                     saved = download_video_from_url(bg_video, bg_dir=BG_VIDEO_DIR)
+                    saved_list = [saved] if saved and saved.is_file() else []
                 elif preset.startswith("auto-") or preset.startswith("auto:"):
-                    saved = auto_fetch_background_video(preset, bg_dir=BG_VIDEO_DIR, force_new=True)
+                    saved_list = batch_research_background_videos(preset, count=count, bg_dir=BG_VIDEO_DIR)
                 else:
                     saved = resolve_background_video(bg_video, preset=preset)
-                if not saved or not saved.is_file():
+                    saved_list = [saved] if saved and saved.is_file() else []
+                if not saved_list:
                     self._send_json({"ok": False, "error": "Không tải được video nền. Thử chọn preset khác hoặc dán link video khác."}, status=400)
                     return
-                self._send_json({"ok": True, "path": str(saved), "name": saved.name})
+                self._send_json({
+                    "ok": True,
+                    "path": str(saved_list[0]),
+                    "name": saved_list[0].name,
+                    "names": [p.name for p in saved_list],
+                    "count": len(saved_list),
+                })
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
