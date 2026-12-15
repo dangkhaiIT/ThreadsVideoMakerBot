@@ -388,7 +388,7 @@ def download_video_from_url(url: str, bg_dir: Optional[Path] = None) -> Optional
 
         print_substep(f"Đang tải video nền từ link: {clean_url}...")
         ydl_opts = {
-            "format": "bestvideo[width<=1080][height<=1920][ext=mp4]/best[width<=1080][height<=1920][ext=mp4]/best[ext=mp4]/best",
+            "format": "bestvideo[vcodec^=avc1][width<=1080][height<=1920][ext=mp4]/bestvideo[width<=1080][height<=1920][ext=mp4]/best[ext=mp4]/best",
             "outtmpl": str(target),
             "retries": 5,
             "socket_timeout": 15,
@@ -486,7 +486,7 @@ def batch_research_background_videos(
                     landscape_fallbacks.append(target)
                 continue
             dl_opts = {
-                "format": "bestvideo[width<=1080][height<=1920][ext=mp4]/best[width<=1080][height<=1920][ext=mp4]/best[ext=mp4]",
+                "format": "bestvideo[vcodec^=avc1][width<=1080][height<=1920][ext=mp4]/bestvideo[width<=1080][height<=1920][ext=mp4]/best[width<=1080][height<=1920][ext=mp4]/best[ext=mp4]",
                 "outtmpl": str(target),
                 "retries": 3,
                 "socket_timeout": 15,
@@ -557,15 +557,17 @@ def _probe_video_size(video_path: Path) -> Tuple[int, int]:
                 "-show_entries",
                 "stream=width,height",
                 "-of",
-                "csv=p=0:s=x",
+                "default=noprint_wrappers=1:nokey=1",
                 str(video_path),
             ],
             capture_output=True,
             text=True,
             check=True,
         )
-        w_s, h_s = res.stdout.strip().splitlines()[0].split("x", 1)
-        return int(w_s), int(h_s)
+        nums = [int(x) for x in res.stdout.strip().splitlines() if x.strip().isdigit()]
+        if len(nums) >= 2:
+            return nums[0], nums[1]
+        return 0, 0
     except Exception:
         return 0, 0
 
@@ -805,13 +807,19 @@ def render_threads_video(
         card_idx = input_idx
         input_idx += 1
 
-        filter_parts.append(f"[{card_idx}:v]scale={scaled_w}:{scaled_h}:flags=lanczos,setsar=1[card{seg_idx}]")
+        filter_parts.append(
+            f"[{card_idx}:v]scale={scaled_w}:{scaled_h}:flags=lanczos,setsar=1[card{seg_idx}]"
+        )
         out_label = f"[v{seg_idx}]"
         filter_parts.append(
             f"{current_v}[card{seg_idx}]overlay=x={card_x}:y={card_y}:"
             f"enable='between(t,{start_t:.3f},{end_t:.3f})'{out_label}"
         )
         current_v = out_label
+
+    # Ensure exact 9:16 SAR/DAR and BT.709 YUV420p compatibility across iPhone, Android, Telegram & PC
+    filter_parts.append(f"{current_v}setsar=1,setdar=9/16,format=yuv420p[vfinal]")
+    current_v = "[vfinal]"
 
     # Voice audio input
     cmd.extend(["-i", str(voice_path)])
@@ -856,9 +864,18 @@ def render_threads_video(
         ]
     )
     if encoder == "h264_nvenc":
-        cmd.extend(["-b:v", "8M"])
+        cmd.extend(["-b:v", "8M", "-pix_fmt", "yuv420p"])
     else:
-        cmd.extend(["-preset", "medium", "-crf", "21", "-maxrate", "5500k", "-bufsize", "11000k", "-pix_fmt", "yuv420p"])
+        cmd.extend([
+            "-preset", "medium",
+            "-crf", "21",
+            "-maxrate", "5500k",
+            "-bufsize", "11000k",
+            "-pix_fmt", "yuv420p",
+            "-colorspace", "bt709",
+            "-color_primaries", "bt709",
+            "-color_trc", "bt709",
+        ])
 
     cmd.extend(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(final_path)])
 

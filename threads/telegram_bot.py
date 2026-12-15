@@ -267,17 +267,17 @@ class TelegramBotClient:
                         "-show_entries",
                         "stream=width,height,duration",
                         "-of",
-                        "csv=p=0:s=x",
+                        "default=noprint_wrappers=1:nokey=1",
                         str(video_path),
                     ],
                     text=True,
                 ).strip()
-                parts = out.splitlines()[0].split("x")
-                if len(parts) >= 2:
-                    vid_w = int(float(parts[0]))
-                    vid_h = int(float(parts[1]))
-                if len(parts) >= 3 and parts[2] not in ("N/A", ""):
-                    vid_dur = max(1, int(round(float(parts[2]))))
+                lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+                if len(lines) >= 2:
+                    vid_w = int(float(lines[0]))
+                    vid_h = int(float(lines[1]))
+                if len(lines) >= 3 and lines[2] not in ("N/A", ""):
+                    vid_dur = max(1, int(round(float(lines[2]))))
         except Exception:
             pass
 

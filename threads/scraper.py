@@ -359,19 +359,20 @@ def _round_card_corners(image_path: Path, radius: int = 24) -> None:
 
 
 def _reveal_card_hidden_media(locator: Any, page: Page) -> None:
-    """Click Threads sensitive/spoiler overlay buttons (e.g. 'Tiết lộ nội dung', 'Show content') before capture."""
+    """Click Threads sensitive/spoiler overlay buttons (e.g. 'Spoiler', 'Tiết lộ nội dung') before capture."""
     try:
         clicked = locator.evaluate(
             """
             (card) => {
                 let count = 0;
-                const revealRe = /^(?:Tiết lộ nội dung|Hiển thị nội dung|Xem nội dung|Xem ảnh|Hiển thị ảnh|Show content|Reveal content|See photo|View content|Show media)$/i;
-                for (const btn of card.querySelectorAll('button, div[role="button"], span[role="button"]')) {
-                    if (btn.closest('a[href*="/post/"]')) continue;
+                const revealRe = /^(?:Spoiler|Tiết lộ|Tiết lộ nội dung|Hiển thị nội dung|Xem nội dung|Xem ảnh|Hiển thị ảnh|Xem spoiler|Show content|Reveal content|Show spoiler|Reveal spoiler|See photo|View content|Show media)$/i;
+                for (const btn of card.querySelectorAll('button, div[role="button"], span[role="button"], span')) {
+                    if (btn.tagName === 'A') continue;
                     const txt = (btn.innerText || '').trim();
                     const aria = (btn.getAttribute('aria-label') || '').trim();
                     if (revealRe.test(txt) || revealRe.test(aria)) {
-                        btn.click();
+                        const target = btn.closest('button, [role="button"]') || btn;
+                        target.click();
                         count += 1;
                     }
                 }
@@ -380,7 +381,7 @@ def _reveal_card_hidden_media(locator: Any, page: Page) -> None:
             """
         )
         if clicked:
-            page.wait_for_timeout(550)
+            page.wait_for_timeout(650)
     except Exception:
         pass
 
