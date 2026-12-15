@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import re
@@ -337,14 +338,162 @@ def _pick_local_media(path_str: Optional[str], valid_exts: set[str]) -> Optional
     return None
 
 
+AUTO_BG_VIDEO_PRESETS: Dict[str, Dict[str, str]] = {
+    "auto-cooking": {
+        "label": "🍳 Nấu ăn ASMR (tự tìm video sạch)",
+        "query": "cooking ASMR chopping food preparation no talking vertical shorts",
+    },
+    "auto-cafe": {
+        "label": "☕ Pha chế / Cafe chill (tự tìm video sạch)",
+        "query": "aesthetic coffee making pouring ASMR no talking vertical shorts",
+    },
+    "auto-satisfying": {
+        "label": "🧼 Cắt ghép / Slime ASMR (tự tìm video sạch)",
+        "query": "satisfying kinetic sand soap cutting ASMR no talking shorts",
+    },
+}
+
+
+def download_video_from_url(url: str, bg_dir: Optional[Path] = None) -> Optional[Path]:
+    """Download a background video directly from a TikTok/YouTube/Reels URL via yt-dlp."""
+    clean_url = (url or "").strip()
+    if not clean_url.startswith(("http://", "https://")):
+        return None
+    target_dir = bg_dir or Path("assets/backgrounds/video")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    slug = hashlib.sha1(clean_url.encode("utf-8")).hexdigest()[:10]
+    target = target_dir / f"url_{slug}.mp4"
+    if target.is_file() and target.stat().st_size > 10_000:
+        return target
+
+    try:
+        import yt_dlp
+
+        print_substep(f"Đang tải video nền từ link: {clean_url}...")
+        ydl_opts = {
+            "format": "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            "merge_output_format": "mp4",
+            "outtmpl": str(target),
+            "retries": 5,
+            "noplaylist": True,
+            "quiet": True,
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            ydl.download([clean_url])
+        return target if target.is_file() else None
+    except Exception as exc:
+        print_substep(f"Không tải được link video nền ({exc}); chuyển sang nền mặc định.", style="yellow")
+        return None
+
+
+def auto_fetch_background_video(
+    preset_or_query: str,
+    bg_dir: Optional[Path] = None,
+    max_cache: int = 5,
+    force_new: bool = False,
+) -> Optional[Path]:
+    """Search and download a clean vertical/aesthetic background clip via yt-dlp, rotating cached clips."""
+    raw = (preset_or_query or "").strip()
+    if not raw:
+        return None
+
+    target_dir = bg_dir or Path("assets/backgrounds/video")
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    if raw in AUTO_BG_VIDEO_PRESETS:
+        prefix = raw.replace("-", "_")
+        search_query = AUTO_BG_VIDEO_PRESETS[raw]["query"]
+    elif raw.startswith("auto:"):
+        custom_q = raw[5:].strip()
+        if not custom_q:
+            return None
+        prefix = f"auto_{hashlib.sha1(custom_q.lower().encode('utf-8')).hexdigest()[:6]}"
+        search_query = custom_q
+    else:
+        return None
+
+    cached = sorted(p for p in target_dir.glob(f"{prefix}_*.mp4") if p.is_file() and p.stat().st_size > 10_000)
+    if cached and not force_new and len(cached) >= max_cache:
+        return random.choice(cached)
+
+    try:
+        import yt_dlp
+
+        print_substep(f"Đang tự tìm video nền mới ({search_query})...")
+        with yt_dlp.YoutubeDL({"quiet": True, "extract_flat": True, "noplaylist": True}) as ydl:
+            info = ydl.extract_info(f"ytsearch12:{search_query}", download=False)
+        entries = (info or {}).get("entries") or []
+        seen_ids = {p.stem.split("_")[-1] for p in cached}
+        fresh = []
+        fallback = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            vid_id = str(entry.get("id") or "").strip()
+            vid_url = entry.get("url") or entry.get("webpage_url") or (
+                f"https://www.youtube.com/watch?v={vid_id}" if vid_id else ""
+            )
+            dur = entry.get("duration")
+            if dur is not None and not (12 <= float(dur) <= 420):
+                continue
+            if not vid_id or not vid_url:
+                continue
+            if vid_id not in seen_ids:
+                fresh.append((vid_id, vid_url))
+            else:
+                fallback.append((vid_id, vid_url))
+
+        pool = fresh[:5] or fallback[:5]
+        if not pool:
+            return random.choice(cached) if cached else None
+
+        chosen_id, chosen_url = random.choice(pool)
+        target = target_dir / f"{prefix}_{chosen_id}.mp4"
+        if target.is_file() and target.stat().st_size > 10_000:
+            return target
+
+        ydl_opts = {
+            "format": "bestvideo[height<=1080][ext=mp4]/best[ext=mp4]/best",
+            "merge_output_format": "mp4",
+            "outtmpl": str(target),
+            "retries": 5,
+            "noplaylist": True,
+            "quiet": True,
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            ydl.download([chosen_url])
+        if target.is_file() and target.stat().st_size > 10_000:
+            print_substep(f"Đã tải video nền mới: {target.name}", style="green")
+            return target
+    except Exception as exc:
+        print_substep(f"Không tự tải được video nền mới ({exc}).", style="yellow")
+
+    return random.choice(cached) if cached else None
+
+
 def resolve_background_video(bg_video: Optional[str], preset: str = "") -> Optional[Path]:
-    """Locate a local background video or download a preset via yt-dlp if requested."""
-    local = _pick_local_media(bg_video, VIDEO_EXTS)
+    """Locate a local background video, download a pasted URL, or auto-fetch/download a preset via yt-dlp."""
+    bg_str = (bg_video or "").strip()
+    if bg_str.startswith(("http://", "https://")):
+        downloaded = download_video_from_url(bg_str)
+        if downloaded:
+            return downloaded
+
+    local = _pick_local_media(bg_str, VIDEO_EXTS)
     if local:
         return local
 
     bg_dir = Path("assets/backgrounds/video")
     if not preset:
+        existing = _pick_local_media(str(bg_dir), VIDEO_EXTS)
+        if existing:
+            return existing
+        return None
+
+    if preset in AUTO_BG_VIDEO_PRESETS or preset.startswith("auto:"):
+        auto_vid = auto_fetch_background_video(preset, bg_dir=bg_dir)
+        if auto_vid:
+            return auto_vid
         existing = _pick_local_media(str(bg_dir), VIDEO_EXTS)
         if existing:
             return existing

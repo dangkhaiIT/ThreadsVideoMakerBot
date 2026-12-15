@@ -93,6 +93,9 @@ Trong mục **⚙️ Cài đặt Video chung** trên Web GUI (nhớ bấm **💾
 - **Giao diện thẻ (`card_theme`)**:
   - `light`: Nền sáng chữ đen dễ đọc.
   - `dark`: Nền tối chữ trắng.
+- **Video nền (`bg_video` / `bg_video_preset`)**:
+  - Chọn **🍳 Nấu ăn ASMR (tự tìm nhiều clip)**, **☕ Pha chế / Cafe chill**, **🧼 Cắt ghép / ASMR** để tool tự tìm, tải và xoay vòng nhiều video nền sạch từ YouTube/Shorts (`yt-dlp`), hoặc bấm **⬇ Tải mẫu** ngay trên Web GUI.
+  - Hoặc dán trực tiếp link TikTok / YouTube (vd: link video nấu ăn TikTok) hay chọn thư mục video có sẵn vào ô **Video nền**.
 - **Giọng đọc (TTS)**:
   - Mặc định khuyên dùng **EdgeTTS** (`vi-VN-HoaiMyNeural` / `vi-VN-NamMinhNeural`) — miễn phí, ổn định, xuyên suốt video hoặc phối riêng giọng bình luận bằng **FPT.AI TTS** (`banmai`, `ngochuyen`... cần điền `fpt_api_key`).
 - **Chuẩn hoá từ viết tắt & AI sửa chính tả trước khi đọc TTS**:

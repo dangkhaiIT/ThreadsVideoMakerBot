@@ -18,7 +18,14 @@ from TTS.piper_tts import discover_piper_voices
 from threads.scraper import has_valid_threads_session, import_threads_cookies
 from threads.telegram_bot import detect_telegram_chat_id, read_telegram_gui_status
 from threads.trend_agent import TREND_TOPICS, load_trends_report
-from video_creation.threads_video import AUDIO_EXTS, VIDEO_EXTS, _synthesize_text
+from video_creation.threads_video import (
+    AUDIO_EXTS,
+    VIDEO_EXTS,
+    _synthesize_text,
+    auto_fetch_background_video,
+    download_video_from_url,
+    resolve_background_video,
+)
 
 ROOT_DIR = Path(__file__).resolve().parent
 AUTO_CONFIG_PATH = ROOT_DIR / "threads_auto.json"
@@ -614,22 +621,28 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
       <div class="row">
         <div>
-          <label>Video nền (file/thư mục hoặc bỏ trống)</label>
+          <label>Video nền (file, thư mục, hoặc dán link TikTok/YouTube)</label>
           <div style="display:flex; gap:6px;">
-            <input id="v_bg_video" type="text" placeholder="/Users/.../video_nen.mp4" />
+            <input id="v_bg_video" type="text" placeholder="/Users/.../video.mp4 hoặc https://www.tiktok.com/..." />
             <button type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="browseMedia('v_bg_video','video','file')">📂 File</button>
             <button type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="browseMedia('v_bg_video','video','folder')">📁</button>
           </div>
         </div>
         <div>
-          <label>Hoặc Preset Video YouTube</label>
-          <select id="v_bg_video_preset">
-            <option value="">-- Không tải preset --</option>
-            <option value="minecraft">Minecraft Parkour</option>
-            <option value="gta">GTA Stunt</option>
-            <option value="csgo-surf">CSGO Surf</option>
-            <option value="cluster-truck">Cluster Truck</option>
-          </select>
+          <label>Hoặc Preset Video (tự tìm theo chủ đề)</label>
+          <div style="display:flex; gap:6px;">
+            <select id="v_bg_video_preset">
+              <option value="">-- Tự chọn file có sẵn / không preset --</option>
+              <option value="auto-cooking">🍳 Nấu ăn ASMR (tự tìm nhiều clip)</option>
+              <option value="auto-cafe">☕ Pha chế / Cafe chill (tự tìm)</option>
+              <option value="auto-satisfying">🧼 Cắt ghép / ASMR (tự tìm)</option>
+              <option value="minecraft">Minecraft Parkour</option>
+              <option value="gta">GTA Stunt</option>
+              <option value="csgo-surf">CSGO Surf</option>
+              <option value="cluster-truck">Cluster Truck</option>
+            </select>
+            <button id="btnFetchBgVid" type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="fetchBgVideoNow()">⬇ Tải mẫu</button>
+          </div>
         </div>
       </div>
 
@@ -935,6 +948,28 @@ HTML_PAGE = r"""<!DOCTYPE html>
     const res = await api('/api/browse', 'POST', { kind, pick });
     if (res.ok && res.path) {
       document.getElementById(inputId).value = res.path;
+    }
+  }
+
+  async function fetchBgVideoNow() {
+    const btn = document.getElementById('btnFetchBgVid');
+    const bgVideo = document.getElementById('v_bg_video').value.trim();
+    const preset = document.getElementById('v_bg_video_preset').value || 'auto-cooking';
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang tải...';
+    try {
+      const res = await api('/api/backgrounds/fetch-video', 'POST', { bg_video: bgVideo, preset });
+      if (!res.ok) {
+        alert(res.error || 'Không tìm/tải được video nền.');
+        return;
+      }
+      if (bgVideo.startsWith('http://') || bgVideo.startsWith('https://')) {
+        document.getElementById('v_bg_video').value = res.path;
+      }
+      alert('✅ Đã tải sẵn video nền: ' + res.name + '\nLưu tại: ' + res.path);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '⬇ Tải mẫu';
     }
   }
 
@@ -1684,6 +1719,25 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/telegram/stop":
             self._send_json({"ok": TG_BOT.stop(), "tg_running": TG_BOT.is_running()})
+            return
+
+        if parsed.path == "/api/backgrounds/fetch-video":
+            data = self._read_json_body()
+            bg_video = str(data.get("bg_video", "")).strip()
+            preset = str(data.get("preset", "")).strip() or "auto-cooking"
+            try:
+                if bg_video.startswith(("http://", "https://")):
+                    saved = download_video_from_url(bg_video, bg_dir=BG_VIDEO_DIR)
+                elif preset.startswith("auto-") or preset.startswith("auto:"):
+                    saved = auto_fetch_background_video(preset, bg_dir=BG_VIDEO_DIR, force_new=True)
+                else:
+                    saved = resolve_background_video(bg_video, preset=preset)
+                if not saved or not saved.is_file():
+                    self._send_json({"ok": False, "error": "Không tải được video nền. Thử chọn preset khác hoặc dán link video khác."}, status=400)
+                    return
+                self._send_json({"ok": True, "path": str(saved), "name": saved.name})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
 
         self.send_error(HTTPStatus.NOT_FOUND)
