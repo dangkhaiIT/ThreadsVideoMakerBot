@@ -173,7 +173,7 @@ def _synthesize_text(
         return
 
     if provider in ("edgetts", "edge", "edge_tts"):
-        EdgeTTS(voice=voice).run(text, str(filepath))
+        EdgeTTS(voice=voice, speed=speed).run(text, str(filepath))
         return
 
     if provider in ("gtts", "googletranslate"):

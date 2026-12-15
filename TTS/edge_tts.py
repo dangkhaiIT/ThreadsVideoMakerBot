@@ -28,10 +28,12 @@ def _get_configured_edge_voice() -> str | None:
 class EdgeTTS:
     """Text-to-speech provider powered by Microsoft Edge Neural Voices (supports Vietnamese)."""
 
-    def __init__(self, voice: str | None = None):
+    def __init__(self, voice: str | None = None, speed: float = 1.0):
         self.max_chars = 5000
         self.voices = list(VIETNAMESE_VOICES)
         self.default_voice = voice or _get_configured_edge_voice() or "vi-VN-HoaiMyNeural"
+        pct = max(-50, min(100, int(round((float(speed) - 1.0) * 100))))
+        self.rate = f"{pct:+d}%"
 
     def randomvoice(self) -> str:
         """Select a random voice from the Vietnamese Edge TTS voice list."""
@@ -59,6 +61,7 @@ class EdgeTTS:
                 communicate = edge_tts.Communicate(
                     text=text,
                     voice=voice,
+                    rate=self.rate,
                     connector=connector,
                     connect_timeout=8,
                     receive_timeout=25,

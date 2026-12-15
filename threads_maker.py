@@ -217,8 +217,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--speed",
         type=float,
-        default=1.05,
-        help="Reading speed multiplier for Piper ONNX (e.g. 1.05 slightly faster, default: 1.05).",
+        default=1.25,
+        help="Reading speed multiplier for TTS (e.g. 1.25 for faster TikTok pacing, default: 1.25).",
     )
     parser.add_argument(
         "--lang",

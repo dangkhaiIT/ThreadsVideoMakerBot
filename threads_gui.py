@@ -203,7 +203,7 @@ def _read_auto_config() -> Dict[str, Any]:
         "ai_spellcheck_provider": "none",
         "ai_spellcheck_api_key": "",
         "ai_spellcheck_model": "",
-        "speed": 1.08,
+        "speed": 1.25,
         "layout": "overlay",
         "card_theme": "light",
         "sort": "likes",
@@ -728,7 +728,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div class="row">
         <div>
           <label>Tốc độ đọc (0.8 – 1.4x)</label>
-          <input id="v_speed" type="number" step="0.02" min="0.8" max="1.4" value="1.08" />
+          <input id="v_speed" type="number" step="0.02" min="0.8" max="1.6" value="1.25" />
         </div>
         <div id="v_fpt_wrap" style="display:none;">
           <label>FPT.AI API Key (<a href="https://console.fpt.ai/" target="_blank" style="color:#60a5fa;">lấy miễn phí</a>)</label>
