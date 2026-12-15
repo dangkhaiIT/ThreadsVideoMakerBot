@@ -14,9 +14,16 @@ from PIL import Image, ImageDraw
 from TTS.edge_tts import EdgeTTS
 from TTS.piper_tts import PiperTTS
 from TTS.vieneu_tts import VieNeuTTS
+from threads.music_agent import (
+    analyze_music_brief,
+    classify_threads_mood,
+    edit_background_music,
+    research_track_for_plan,
+)
+from threads.video_editor_agent import build_video_edit_plan
 from utils.console import print_step, print_substep
 from utils.ffmpeg_utils import detect_h264_encoder
-from utils.vi_text import ai_correct_batch_for_tts, ai_correct_vietnamese_for_tts, is_vietnamese_text
+from utils.vi_text import ai_correct_batch_for_tts, ai_correct_vietnamese_for_tts
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
@@ -185,74 +192,32 @@ def _synthesize_text(
     raise ValueError(f"Unsupported Threads TTS provider: {tts_provider!r}")
 
 
-_DEEP_TOPIC_WORDS_RE = re.compile(
-    r"(?i)(?:\b(?:tâm sự|chữa lành|cô đơn|buồn|khóc|nước mắt|áp lực|mệt mỏi|tủi thân|"
-    r"gia đình|bố mẹ|mẹ ơi|thuê trọ|tiền trọ|layoff|thất nghiệp|nhảy việc|deal lương|"
-    r"tiết kiệm|chia tay|từng tiếc|kỷ niệm|hối hận|nhật ký|trầm cảm|đêm khuya|một mình|"
-    r"chông chênh|bấp bênh|trưởng thành|tâm linh|ngưỡng cửa|công sở|công ty|đồng nghiệp|sếp)\b|overthinking)"
-)
-_LIGHT_TOPIC_WORDS_RE = re.compile(
-    r"(?i)(?:\b(?:góc thắc mắc|hỏi thật|hỏi nhẹ|xin vía|cứu tui|các bảnh|hài|haha|"
-    r"cute|đáng yêu|dễ thương|crush|first date|tỏ tình|người yêu|nữ chính|nam chính|"
-    r"ngôn tình|troll|lầy|flex|kiếp nạn|cười xỉu|ảo thật|red flag|mắc ỉa|chúng mày|vãi)\b|"
-    r"=+\)+|:\)+|\b(?:ny|nữ9|nam9|vl|vkl|vchg)\b)"
-)
-_COMMON_EN_TERMS_RE = re.compile(r"\b[a-zA-Z]{4,}\b")
-
-
 def select_auto_voice_for_threads(
     threads_obj: Dict[str, Any],
     topic_hint: str = "",
+    director_prompt: str = "",
 ) -> Tuple[str, str, str]:
-    """Choose the best `(tts_provider, voice, reason)` from post language, topic, and mood."""
-    title = str(threads_obj.get("thread_title") or "")
-    comments_txt = " ".join(str(c.get("comment_body") or "") for c in threads_obj.get("comments", []))
-    full_text = f"{title}\n{comments_txt}".strip()
-
-    # 1. Language check first: pure English -> English EdgeTTS; heavy Vietnamese+English mix -> EdgeTTS Hoài Mỹ
-    if full_text and not is_vietnamese_text(full_text):
-        return (
-            "edgetts",
-            "en-US-JennyNeural",
-            "Ngôn ngữ bài viết không phải tiếng Việt -> tự chọn EdgeTTS English (en-US-JennyNeural)",
-        )
-
-    ascii_words = [w for w in _COMMON_EN_TERMS_RE.findall(full_text) if w.isascii()]
-    all_words = re.findall(r"[a-zA-ZÀ-ỹ0-9]+", full_text)
-    if len(ascii_words) >= 5 and all_words and (len(ascii_words) / len(all_words)) >= 0.25:
-        return (
-            "edgetts",
-            "vi-VN-HoaiMyNeural",
-            "Bài tiếng Việt xen nhiều tiếng Anh -> tự chọn EdgeTTS Hoài Mỹ để đọc chuẩn Anh-Việt",
-        )
-
-    # 2. Topic & mood scoring (title weighted 2x, topic hint 2x)
-    hint = (topic_hint or str(threads_obj.get("topic") or "")).strip().lower()
-    deep_score = len(_DEEP_TOPIC_WORDS_RE.findall(title)) * 2 + len(_DEEP_TOPIC_WORDS_RE.findall(comments_txt))
-    light_score = len(_LIGHT_TOPIC_WORDS_RE.findall(title)) * 2 + len(_LIGHT_TOPIC_WORDS_RE.findall(comments_txt))
-
-    if hint in ("tam_su", "cong_so", "tai_chinh", "goc_nhin"):
-        deep_score += 2
-    elif hint in ("tinh_yeu", "gen_z"):
-        light_score += 2
-
-    if light_score > deep_score:
-        return (
-            "vieneu",
-            "clone:nho-ngot-ngao",
-            "Chủ đề Hài nhẹ / Tình yêu / Gen Z -> tự chọn 🎙️ Nhỏ Ngọt Ngào",
-        )
-    if deep_score > 0:
-        return (
-            "vieneu",
-            "clone:vitkechuyen",
-            "Chủ đề Tâm sự / Chữa lành / Đời sống -> tự chọn 🎙️ Vịt Kể Chuyện",
-        )
-    return (
-        "vieneu",
-        "clone:vitkechuyen",
-        "Bài tiếng Việt tổng hợp -> mặc định chọn 🎙️ Vịt Kể Chuyện",
+    """Choose the best `(tts_provider, voice, reason)` from post language, topic, and director prompt."""
+    plan = build_video_edit_plan(
+        threads_obj=threads_obj,
+        topic_hint=topic_hint,
+        director_prompt=director_prompt,
     )
+    return (plan.voice_provider, plan.voice_name, plan.voice_reason)
+
+
+def select_auto_music_preset_for_threads(
+    threads_obj: Dict[str, Any],
+    topic_hint: str = "",
+    director_prompt: str = "",
+) -> Tuple[str, str]:
+    """Choose `(preset_key, reason)` pairing deep posts with sad piano and light posts with lofi chill."""
+    plan = analyze_music_brief(
+        threads_obj=threads_obj,
+        topic_hint=topic_hint,
+        music_prompt=director_prompt,
+    )
+    return (plan.preset_key, plan.reason)
 
 
 def generate_threads_tts(
@@ -270,6 +235,7 @@ def generate_threads_tts(
     ai_spellcheck_api_key: Optional[str] = None,
     ai_spellcheck_model: Optional[str] = None,
     topic_hint: str = "",
+    director_prompt: str = "",
 ) -> Tuple[Path, List[Tuple[Path, float, float]], float]:
     """Generate TTS MP3 files for the main Threads post + top comments and concatenate them."""
     print_step("Generating Vietnamese voiceover (TTS)...")
@@ -316,10 +282,11 @@ def generate_threads_tts(
 
     resolved_primary_provider = tts_provider
     resolved_primary_voice = voice
-    if (voice or "").strip().lower() == "auto":
+    if (voice or "").strip().lower() == "auto" or director_prompt.strip():
         auto_prov, auto_voice, auto_reason = select_auto_voice_for_threads(
             threads_obj,
             topic_hint=topic_hint,
+            director_prompt=director_prompt,
         )
         resolved_primary_provider = auto_prov
         resolved_primary_voice = auto_voice
@@ -725,14 +692,34 @@ def resolve_background_video(bg_video: Optional[str], preset: str = "") -> Optio
         return None
 
 
-def resolve_background_audio(bg_audio: Optional[str], preset: str = "") -> Optional[Path]:
+def resolve_background_audio(
+    bg_audio: Optional[str],
+    preset: str = "",
+    threads_obj: Optional[Dict[str, Any]] = None,
+    topic_hint: str = "",
+    director_prompt: str = "",
+) -> Optional[Path]:
     """Locate a local background music file or download a preset via yt-dlp if requested."""
     local = _pick_local_media(bg_audio, AUDIO_EXTS)
     if local:
         return local
 
     bg_dir = Path("assets/backgrounds/audio")
-    if not preset:
+    resolved_preset = (preset or "").strip()
+    if resolved_preset.lower() == "auto" or director_prompt.strip():
+        music_plan = analyze_music_brief(
+            threads_obj=threads_obj,
+            topic_hint=topic_hint,
+            music_prompt=director_prompt,
+        )
+        resolved_preset = music_plan.preset_key
+        print_substep(f"🎶 {music_plan.reason} (preset: {resolved_preset})", style="cyan")
+        if director_prompt.strip() and music_plan.mood in ("dramatic_ambient", "acoustic_warm"):
+            found = research_track_for_plan(music_plan, bg_dir=bg_dir, allow_download=True)
+            if found:
+                return found
+
+    if not resolved_preset:
         existing = _pick_local_media(str(bg_dir), AUDIO_EXTS)
         if existing:
             return existing
@@ -743,10 +730,10 @@ def resolve_background_audio(bg_audio: Optional[str], preset: str = "") -> Optio
         return None
     options = json.loads(json_path.read_text(encoding="utf-8"))
     options.pop("__comment", None)
-    if preset not in options:
+    if resolved_preset not in options:
         return None
 
-    uri, filename, credit = options[preset]
+    uri, filename, credit = options[resolved_preset]
     bg_dir.mkdir(parents=True, exist_ok=True)
     target = bg_dir / f"{credit}-{filename}"
     if target.is_file():
@@ -755,11 +742,15 @@ def resolve_background_audio(bg_audio: Optional[str], preset: str = "") -> Optio
     try:
         import yt_dlp
 
-        print_substep(f"Downloading background music preset '{preset}'...")
+        print_substep(f"Downloading background music preset '{resolved_preset}'...")
         ydl_opts = {
-            "outtmpl": str(target),
+            "outtmpl": str(target.with_suffix("")) + ".%(ext)s",
             "format": "bestaudio/best",
-            "extract_audio": True,
+            "postprocessors": [
+                {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}
+            ],
+            "noplaylist": True,
+            "quiet": True,
         }
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             ydl.download([uri])
@@ -804,6 +795,9 @@ def render_threads_video(
     height: int = 1920,
     layout: str = "split",
     grid_bg: bool = True,
+    topic_hint: str = "",
+    director_prompt: str = "",
+    auto_director: bool = True,
 ) -> Path:
     """Render the vertical 9:16 Threads Reel video with FFmpeg."""
     ffmpeg_bin = shutil.which("ffmpeg")
@@ -831,6 +825,18 @@ def render_threads_video(
 
     input_idx = 1
 
+    edit_plan = (
+        build_video_edit_plan(
+            threads_obj=threads_obj,
+            topic_hint=topic_hint,
+            director_prompt=director_prompt,
+        )
+        if auto_director
+        else None
+    )
+    if edit_plan:
+        print_substep(f"🎬 Video Director Agent: {edit_plan.visual_style.style_label}", style="cyan")
+
     # Optional background video input
     if bg_video_path and bg_video_path.is_file():
         vid_dur = probe_duration(bg_video_path)
@@ -842,6 +848,11 @@ def render_threads_video(
         bg_vid_idx = input_idx
         input_idx += 1
 
+        grade_suffix = (
+            f",{edit_plan.visual_style.bg_video_filter}"
+            if edit_plan and edit_plan.visual_style.bg_video_filter
+            else ""
+        )
         if layout == "split":
             panel_w = _even(int(width * 0.90))
             panel_h = _even(int(panel_w * 9 / 16))
@@ -849,13 +860,13 @@ def render_threads_video(
             video_y = _even(int(height * 0.52))
             filter_parts.append(
                 f"[{bg_vid_idx}:v]fps=30,scale={panel_w}:{panel_h}:force_original_aspect_ratio=increase:flags=lanczos,"
-                f"crop={panel_w}:{panel_h},setsar=1[bgvid]"
+                f"crop={panel_w}:{panel_h},setsar=1{grade_suffix}[bgvid]"
             )
             filter_parts.append(f"{base_stream}[bgvid]overlay=x={video_x}:y={video_y}[vbase]")
         else:
             filter_parts.append(
                 f"[{bg_vid_idx}:v]fps=30,scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
-                f"crop={width}:{height},setsar=1[vbase]"
+                f"crop={width}:{height},setsar=1{grade_suffix}[vbase]"
             )
         current_v = "[vbase]"
     else:
@@ -903,8 +914,14 @@ def render_threads_video(
         )
         current_v = out_label
 
-    # Ensure exact 9:16 SAR/DAR and BT.709 YUV420p compatibility across iPhone, Android, Telegram & PC
-    filter_parts.append(f"{current_v}setsar=1,setdar=9/16,format=yuv420p[vfinal]")
+    # Ensure exact 9:16 SAR/DAR, smooth fade in/out, and BT.709 YUV420p compatibility
+    v_fade = ""
+    if edit_plan and total_duration > 2.0:
+        fi = min(edit_plan.visual_style.fade_video_in, total_duration * 0.2)
+        fo = min(edit_plan.visual_style.fade_video_out, total_duration * 0.25)
+        fo_start = max(0.0, total_duration - fo)
+        v_fade = f",fade=t=in:st=0:d={fi:.2f},fade=t=out:st={fo_start:.2f}:d={fo:.2f}"
+    filter_parts.append(f"{current_v}setsar=1,setdar=9/16{v_fade},format=yuv420p[vfinal]")
     current_v = "[vfinal]"
 
     # Voice audio input
@@ -912,19 +929,44 @@ def render_threads_video(
     voice_idx = input_idx
     input_idx += 1
 
-    # Optional background music input
+    # Optional background music input (mastered via Music Agent when available)
     if bg_audio_path and bg_audio_path.is_file() and bg_audio_volume > 0:
-        aud_dur = probe_duration(bg_audio_path)
-        if aud_dur > total_duration + 2:
-            aud_offset = random.uniform(0, max(0.0, aud_dur - total_duration - 1))
-            cmd.extend(
-                ["-ss", f"{aud_offset:.2f}", "-t", f"{total_duration:.3f}", "-i", str(bg_audio_path)]
-            )
+        mastered_bgm: Optional[Path] = None
+        if edit_plan:
+            try:
+                print_substep(
+                    f"🎛️ Music Agent đang edit nhạc ({edit_plan.music_plan.label}: cắt intro, EQ, loudnorm, auto-ducking)...",
+                    style="cyan",
+                )
+                mastered_bgm = edit_background_music(
+                    source_audio=bg_audio_path,
+                    out_path=temp_dir / "edited_bgm.wav",
+                    total_duration=total_duration,
+                    plan=edit_plan.music_plan,
+                    bg_volume=bg_audio_volume,
+                    voice_path=voice_path,
+                )
+            except Exception as exc:
+                print_substep(f"Music Agent fallback mix chuẩn ({exc})", style="yellow")
+                mastered_bgm = None
+
+        if mastered_bgm and mastered_bgm.is_file():
+            cmd.extend(["-i", str(mastered_bgm)])
+            music_idx = input_idx
+            input_idx += 1
+            filter_parts.append(f"[{music_idx}:a]anull[bgmusic]")
         else:
-            cmd.extend(["-stream_loop", "-1", "-t", f"{total_duration:.3f}", "-i", str(bg_audio_path)])
-        music_idx = input_idx
-        input_idx += 1
-        filter_parts.append(f"[{music_idx}:a]volume={bg_audio_volume:.3f}[bgmusic]")
+            aud_dur = probe_duration(bg_audio_path)
+            if aud_dur > total_duration + 2:
+                aud_offset = random.uniform(0, max(0.0, aud_dur - total_duration - 1))
+                cmd.extend(
+                    ["-ss", f"{aud_offset:.2f}", "-t", f"{total_duration:.3f}", "-i", str(bg_audio_path)]
+                )
+            else:
+                cmd.extend(["-stream_loop", "-1", "-t", f"{total_duration:.3f}", "-i", str(bg_audio_path)])
+            music_idx = input_idx
+            input_idx += 1
+            filter_parts.append(f"[{music_idx}:a]volume={bg_audio_volume:.3f}[bgmusic]")
         filter_parts.append(
             f"[{voice_idx}:a][bgmusic]amix=inputs=2:duration=first:normalize=0[aout]"
         )

@@ -212,8 +212,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--speed",
         type=float,
-        default=1.25,
-        help="Reading speed multiplier for TTS (e.g. 1.25 for faster TikTok pacing, default: 1.25).",
+        default=1.15,
+        help="Reading speed multiplier for TTS (e.g. 1.15 for natural pacing, default: 1.15).",
     )
     parser.add_argument(
         "--lang",
@@ -249,8 +249,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--bg-audio-preset",
-        default="lofi",
-        help="Background music preset key from utils/background_audios.json (default: lofi; pass '' to disable).",
+        default="auto",
+        help="Background music preset key ('auto' picks sad-piano vs lofi by topic, default: auto; pass '' to disable).",
+    )
+    parser.add_argument(
+        "--director-prompt",
+        default="",
+        help="Optional mood/style prompt for the Video & Music Director Agent (e.g. 'tâm sự piano buồn' or 'gen z lofi').",
     )
     parser.add_argument(
         "--bg-volume",
@@ -359,10 +364,18 @@ def _process_single_thread(
         ai_spellcheck_provider=getattr(args, "ai_spellcheck", "none"),
         ai_spellcheck_api_key=getattr(args, "ai_api_key", None),
         ai_spellcheck_model=getattr(args, "ai_model", "") or None,
+        topic_hint=getattr(args, "topic", "") or "",
+        director_prompt=getattr(args, "director_prompt", "") or "",
     )
 
     bg_video_path = resolve_background_video(args.bg_video, preset=args.bg_video_preset)
-    bg_audio_path = resolve_background_audio(args.bg_audio, preset=args.bg_audio_preset)
+    bg_audio_path = resolve_background_audio(
+        args.bg_audio,
+        preset=args.bg_audio_preset,
+        threads_obj=threads_obj,
+        topic_hint=getattr(args, "topic", "") or "",
+        director_prompt=getattr(args, "director_prompt", "") or "",
+    )
 
     final_path = render_threads_video(
         threads_obj=threads_obj,
@@ -378,6 +391,8 @@ def _process_single_thread(
         height=args.height,
         layout=args.layout,
         grid_bg=not args.no_grid,
+        topic_hint=getattr(args, "topic", "") or "",
+        director_prompt=getattr(args, "director_prompt", "") or "",
     )
     return threads_obj, final_path
 
@@ -475,7 +490,7 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
             args.bg_video_preset = cfg["bg_video_preset"]
         if args.bg_audio is None and cfg.get("bg_audio"):
             args.bg_audio = cfg["bg_audio"]
-        if args.bg_audio_preset == "lofi" and "bg_audio_preset" in cfg:
+        if "bg_audio_preset" in cfg and "--bg-audio-preset" not in (argv or []):
             args.bg_audio_preset = cfg["bg_audio_preset"]
         if "bg_volume" in cfg and args.bg_volume == 0.15:
             args.bg_volume = float(cfg["bg_volume"])

@@ -15,9 +15,11 @@ from typing import Any, Dict, List, Optional
 
 from TTS.piper_tts import discover_piper_voices
 from TTS.vieneu_tts import list_vieneu_voices
+from threads.music_agent import edit_background_music, research_track_for_plan
 from threads.scraper import has_valid_threads_session, import_threads_cookies
 from threads.telegram_bot import detect_telegram_chat_id, read_telegram_gui_status
 from threads.trend_agent import TREND_TOPICS, load_trends_report
+from threads.video_editor_agent import build_video_edit_plan
 from video_creation.threads_video import (
     AUDIO_EXTS,
     VIDEO_EXTS,
@@ -25,6 +27,8 @@ from video_creation.threads_video import (
     auto_fetch_background_video,
     batch_research_background_videos,
     download_video_from_url,
+    probe_duration,
+    resolve_background_audio,
     resolve_background_video,
 )
 
@@ -37,6 +41,7 @@ TG_LOG_PATH = ROOT_DIR / "video_creation" / "data" / "telegram_bot.log"
 BG_AUDIO_DIR = ROOT_DIR / "assets" / "backgrounds" / "audio"
 BG_VIDEO_DIR = ROOT_DIR / "assets" / "backgrounds" / "video"
 PREVIEW_AUDIO_PATH = ROOT_DIR / "assets" / "temp" / "_preview_voice.mp3"
+DIRECTOR_PREVIEW_AUDIO_PATH = ROOT_DIR / "assets" / "temp" / "_director_preview.mp3"
 
 HOST = "127.0.0.1"
 PORT = 4500
@@ -202,7 +207,7 @@ def _read_auto_config() -> Dict[str, Any]:
         "ai_spellcheck_provider": "none",
         "ai_spellcheck_api_key": "",
         "ai_spellcheck_model": "",
-        "speed": 1.25,
+        "speed": 1.15,
         "layout": "overlay",
         "card_theme": "light",
         "sort": "likes",
@@ -211,8 +216,9 @@ def _read_auto_config() -> Dict[str, Any]:
         "bg_video": "",
         "bg_video_preset": "",
         "bg_audio": "",
-        "bg_audio_preset": "lofi",
-        "bg_volume": 0.15,
+        "bg_audio_preset": "auto",
+        "bg_volume": 0.22,
+        "director_prompt": "",
         "blocked_words": ["ib", "zalo", "tuyển ctv", "việc nhẹ lương cao"],
         "cdp_url": "",
         "telegram_bot_token": "",
@@ -701,6 +707,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <audio id="v_audio_player" controls style="width:100%; height:34px;"></audio>
       </div>
 
+      <label>🎬 Agent Đạo Diễn & Edit Video / Nhạc theo chủ đề (tuỳ chọn)</label>
+      <div style="display:flex; gap:6px;">
+        <input id="v_director_prompt" type="text" placeholder="Để trống = Agent tự đọc nội dung bài; hoặc gõ: tâm sự piano buồn / gen z lofi / drama..." />
+        <button id="btnDirectorPreview" type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="runDirectorPreview()">🎬 Agent edit thử</button>
+      </div>
+      <div id="v_director_result" style="display:none; margin-top:8px; padding:10px; border-radius:8px; background:#0b1220; border:1px solid var(--border); font-size:12px;">
+        <div id="v_director_summary" style="line-height:1.5; margin-bottom:6px;"></div>
+        <audio id="v_director_player" controls style="width:100%; height:34px;"></audio>
+      </div>
+
       <div class="row">
         <div>
           <label>Giọng 1 - Bài chính (TTS)</label>
@@ -758,7 +774,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div class="row">
         <div>
           <label>Tốc độ đọc (0.8 – 1.6x)</label>
-          <input id="v_speed" type="number" step="0.02" min="0.8" max="1.6" value="1.25" />
+          <input id="v_speed" type="number" step="0.02" min="0.8" max="1.6" value="1.15" />
         </div>
         <div id="v_vieneu_hint" style="display:none; font-size:12px; color:var(--muted); align-self:end; padding-bottom:6px;">
           💡 VieNeu chạy offline miễn phí 100%. Thả thêm file <code>.wav</code>/<code>.mp3</code> (3–10s) vào <code>assets/voice_clones/</code> để clone giọng riêng.
@@ -922,14 +938,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
   }
 
-  function syncAudioChoiceOptions(bgAudio='', bgPreset='lofi') {
+  function syncAudioChoiceOptions(bgAudio='', bgPreset='auto') {
     const sel = document.getElementById('v_bg_audio_choice');
-    const opts = [];
+    const opts = [
+      { value: 'preset:auto', label: '✨ Tự động theo chủ đề (Piano buồn / Lofi chill)' },
+    ];
     for (const af of (localMedia.audio_files || [])) {
       opts.push({ value: 'file:' + af.path, label: '🎵 Có sẵn: ' + af.name });
     }
-    for (const p of (localMedia.audio_presets || ['lofi', 'lofi-2', 'chill-summer'])) {
-      opts.push({ value: 'preset:' + p, label: '☁️ Preset YouTube: ' + p });
+    for (const p of (localMedia.audio_presets || ['lofi', 'sad-piano', 'lofi-2', 'chill-summer'])) {
+      opts.push({ value: 'preset:' + p, label: '☁️ Preset nhạc: ' + p });
     }
     opts.push({ value: 'custom', label: '📂 Chọn file / thư mục nhạc riêng...' });
     opts.push({ value: 'none', label: '🔇 Không nhạc nền' });
@@ -1012,7 +1030,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     const payload = {
       tts: isComment ? document.getElementById('v_comment_tts').value : document.getElementById('v_tts').value,
       voice: isComment ? document.getElementById('v_comment_voice').value : document.getElementById('v_voice').value,
-      speed: Number(document.getElementById('v_speed').value || 1.25),
+      speed: Number(document.getElementById('v_speed').value || 1.15),
     };
     const wrap = document.getElementById(isComment ? 'v_comment_voice_preview_wrap' : 'v_voice_preview_wrap');
     const player = document.getElementById(isComment ? 'v_comment_voice_player' : 'v_voice_player');
@@ -1024,6 +1042,38 @@ HTML_PAGE = r"""<!DOCTYPE html>
     player.src = res.url;
     wrap.style.display = 'block';
     player.play().catch(() => {});
+  }
+
+  async function runDirectorPreview() {
+    const btn = document.getElementById('btnDirectorPreview');
+    const box = document.getElementById('v_director_result');
+    const summaryEl = document.getElementById('v_director_summary');
+    const player = document.getElementById('v_director_player');
+    btn.disabled = true;
+    btn.textContent = '⏳ Agent đang phân tích & edit...';
+    try {
+      const payload = {
+        director_prompt: document.getElementById('v_director_prompt').value.trim(),
+        speed: Number(document.getElementById('v_speed').value || 1.15),
+        bg_volume: Number(document.getElementById('v_bg_volume').value || 0.22),
+      };
+      const res = await api('/api/director-preview', 'POST', payload);
+      if (!res.ok) {
+        alert(res.error || 'Agent edit thử thất bại');
+        return;
+      }
+      const p = res.plan;
+      summaryEl.innerHTML =
+        `<div>🎙️ <strong>Giọng:</strong> ${escHtml(p.voice_name)} (${escHtml(p.voice_reason)})</div>` +
+        `<div>🎶 <strong>Nhạc + Master:</strong> ${escHtml(p.music.label)} — file <code>${escHtml(res.track_name || '')}</code> (Auto-Ducking x${p.music.duck_ratio}, Fade ${p.music.fade_in}s/${p.music.fade_out}s)</div>` +
+        `<div>🎨 <strong>Visual Video:</strong> ${escHtml(p.visual.style_label)}</div>`;
+      player.src = res.preview_url;
+      box.style.display = 'block';
+      player.play().catch(() => {});
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🎬 Agent edit thử';
+    }
   }
 
   function collectSharedConfig() {
@@ -1050,12 +1100,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
       ai_spellcheck_provider: document.getElementById('v_ai_provider').value,
       ai_spellcheck_api_key: document.getElementById('v_ai_key').value.trim(),
       ai_spellcheck_model: document.getElementById('v_ai_model').value.trim(),
-      speed: Number(document.getElementById('v_speed').value || 1.08),
+      speed: Number(document.getElementById('v_speed').value || 1.15),
       bg_video: document.getElementById('v_bg_video').value.trim(),
       bg_video_preset: document.getElementById('v_bg_video_preset').value,
       bg_audio: aud.bg_audio,
       bg_audio_preset: aud.bg_audio_preset,
-      bg_volume: Number(document.getElementById('v_bg_volume').value || 0.15),
+      bg_volume: Number(document.getElementById('v_bg_volume').value || 0.22),
+      director_prompt: document.getElementById('v_director_prompt').value.trim(),
       hide_author: document.getElementById('v_hide_author').checked,
       no_grid: document.getElementById('v_no_grid').checked,
       cdp_url: document.getElementById('v_cdp_url').value.trim(),
@@ -1096,12 +1147,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
     document.getElementById('v_max_comments').value = cfg.max_comments ?? 8;
     document.getElementById('v_max_duration').value = cfg.max_duration ?? 55;
     document.getElementById('v_bg_volume').value = cfg.bg_volume ?? 0.15;
-    document.getElementById('v_tts').value = cfg.tts || 'edgetts';
+    document.getElementById('v_tts').value = cfg.tts || 'vieneu';
     document.getElementById('v_comment_tts').value = cfg.comment_tts ?? '';
     document.getElementById('v_ai_provider').value = cfg.ai_spellcheck_provider || 'none';
     document.getElementById('v_ai_key').value = cfg.ai_spellcheck_api_key || '';
     document.getElementById('v_ai_model').value = cfg.ai_spellcheck_model || '';
-    document.getElementById('v_speed').value = cfg.speed ?? 1.08;
+    document.getElementById('v_speed').value = cfg.speed ?? 1.15;
+    document.getElementById('v_director_prompt').value = cfg.director_prompt || '';
     document.getElementById('v_hide_author').checked = Boolean(cfg.hide_author);
     document.getElementById('v_no_grid').checked = Boolean(cfg.no_grid);
     document.getElementById('v_cdp_url').value = cfg.cdp_url || '';
@@ -1115,7 +1167,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     if (cfg.telegram_topic) document.getElementById('t_topic').value = cfg.telegram_topic;
     syncVoiceOptions(cfg.voice || null, cfg.comment_voice || null);
     syncAiSpellcheckUi();
-    syncAudioChoiceOptions(cfg.bg_audio || '', cfg.bg_audio_preset ?? 'lofi');
+    syncAudioChoiceOptions(cfg.bg_audio || '', cfg.bg_audio_preset ?? 'auto');
   }
 
   async function saveAutoConfig() {
@@ -1565,6 +1617,12 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 return
             self._serve_file_with_range(PREVIEW_AUDIO_PATH, "audio/mpeg")
             return
+        if parsed.path == "/director-preview.mp3":
+            if not DIRECTOR_PREVIEW_AUDIO_PATH.is_file():
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self._serve_file_with_range(DIRECTOR_PREVIEW_AUDIO_PATH, "audio/mpeg")
+            return
         if parsed.path.startswith("/media/audio/"):
             filename = Path(urllib.parse.unquote(parsed.path[len("/media/audio/"):])).name
             file_path = (BG_AUDIO_DIR / filename).resolve()
@@ -1631,17 +1689,19 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     return
                 args = [
                     url,
-                    "--tts", str(data.get("tts", "edgetts")),
-                    "--voice", str(data.get("voice", "vi-VN-HoaiMyNeural")),
-                    "--speed", str(data.get("speed", 1.08)),
+                    "--tts", str(data.get("tts", "vieneu")),
+                    "--voice", str(data.get("voice", "auto")),
+                    "--speed", str(data.get("speed", 1.15)),
                     "--layout", str(data.get("layout", "overlay")),
                     "--card-theme", str(data.get("card_theme", "light")),
-                    "--bg-audio-preset", str(data.get("bg_audio_preset", "lofi")),
-                    "--bg-volume", str(data.get("bg_volume", 0.15)),
+                    "--bg-audio-preset", str(data.get("bg_audio_preset", "auto")),
+                    "--bg-volume", str(data.get("bg_volume", 0.22)),
                     "--max-comments", str(data.get("max_comments", 8)),
                     "--max-duration", str(data.get("max_duration", 55)),
                     "--sort", str(data.get("sort", "likes")),
                 ]
+                if data.get("director_prompt"):
+                    args.extend(["--director-prompt", str(data["director_prompt"])])
                 if data.get("comment_tts"):
                     args.extend(["--comment-tts", str(data["comment_tts"])])
                 if data.get("comment_voice"):
@@ -1691,13 +1751,83 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 _synthesize_text(
                     text="Xin chào, đây là giọng đọc thử cho video Threads của bạn.",
                     filepath=PREVIEW_AUDIO_PATH,
-                    tts_provider=str(data.get("tts", "edgetts")),
-                    voice=str(data.get("voice", "vi-VN-HoaiMyNeural")),
-                    speed=float(data.get("speed", 1.25)),
+                    tts_provider=str(data.get("tts", "vieneu")),
+                    voice=str(data.get("voice", "auto")),
+                    speed=float(data.get("speed", 1.15)),
                 )
                 import time
 
                 self._send_json({"ok": True, "url": f"/preview-voice.mp3?t={int(time.time() * 1000)}"})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/director-preview":
+            data = self._read_json_body()
+            prompt = str(data.get("director_prompt", "")).strip() or "tâm sự chữa lành piano buồn"
+            speed = float(data.get("speed", 1.15))
+            bg_vol = float(data.get("bg_volume", 0.22))
+            try:
+                import shutil
+                import time
+
+                plan = build_video_edit_plan(
+                    threads_obj={"thread_title": prompt},
+                    director_prompt=prompt,
+                    speed=speed,
+                )
+                sample_voice = ROOT_DIR / "assets" / "temp" / "_director_voice.mp3"
+                sample_bgm = ROOT_DIR / "assets" / "temp" / "_director_bgm.wav"
+                DIRECTOR_PREVIEW_AUDIO_PATH.parent.mkdir(parents=True, exist_ok=True)
+                sample_text = (
+                    "Đôi khi giữa bộn bề công việc, thứ ta cần chỉ là một khoảng lặng nhẹ nhàng để thở và tiếp tục."
+                    if plan.mood_key != "lofi_chill"
+                    else "Ê mấy bảnh ơi, nghe thử bản phối mới cực cuốn hợp với vibe Gen Z hôm nay nè!"
+                )
+                _synthesize_text(
+                    text=sample_text,
+                    filepath=sample_voice,
+                    tts_provider=plan.voice_provider,
+                    voice=plan.voice_name,
+                    speed=speed,
+                )
+                dur = max(6.0, probe_duration(sample_voice) + 1.5)
+                track = (
+                    research_track_for_plan(plan.music_plan, bg_dir=BG_AUDIO_DIR, allow_download=True)
+                    or resolve_background_audio(None, preset=plan.music_plan.preset_key, director_prompt=prompt)
+                )
+                if track and track.is_file():
+                    edit_background_music(
+                        source_audio=track,
+                        out_path=sample_bgm,
+                        total_duration=dur,
+                        plan=plan.music_plan,
+                        bg_volume=bg_vol,
+                        voice_path=sample_voice,
+                    )
+                    ffmpeg_bin = shutil.which("ffmpeg")
+                    if ffmpeg_bin:
+                        subprocess.run(
+                            [
+                                ffmpeg_bin, "-y",
+                                "-i", str(sample_voice),
+                                "-i", str(sample_bgm),
+                                "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=longest:normalize=0[out]",
+                                "-map", "[out]",
+                                "-c:a", "libmp3lame", "-q:a", "3",
+                                str(DIRECTOR_PREVIEW_AUDIO_PATH),
+                            ],
+                            check=True,
+                            capture_output=True,
+                        )
+                else:
+                    shutil.copyfile(sample_voice, DIRECTOR_PREVIEW_AUDIO_PATH)
+                self._send_json({
+                    "ok": True,
+                    "plan": plan.to_dict(),
+                    "track_name": track.name if track else "",
+                    "preview_url": f"/director-preview.mp3?t={int(time.time() * 1000)}",
+                })
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return

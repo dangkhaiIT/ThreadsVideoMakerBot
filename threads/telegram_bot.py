@@ -527,25 +527,29 @@ def render_video_from_config(
         threads_obj=threads_obj,
         temp_dir=temp_dir,
         tts_provider=str(cfg.get("tts", "edgetts")),
-        voice=str(cfg.get("voice", "vi-VN-HoaiMyNeural")),
+        voice=str(cfg.get("voice", "auto")),
         comment_tts_provider=str(cfg.get("comment_tts", "") or "") or None,
         comment_voice=str(cfg.get("comment_voice", "") or "") or None,
         max_duration=float(cfg.get("max_duration", 60.0)),
-        speed=float(cfg.get("speed", 1.25)),
+        speed=float(cfg.get("speed", 1.15)),
         ai_spellcheck_provider=str(cfg.get("ai_spellcheck_provider", "none") or "none"),
         ai_spellcheck_api_key=str(cfg.get("ai_spellcheck_api_key", "")).strip() or None,
         ai_spellcheck_model=str(cfg.get("ai_spellcheck_model", "")).strip() or None,
         topic_hint=topic,
+        director_prompt=str(cfg.get("director_prompt", "") or ""),
     )
 
     bg_video_path = resolve_background_video(
         cfg.get("bg_video") or None,
         preset=str(cfg.get("bg_video_preset", "")),
     )
-    bg_audio_preset = cfg["bg_audio_preset"] if "bg_audio_preset" in cfg else "lofi"
+    bg_audio_preset = cfg["bg_audio_preset"] if "bg_audio_preset" in cfg else "auto"
     bg_audio_path = resolve_background_audio(
         cfg.get("bg_audio") or None,
         preset=str(bg_audio_preset),
+        threads_obj=threads_obj,
+        topic_hint=topic,
+        director_prompt=str(cfg.get("director_prompt", "") or ""),
     )
 
     final_path = render_threads_video(
@@ -557,8 +561,10 @@ def render_video_from_config(
         bg_video_path=bg_video_path,
         bg_audio_path=bg_audio_path,
         bg_audio_volume=float(cfg.get("bg_volume", 0.15)),
-        layout=str(cfg.get("layout", "split")),
+        layout=str(cfg.get("layout", "overlay")),
         grid_bg=not bool(cfg.get("no_grid", False)),
+        topic_hint=topic,
+        director_prompt=str(cfg.get("director_prompt", "") or ""),
     )
 
     mark_thread_done(
