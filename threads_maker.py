@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from threads.bg_video_agent import hunt_background_videos
 from threads.discovery import (
     DEFAULT_DONE_FILE,
     DEFAULT_KEYWORDS,
@@ -13,8 +14,9 @@ from threads.discovery import (
     mark_thread_done,
 )
 from threads.scraper import extract_threads_post, parse_threads_url, save_threads_login_state
-from threads.telegram_bot import push_trends_to_telegram, run_telegram_bot_loop
+from threads.telegram_bot import build_social_post_kit, push_trends_to_telegram, run_daily_channel_autobuild, run_telegram_bot_loop
 from threads.trend_agent import DEFAULT_TRENDS_FILE, research_threads_trends
+from threads.youtube_uploader import authenticate_youtube_oauth, upload_video_to_youtube
 from utils.console import print_step, print_substep
 from video_creation.threads_video import (
     generate_threads_tts,
@@ -121,6 +123,24 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--push-telegram",
         action="store_true",
         help="Run Trend Research Agent once and send top picks with buttons to Telegram.",
+    )
+    parser.add_argument(
+        "--auto-channels",
+        type=int,
+        nargs="?",
+        const=1,
+        default=None,
+        help="Auto-research and render N TikTok + N YouTube Shorts videos and send to Telegram (default 1 per channel).",
+    )
+    parser.add_argument(
+        "--yt-login",
+        action="store_true",
+        help="Authenticate Google/YouTube OAuth2 once for YouTube Data API v3 uploads.",
+    )
+    parser.add_argument(
+        "--yt-upload",
+        default=None,
+        help="Upload a rendered MP4 video directly to YouTube Studio using stored OAuth2 token.",
     )
     parser.add_argument(
         "--login",
@@ -258,6 +278,27 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Optional mood/style prompt for the Video & Music Director Agent (e.g. 'tâm sự piano buồn' or 'gen z lofi').",
     )
     parser.add_argument(
+        "--outro-text",
+        default="",
+        help="Optional discussion/CTA card text appended at the end of the video.",
+    )
+    parser.add_argument(
+        "--hunt-bg",
+        default=None,
+        help="Hunt & cache clean background videos matching a prompt or preset (e.g. 'pha matcha' or 'auto-cafe').",
+    )
+    parser.add_argument(
+        "--hunt-count",
+        type=int,
+        default=5,
+        help="Number of clean background clips to hunt in --hunt-bg mode (default: 5).",
+    )
+    parser.add_argument(
+        "--hunt-portrait",
+        action="store_true",
+        help="Only accept vertical 9:16 portrait clips in --hunt-bg mode.",
+    )
+    parser.add_argument(
         "--bg-volume",
         type=float,
         default=0.28,
@@ -366,6 +407,8 @@ def _process_single_thread(
         ai_spellcheck_model=getattr(args, "ai_model", "") or None,
         topic_hint=getattr(args, "topic", "") or "",
         director_prompt=getattr(args, "director_prompt", "") or "",
+        outro_text=getattr(args, "outro_text", "") or "",
+        card_theme=str(getattr(args, "card_theme", "light")),
     )
 
     bg_video_path = resolve_background_video(
@@ -410,8 +453,52 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
 
     if args.login:
         save_threads_login_state(args.auth_file, cdp_url=args.cdp or cfg.get("cdp_url") or None)
-        if not args.url and not args.auto and not args.research and not args.telegram_bot and not args.push_telegram:
+        if not args.url and not args.auto and not args.research and not args.telegram_bot and not args.push_telegram and args.auto_channels is None and not args.yt_login and not args.yt_upload and args.hunt_bg is None:
             return None
+
+    if args.yt_login:
+        info = authenticate_youtube_oauth(cfg=cfg, open_browser=True)
+        print_step(f"✅ Đã kết nối YouTube: {info.get('channel_title') or info.get('channel_id')}")
+        if not args.url and not args.auto and not args.research and not args.telegram_bot and not args.push_telegram and args.auto_channels is None and not args.yt_upload:
+            return None
+
+    if args.yt_upload:
+        mp4_p = Path(args.yt_upload)
+        data_file = Path("assets/temp") / mp4_p.stem / "threads_data.json"
+        tdata = json.loads(data_file.read_text(encoding="utf-8")) if data_file.is_file() else {}
+        cmts = [{"text": str(c.get("comment_body") or "")} for c in (tdata.get("comments") or []) if isinstance(c, dict)]
+        kit = build_social_post_kit(title=str(tdata.get("thread_title") or mp4_p.stem), top_comments=cmts)
+        rec = upload_video_to_youtube(
+            mp4_path=mp4_p,
+            title=kit["youtube_title"],
+            description=kit["youtube_description"],
+            tags=kit["hashtags"],
+            privacy_mode=str(cfg.get("youtube_privacy_mode", "schedule") or "schedule"),
+            schedule_hhmm=str(cfg.get("youtube_schedule_time", "20:00") or "20:00"),
+            cfg=cfg,
+        )
+        print_step(f"✅ Đã upload {mp4_p.name} lên YouTube: {rec.get('studio_url')} ({rec.get('publish_at') or rec.get('privacy_status')})")
+        return None
+
+    if args.hunt_bg is not None:
+        style_query = str(args.hunt_bg).strip() or str(cfg.get("bg_video_preset", "") or "auto-cafe")
+        hunt_count = max(1, min(15, int(args.hunt_count or 5)))
+        portrait_only = bool(args.hunt_portrait or cfg.get("bg_hunt_portrait_only", False))
+        pexels_key = str(cfg.get("pexels_api_key", "") or "").strip()
+        pixabay_key = str(cfg.get("pixabay_api_key", "") or "").strip()
+        print_step(f"🕵️ Agent đang săn {hunt_count} clip nền sạch cho: {style_query}...")
+        hunt_res = hunt_background_videos(
+            style_or_prompt=style_query,
+            count=hunt_count,
+            pexels_api_key=pexels_key,
+            pixabay_api_key=pixabay_key,
+            portrait_only=portrait_only,
+        )
+        for name in hunt_res.get("names", []):
+            print_substep(f"  ✅ Đã lưu: assets/backgrounds/video/{name}", style="green")
+        if hunt_res.get("rejected"):
+            print_substep(f"  ⚠️ Đã lọc bỏ {len(hunt_res['rejected'])} clip lỗi/viền đen/không đạt.", style="yellow")
+        return None
 
     blocked_words = (
         _split_csv(args.blocked_words)
@@ -422,6 +509,22 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
     if args.telegram_bot:
         run_telegram_bot_loop(
             config_path=Path(args.config),
+            headless=not args.headed,
+        )
+        return None
+
+    if args.auto_channels is not None:
+        bot_token = str(cfg.get("telegram_bot_token", "")).strip()
+        chat_id = str(cfg.get("telegram_chat_id", "")).strip()
+        if not bot_token or not chat_id:
+            raise ValueError("Thiếu telegram_bot_token hoặc telegram_chat_id trong threads_auto.json.")
+        run_daily_channel_autobuild(
+            bot_token=bot_token,
+            chat_ids=[chat_id],
+            per_channel=max(1, min(3, int(args.auto_channels or 1))),
+            config_path=Path(args.config),
+            trends_file=Path(args.trends_file),
+            done_file=Path(args.done_file),
             headless=not args.headed,
         )
         return None
@@ -530,6 +633,8 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
             args.sort = str(cfg["sort"])
         if cfg.get("no_grid") and "--no-grid" not in (argv or []):
             args.no_grid = True
+        if cfg.get("outro_text") and "--outro-text" not in (argv or []):
+            args.outro_text = str(cfg["outro_text"])
         if args.cdp is None and cfg.get("cdp_url"):
             args.cdp = str(cfg["cdp_url"])
         vietnamese_only = (not args.all_languages) and bool(cfg.get("vietnamese_only", True))

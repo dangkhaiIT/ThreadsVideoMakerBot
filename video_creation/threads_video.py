@@ -288,6 +288,8 @@ def generate_threads_tts(
     ai_spellcheck_model: Optional[str] = None,
     topic_hint: str = "",
     director_prompt: str = "",
+    outro_text: str = "",
+    card_theme: str = "light",
 ) -> Tuple[Path, List[Tuple[Path, float, float]], float]:
     """Generate TTS MP3 files for the main Threads post + top comments and concatenate them."""
     print_step("Generating Vietnamese voiceover (TTS)...")
@@ -398,6 +400,40 @@ def generate_threads_tts(
 
     if not concat_files:
         raise RuntimeError("No TTS audio clips were generated.")
+
+    clean_outro = (outro_text or "").strip()
+    if clean_outro:
+        outro_spoken = prepare_tts_text(
+            clean_outro,
+            remove_emojis=True,
+            ai_provider=ai_spellcheck_provider,
+            ai_api_key=ai_spellcheck_api_key,
+            ai_model=ai_spellcheck_model,
+        )
+        if outro_spoken:
+            outro_png = png_dir / "outro.png"
+            create_outro_card_image(outro_png, clean_outro, theme=card_theme)
+            outro_mp3 = mp3_dir / "outro.mp3"
+            _synthesize_text(
+                outro_spoken,
+                outro_mp3,
+                tts_provider=resolved_primary_provider,
+                voice=resolved_primary_voice,
+                lang=lang,
+                speed=speed,
+            )
+            outro_dur = probe_duration(outro_mp3)
+            if silence_duration > 0:
+                concat_files.append(silence_path)
+                current_t += silence_duration
+            start_t = current_t
+            end_t = current_t + outro_dur
+            concat_files.append(outro_mp3)
+            segments.append((outro_png, start_t, end_t))
+            current_t = end_t
+            print_substep(
+                f"  outro: {outro_dur:.2f}s ({resolved_primary_provider}:{resolved_primary_voice or 'default'}) -> {outro_spoken}"
+            )
 
     voice_all = temp_dir / "voice_all.mp3"
     total_duration = _concat_mp3_list(concat_files, mp3_dir / "concat.txt", voice_all)
@@ -599,6 +635,93 @@ def batch_research_background_videos(
     return downloaded
 
 
+RECENT_BG_STATE_FILE = Path("video_creation/data/recent_bg_clips.json")
+
+_ROTATE_PRESET_POOLS: Dict[str, Tuple[str, ...]] = {
+    "all": ("auto-cafe", "auto-coloring", "auto-fruit", "auto-cooking", "auto-anime", "auto-black-gloves"),
+    "tiktok": ("auto-cafe", "auto-coloring", "auto-fruit", "auto-cooking", "auto-anime"),
+    "youtube": ("auto-anime", "auto-cafe", "auto-coloring"),
+}
+
+
+def _load_recent_bg_state() -> Dict[str, Any]:
+    if not RECENT_BG_STATE_FILE.exists():
+        return {"clips": [], "presets": {}}
+    try:
+        data = json.loads(RECENT_BG_STATE_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data.setdefault("clips", [])
+            data.setdefault("presets", {})
+            return data
+    except Exception:
+        pass
+    return {"clips": [], "presets": {}}
+
+
+def _save_recent_bg_state(state: Dict[str, Any]) -> None:
+    try:
+        RECENT_BG_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        RECENT_BG_STATE_FILE.write_text(
+            json.dumps(state, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
+
+def record_recent_bg_clips(clips: List[Path]) -> None:
+    """Record used background clip filenames so subsequent renders avoid repeating them."""
+    names = [p.name for p in clips if isinstance(p, Path) and p.name]
+    if not names:
+        return
+    state = _load_recent_bg_state()
+    hist = [str(x) for x in state.get("clips", []) if isinstance(x, str)]
+    for name in names:
+        if name in hist:
+            hist.remove(name)
+        hist.append(name)
+    state["clips"] = hist[-18:]
+    _save_recent_bg_state(state)
+
+
+def _rank_by_recency(candidates: List[Path]) -> Tuple[List[Path], List[Path]]:
+    """Split candidates into `(fresh_shuffled, recently_used_oldest_first)`."""
+    hist = [str(x) for x in _load_recent_bg_state().get("clips", []) if isinstance(x, str)]
+    hist_idx = {name: i for i, name in enumerate(hist)}
+    fresh = [c for c in candidates if c.name not in hist_idx]
+    recent = [c for c in candidates if c.name in hist_idx]
+    random.shuffle(fresh)
+    recent.sort(key=lambda c: hist_idx.get(c.name, -1))
+    return fresh, recent
+
+
+def _pick_non_recent_clip(candidates: List[Path]) -> Optional[Path]:
+    """Pick a clip not used in recent renders; if all were used, pick the least-recent one."""
+    if not candidates:
+        return None
+    fresh, recent = _rank_by_recency(candidates)
+    if fresh:
+        return random.choice(fresh)
+    return recent[0]
+
+
+def pick_rotating_bg_preset(
+    channel: str = "all",
+    pool: Optional[Tuple[str, ...]] = None,
+) -> str:
+    """Pick the next visual background style preset, rotating away from the last used preset."""
+    choices = list(pool or _ROTATE_PRESET_POOLS.get(channel, _ROTATE_PRESET_POOLS["all"]))
+    state = _load_recent_bg_state()
+    presets_map = state.get("presets") if isinstance(state.get("presets"), dict) else {}
+    last_used = str(presets_map.get(channel) or "")
+    candidates = [p for p in choices if p != last_used] or choices
+    chosen = random.choice(candidates)
+    presets_map[channel] = chosen
+    state["presets"] = presets_map
+    _save_recent_bg_state(state)
+    return chosen
+
+
 def auto_fetch_background_video(
     preset_or_query: str,
     bg_dir: Optional[Path] = None,
@@ -615,12 +738,12 @@ def auto_fetch_background_video(
 
     cached = sorted(p for p in target_dir.glob(f"{prefix}_*.mp4") if p.is_file() and p.stat().st_size > 10_000)
     if cached and not force_new and len(cached) >= max_cache:
-        return random.choice(cached)
+        return _pick_non_recent_clip(cached)
 
     newly = batch_research_background_videos(preset_or_query, count=1, bg_dir=target_dir)
     if newly:
         return newly[0]
-    return random.choice(cached) if cached else None
+    return _pick_non_recent_clip(cached) if cached else None
 
 
 def _probe_video_size(video_path: Path) -> Tuple[int, int]:
@@ -713,7 +836,7 @@ def trim_black_edges_inplace(video_path: Path) -> Path:
 
 
 def _choose_preferred_video(candidates: List[Path]) -> Optional[Path]:
-    """Prefer vertical 9:16 background videos (height > width) when available."""
+    """Prefer vertical 9:16 background videos (height > width) while avoiding recently used clips."""
     if not candidates:
         return None
     vertical = []
@@ -721,7 +844,7 @@ def _choose_preferred_video(candidates: List[Path]) -> Optional[Path]:
         w, h = _probe_video_size(c)
         if h > w > 0:
             vertical.append(c)
-    return random.choice(vertical or candidates)
+    return _pick_non_recent_clip(vertical or candidates)
 
 
 def resolve_background_video(
@@ -736,11 +859,18 @@ def resolve_background_video(
     if bg_str.startswith(("http://", "https://")):
         downloaded = download_video_from_url(bg_str)
         if downloaded:
+            record_recent_bg_clips([downloaded])
             return downloaded
 
     local = _pick_local_media(bg_str, VIDEO_EXTS)
     if local:
+        record_recent_bg_clips([local])
         return local
+
+    if preset in ("auto-rotate", "auto-rotate-tiktok", "auto-rotate-youtube"):
+        ch_key = preset.replace("auto-rotate-", "") if "-" in preset[len("auto-rotate") :] else "all"
+        preset = pick_rotating_bg_preset(ch_key)
+        print_substep(f"🎲 Xoay vòng kiểu nền ({ch_key}): {preset}", style="cyan")
 
     bg_dir = Path("assets/backgrounds/video")
     if preset == "auto-director" or director_prompt.strip():
@@ -757,20 +887,28 @@ def resolve_background_video(
         # Reuse cached themed clip immediately if at least 1 exists, else fetch 1 cleanly
         fetched = auto_fetch_background_video(director_key, bg_dir=bg_dir, max_cache=1)
         if fetched:
+            record_recent_bg_clips([fetched])
             return fetched
         if preset == "auto-director":
             preset = ""
 
     if not preset:
         candidates = [f for f in bg_dir.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXTS] if bg_dir.is_dir() else []
-        return _choose_preferred_video(candidates)
+        chosen = _choose_preferred_video(candidates)
+        if chosen:
+            record_recent_bg_clips([chosen])
+        return chosen
 
     if preset in AUTO_BG_VIDEO_PRESETS or preset.startswith("auto:"):
         auto_vid = auto_fetch_background_video(preset, bg_dir=bg_dir)
         if auto_vid:
+            record_recent_bg_clips([auto_vid])
             return auto_vid
         candidates = [f for f in bg_dir.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXTS] if bg_dir.is_dir() else []
-        return _choose_preferred_video(candidates)
+        chosen = _choose_preferred_video(candidates)
+        if chosen:
+            record_recent_bg_clips([chosen])
+        return chosen
 
     json_path = Path("utils/background_videos.json")
     if not json_path.exists():
@@ -892,6 +1030,55 @@ def _add_card_shadow(png_path: Path, out_path: Path, radius: int = 18, pad: int 
         return png_path
 
 
+def _collect_sequence_bg_clips(primary_clip: Path, total_duration: float, max_clips: int = 10) -> List[Path]:
+    """Build a non-repetitive sequence of clips from the same folder when primary_clip is shorter than total_duration."""
+    try:
+        prim_dur = probe_duration(primary_clip)
+    except Exception:
+        prim_dur = 0.0
+    if prim_dur <= 0 or prim_dur >= total_duration - 0.5:
+        return [primary_clip]
+
+    parent = primary_clip.parent
+    if not parent.is_dir():
+        return [primary_clip]
+
+    siblings = [
+        p for p in parent.iterdir()
+        if p.is_file() and p.suffix.lower() in VIDEO_EXTS and p != primary_clip and p.stat().st_size > 20_000
+    ]
+    if not siblings:
+        return [primary_clip]
+
+    # Prefer fresh clips sharing the same style prefix before falling back to recent or other styles
+    stem_parts = primary_clip.stem.split("_")
+    style_prefix = "_".join(stem_parts[:2]) + "_" if len(stem_parts) >= 3 and stem_parts[0] in ("auto", "director", "agent") else ""
+    same_style = [p for p in siblings if style_prefix and p.name.startswith(style_prefix)]
+    other_style = [p for p in siblings if p not in same_style]
+    fresh_same, recent_same = _rank_by_recency(same_style)
+    fresh_other, recent_other = _rank_by_recency(other_style)
+    pool = [primary_clip, *fresh_same, *fresh_other, *recent_same, *recent_other]
+
+    selected: List[Path] = []
+    acc_dur = 0.0
+    idx = 0
+    while acc_dur < total_duration and len(selected) < max_clips:
+        cand = pool[idx % len(pool)]
+        try:
+            cdur = probe_duration(cand)
+        except Exception:
+            cdur = 0.0
+        if cdur >= 2.0:
+            selected.append(cand)
+            acc_dur += cdur
+        idx += 1
+        if idx >= len(pool) and not selected:
+            break
+    chosen = selected or [primary_clip]
+    record_recent_bg_clips(chosen)
+    return chosen
+
+
 def render_threads_video(
     threads_obj: Dict[str, Any],
     segments: List[Tuple[Path, float, float]],
@@ -927,6 +1114,29 @@ def render_threads_video(
     canvas_path = temp_dir / "canvas.png"
     create_canvas_image(canvas_path, width, height, grid_bg=grid_bg)
 
+    embedded_thumb_path: Optional[Path] = None
+    if final_path.stem != "_director_preview" and not final_path.name.startswith("."):
+        try:
+            thumb_out = final_path.with_name(f"{final_path.stem}_thumb.jpg")
+            best_card = next(
+                (p for p, _, _ in segments if _card_has_attached_image(p)),
+                segments[0][0] if segments else None,
+            )
+            generate_hook_thumbnail(
+                threads_obj=threads_obj,
+                out_path=thumb_out,
+                bg_video_path=bg_video_path,
+                card_png_path=best_card,
+                topic_hint=topic_hint,
+                director_prompt=director_prompt,
+                width=width,
+                height=height,
+            )
+            if thumb_out.is_file():
+                embedded_thumb_path = thumb_out
+        except Exception:
+            embedded_thumb_path = None
+
     cmd: List[str] = [ffmpeg_bin, "-y"]
     filter_parts: List[str] = []
 
@@ -948,37 +1158,63 @@ def render_threads_video(
     if edit_plan:
         print_substep(f"🎬 Video Director Agent: {edit_plan.visual_style.style_label}", style="cyan")
 
-    # Optional background video input
+    # Optional background video input (auto-sequence multiple clips when primary clip is shorter than total_duration)
     if bg_video_path and bg_video_path.is_file():
-        vid_dur = probe_duration(bg_video_path)
-        if vid_dur > total_duration + 2:
-            start_offset = random.uniform(0, max(0.0, vid_dur - total_duration - 1))
-            cmd.extend(["-ss", f"{start_offset:.2f}", "-t", f"{total_duration:.3f}", "-i", str(bg_video_path)])
-        else:
-            cmd.extend(["-stream_loop", "-1", "-t", f"{total_duration:.3f}", "-i", str(bg_video_path)])
-        bg_vid_idx = input_idx
-        input_idx += 1
-
         grade_suffix = (
             f",{edit_plan.visual_style.bg_video_filter}"
             if edit_plan and edit_plan.visual_style.bg_video_filter
             else ""
         )
-        if layout == "split":
-            panel_w = _even(int(width * 0.90))
-            panel_h = _even(int(panel_w * 9 / 16))
-            video_x = (width - panel_w) // 2
-            video_y = _even(int(height * 0.52))
+        bg_clips = _collect_sequence_bg_clips(bg_video_path, total_duration)
+        if len(bg_clips) > 1:
+            print_substep(f"🎞️ Tự ghép nối tiếp {len(bg_clips)} clip nền cho đủ {total_duration:.1f}s...", style="cyan")
+            tw = _even(int(width * 0.90)) if layout == "split" else width
+            th = _even(int(tw * 9 / 16)) if layout == "split" else height
+            seg_labels: List[str] = []
+            for clip_i, clip_path in enumerate(bg_clips):
+                cmd.extend(["-i", str(clip_path)])
+                c_idx = input_idx
+                input_idx += 1
+                lbl = f"[bgseg{clip_i}]"
+                filter_parts.append(
+                    f"[{c_idx}:v]fps=30,scale={tw}:{th}:force_original_aspect_ratio=increase:flags=lanczos,"
+                    f"crop={tw}:{th},setsar=1,format=yuv420p{lbl}"
+                )
+                seg_labels.append(lbl)
+            concat_out = "[bgvid]" if layout == "split" else "[vbase]"
             filter_parts.append(
-                f"[{bg_vid_idx}:v]fps=30,scale={panel_w}:{panel_h}:force_original_aspect_ratio=increase:flags=lanczos,"
-                f"crop={panel_w}:{panel_h},setsar=1{grade_suffix}[bgvid]"
+                f"{''.join(seg_labels)}concat=n={len(bg_clips)}:v=1:a=0,"
+                f"trim=duration={total_duration:.3f},setpts=PTS-STARTPTS{grade_suffix}{concat_out}"
             )
-            filter_parts.append(f"{base_stream}[bgvid]overlay=x={video_x}:y={video_y}[vbase]")
+            if layout == "split":
+                video_x = (width - tw) // 2
+                video_y = _even(int(height * 0.52))
+                filter_parts.append(f"{base_stream}[bgvid]overlay=x={video_x}:y={video_y}[vbase]")
         else:
-            filter_parts.append(
-                f"[{bg_vid_idx}:v]fps=30,scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
-                f"crop={width}:{height},setsar=1{grade_suffix}[vbase]"
-            )
+            vid_dur = probe_duration(bg_video_path)
+            if vid_dur > total_duration + 2:
+                start_offset = random.uniform(0, max(0.0, vid_dur - total_duration - 1))
+                cmd.extend(["-ss", f"{start_offset:.2f}", "-t", f"{total_duration:.3f}", "-i", str(bg_video_path)])
+            else:
+                cmd.extend(["-stream_loop", "-1", "-t", f"{total_duration:.3f}", "-i", str(bg_video_path)])
+            bg_vid_idx = input_idx
+            input_idx += 1
+
+            if layout == "split":
+                panel_w = _even(int(width * 0.90))
+                panel_h = _even(int(panel_w * 9 / 16))
+                video_x = (width - panel_w) // 2
+                video_y = _even(int(height * 0.52))
+                filter_parts.append(
+                    f"[{bg_vid_idx}:v]fps=30,scale={panel_w}:{panel_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                    f"crop={panel_w}:{panel_h},setsar=1{grade_suffix}[bgvid]"
+                )
+                filter_parts.append(f"{base_stream}[bgvid]overlay=x={video_x}:y={video_y}[vbase]")
+            else:
+                filter_parts.append(
+                    f"[{bg_vid_idx}:v]fps=30,scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
+                    f"crop={width}:{height},setsar=1{grade_suffix}[vbase]"
+                )
         current_v = "[vbase]"
     else:
         video_y = _even(int(height * 0.52))
@@ -1029,13 +1265,27 @@ def render_threads_video(
         )
         current_v = out_label
 
+    # Bake the 9:16 hook thumbnail into the first 0.10s so TikTok auto-picks it as the cover frame
+    if embedded_thumb_path and total_duration > 0.3:
+        cmd.extend(["-framerate", "30", "-loop", "1", "-t", "0.120", "-i", str(embedded_thumb_path)])
+        thumb_idx = input_idx
+        input_idx += 1
+        filter_parts.append(
+            f"[{thumb_idx}:v]scale={width}:{height}:flags=lanczos,setsar=1[thumb_cover]"
+        )
+        filter_parts.append(
+            f"{current_v}[thumb_cover]overlay=x=0:y=0:enable='lt(t,0.10)'[vcovered]"
+        )
+        current_v = "[vcovered]"
+
     # Ensure exact 9:16 SAR/DAR, smooth fade in/out, and BT.709 YUV420p compatibility
     v_fade = ""
     if edit_plan and total_duration > 2.0:
-        fi = min(edit_plan.visual_style.fade_video_in, total_duration * 0.2)
+        fi = 0.0 if embedded_thumb_path else min(edit_plan.visual_style.fade_video_in, total_duration * 0.2)
         fo = min(edit_plan.visual_style.fade_video_out, total_duration * 0.25)
         fo_start = max(0.0, total_duration - fo)
-        v_fade = f",fade=t=in:st=0:d={fi:.2f},fade=t=out:st={fo_start:.2f}:d={fo:.2f}"
+        fade_in_part = f",fade=t=in:st=0:d={fi:.2f}" if fi > 0 else ""
+        v_fade = f"{fade_in_part},fade=t=out:st={fo_start:.2f}:d={fo:.2f}"
     filter_parts.append(f"{current_v}setsar=1,setdar=9/16{v_fade},format=yuv420p[vfinal]")
     current_v = "[vfinal]"
 
@@ -1134,20 +1384,6 @@ def render_threads_video(
     print_substep(f"Done! Video saved to: {final_path}", style="bold green")
     if final_path.stem != "_director_preview" and not final_path.name.startswith("."):
         try:
-            thumb_out = final_path.with_name(f"{final_path.stem}_thumb.jpg")
-            # Prefer a card that contains an attached photo for maximum curiosity
-            best_card = next((p for p, _, _ in segments if _card_has_attached_image(p)), segments[0][0] if segments else None)
-            generate_hook_thumbnail(
-                threads_obj=threads_obj,
-                out_path=thumb_out,
-                bg_video_path=bg_video_path,
-                card_png_path=best_card,
-                topic_hint=topic_hint,
-                director_prompt=director_prompt,
-            )
-        except Exception:
-            pass
-        try:
             from threads.affiliate_agent import create_affiliate_report_for_video, research_affiliate_products
 
             raw_title = _clean_raw_threads_text(str(threads_obj.get("thread_title") or ""), remove_emojis=True)
@@ -1207,6 +1443,67 @@ def create_preview_thread_card(
     for line in wrapped:
         draw.text((pad, y), line, fill=fg_color, font=font_body)
         y += line_h
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out_path, "PNG")
+    return out_path
+
+
+def create_outro_card_image(
+    out_path: Path,
+    outro_text: str,
+    theme: str = "light",
+) -> Path:
+    """Create a crisp Threads-style discussion outro card PNG for the end of the video."""
+    import textwrap
+
+    is_dark = (theme or "").strip().lower() == "dark"
+    bg_color = (24, 24, 27, 250) if is_dark else (255, 255, 255, 252)
+    fg_color = (244, 244, 245, 255) if is_dark else (18, 18, 22, 255)
+    muted_color = (161, 161, 170, 255) if is_dark else (110, 118, 129, 255)
+    badge_bg = (250, 204, 21, 255)
+    badge_fg = (18, 18, 22, 255)
+
+    display_text = "".join(ch for ch in outro_text.strip() if ord(ch) <= 0xFFFF).strip()
+    display_text = re.sub(r"\s+", " ", display_text)
+
+    w = 940
+    pad_x = 48
+    pad_y = 44
+    font_badge = _load_vi_font(26, bold=True)
+    font_body = _load_vi_font(38, bold=True)
+    font_sub = _load_vi_font(26, bold=False)
+
+    wrapped = textwrap.wrap(display_text, width=33) or [""]
+    line_h = 54
+    badge_h = 46
+    footer_h = 40
+    h = pad_y * 2 + badge_h + 26 + len(wrapped) * line_h + 22 + footer_h
+
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle([(0, 0), (w - 1, h - 1)], radius=30, fill=bg_color)
+
+    badge_label = "BÀN LUẬN CHÚT NHA"
+    bb = draw.textbbox((0, 0), badge_label, font=font_badge)
+    bw = (bb[2] - bb[0]) + 36
+    bh = badge_h
+    bx = (w - bw) // 2
+    draw.rounded_rectangle([(bx, pad_y), (bx + bw, pad_y + bh)], radius=20, fill=badge_bg)
+    draw.text((bx + 18, pad_y + 9), badge_label, fill=badge_fg, font=font_badge)
+
+    cur_y = pad_y + badge_h + 28
+    for line in wrapped:
+        lb = draw.textbbox((0, 0), line, font=font_body)
+        lw = lb[2] - lb[0]
+        lx = max(pad_x, (w - lw) // 2)
+        draw.text((lx, cur_y), line, fill=fg_color, font=font_body)
+        cur_y += line_h
+
+    sub_label = "Để lại bình luận bên dưới nhé >>"
+    sb = draw.textbbox((0, 0), sub_label, font=font_sub)
+    sw = sb[2] - sb[0]
+    draw.text(((w - sw) // 2, cur_y + 14), sub_label, fill=muted_color, font=font_sub)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path, "PNG")

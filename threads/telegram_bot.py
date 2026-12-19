@@ -13,12 +13,15 @@ from typing import Any, Callable, Dict, List, Optional
 import requests
 
 from threads.affiliate_agent import research_affiliate_products
+from threads.bg_video_agent import hunt_background_videos
 from threads.discovery import DEFAULT_DONE_FILE, mark_thread_done
 from threads.scraper import extract_threads_post, parse_threads_url
 from threads.trend_agent import DEFAULT_TRENDS_FILE, TREND_TOPICS, research_threads_trends
+from threads.youtube_uploader import has_youtube_auth, upload_video_to_youtube
 from utils.console import print_step, print_substep
 from video_creation.threads_video import (
     generate_threads_tts,
+    pick_rotating_bg_preset,
     render_threads_video,
     resolve_background_audio,
     resolve_background_video,
@@ -119,42 +122,409 @@ _TOPIC_HASHTAGS: Dict[str, List[str]] = {
     "affiliate": ["#review", "#gocsando", "#threads", "#tiktokshop", "#xuhuong"],
 }
 
+CHANNEL_PRESETS: Dict[str, Dict[str, Any]] = {
+    "tiktok": {
+        "label": "📱 TikTok (@tiemnhameo.rcm)",
+        "bg_video_preset": "auto-coloring",
+        "bg_presets_pool": ("auto-cafe", "auto-coloring", "auto-fruit", "auto-cooking", "auto-anime"),
+        "topics": ("affiliate", "gen_z", "goc_nhin"),
+    },
+    "youtube": {
+        "label": "▶️ YouTube Shorts (@nhameochill)",
+        "bg_video_preset": "auto-anime",
+        "bg_presets_pool": ("auto-anime", "auto-cafe", "auto-coloring"),
+        "topics": ("tam_su", "tinh_yeu", "cong_so", "tai_chinh"),
+    },
+}
+
+
+_SHOP_INTENT_RE = re.compile(
+    r"(?i)\b(?:son\s+dưỡng|son\s+môi|skincare|serum|kem\s+dưỡng|kem\s+chống|phối\s+đồ|mặc\s+đồ|"
+    r"ăn\s+mặc|tối\s+giản|outfit|áo\s+thun|áo\s+khoác|váy|xin\s+link|mua\s+ở\s+đâu|shopee|tiktok\s*shop|"
+    r"rcm|recommend|máy\s+đọc\s+sách|kindle|tai\s+nghe|bàn\s+phím|đồ\s+gia\s+dụng)\b"
+)
+
+
+def infer_recommended_channel(
+    topic: str = "all",
+    title: str = "",
+    top_comments: Optional[List[Dict[str, Any]]] = None,
+    affiliate_research: Optional[Dict[str, Any]] = None,
+    explicit_channel: str = "",
+) -> tuple[str, str, str]:
+    """Recommend whether a post best fits TikTok, YouTube Shorts, or both."""
+    if explicit_channel in CHANNEL_PRESETS:
+        label = CHANNEL_PRESETS[explicit_channel]["label"]
+        reason = (
+            "Đang tạo theo chế độ kênh TikTok (ưu tiên thảo luận / gắn giỏ Affiliate)."
+            if explicit_channel == "tiktok"
+            else "Đang tạo theo chế độ YouTube Shorts (tâm sự / kể chuyện kéo sub)."
+        )
+        return explicit_channel, label, reason
+
+    title_lower = (title or "").lower()
+    combined = f"{title_lower} {' '.join((c.get('text') or '') for c in (top_comments or []))}".lower()
+    has_aff = bool(isinstance(affiliate_research, dict) and affiliate_research.get("primary_keyword"))
+    if topic == "affiliate" or has_aff or _SHOP_INTENT_RE.search(title_lower):
+        return (
+            "tiktok",
+            CHANNEL_PRESETS["tiktok"]["label"],
+            "Có yếu tố sản phẩm/ăn mặc — hợp gắn giỏ Affiliate & kéo bình luận trên TikTok.",
+        )
+
+    yt_keywords = (
+        "sa thải", "layoff", "thất nghiệp", "nhảy việc", "lương ", "chi tiêu",
+        "tiết kiệm", "tiết", "thuê trọ", "tâm sự", "overthinking", "chia tay",
+        "người yêu", "first date", "ở chung", "áp lực", "mệt mỏi", "toxic",
+    )
+    if topic in ("tam_su", "tinh_yeu", "cong_so", "tai_chinh") or any(w in title_lower for w in yt_keywords) or any(
+        w in combined for w in ("sa thải", "layoff", "overthinking", "tâm sự", "tiết kiệm", "chi tiêu")
+    ):
+        return (
+            "youtube",
+            CHANNEL_PRESETS["youtube"]["label"],
+            "Nội dung tâm sự/đời sống sâu — hợp kéo view giữ chân & tăng Sub trên YouTube Shorts (có thể đăng chéo TikTok bằng file sạch).",
+        )
+
+    return (
+        "both",
+        "📱▶️ Cả TikTok (@tiemnhameo.rcm) & YouTube Shorts (@nhameochill)",
+        "Chủ đề đời sống trung tính — đăng chéo được cả 2 nền tảng (nhớ up file gốc sạch không dính logo).",
+    )
+
+
+def _trim_at_word_boundary(text: str, limit: int) -> str:
+    clean = re.sub(r"\s+", " ", (text or "").strip())
+    if len(clean) <= limit:
+        return clean
+    cut = clean[: max(10, limit - 1)]
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,.;:-") + "…"
+
+
+def _build_youtube_shorts_title(
+    clean_title: str,
+    topic: str = "all",
+    yt_tags: Optional[List[str]] = None,
+) -> str:
+    """Create a punchy YouTube Shorts title (<= 98 chars) including #shorts + 2 niche hashtags."""
+    tag_list = [t for t in (yt_tags or ["#shorts"]) if t.startswith("#")][:3]
+    if "#shorts" not in tag_list:
+        tag_list.insert(0, "#shorts")
+    suffix = " " + " ".join(tag_list[:3])
+    max_body = max(30, 96 - len(suffix))
+    if not clean_title:
+        fallback_titles = {
+            "tam_su": "Tâm sự đêm muộn: Đôi khi chỉ cần nhẹ lòng hơn",
+            "tinh_yeu": "Chuyện tình cảm khi người lớn đối mặt với lựa chọn",
+            "cong_so": "Chuyện đi làm: Chọn áp lực lương cao hay bình yên?",
+            "tai_chinh": "Bài toán chi tiêu & tiết kiệm của người trẻ hiện nay",
+            "affiliate": "Món đồ được hỏi nhiều nhất dạo gần đây",
+        }
+        return _trim_at_word_boundary(fallback_titles.get(topic, "Câu chuyện khiến nhiều người suy ngẫm"), max_body) + suffix
+
+    # Prefer the first sentence if it is meaningful and hooks well
+    first_clause = re.split(r"(?<=[.?!…])\s+|\n+", clean_title, maxsplit=1)[0].strip()
+    candidate = first_clause if len(first_clause) >= 18 else clean_title
+    short_body = _trim_at_word_boundary(candidate, max_body)
+    return f"{short_body}{suffix}"
+
+
+def _match_theme_for_pinned_comment(
+    text: str,
+    topic: str,
+    kw: str,
+) -> Optional[str]:
+    if any(w in text for w in ("phối đồ", "ăn mặc", "tối giản", "mặc đồ", "outfit")):
+        return (
+            "Mấy bà thuộc team mặc tối giản mỗi ngày hay thích phối nhiều lớp cầu kỳ? "
+            "Comment gu của mấy bà bên dưới cho Mèo biết nha 🐾👇"
+        )
+    if kw or topic == "affiliate" or _SHOP_INTENT_RE.search(text):
+        if kw:
+            return (
+                f"Món {kw} này nhiều bà hỏi lắm nè ✨ Ai dùng qua rồi cho Mèo xin thêm "
+                "cảm nhận thật bên dưới để mọi người cùng tham khảo nha 👇"
+            )
+        return (
+            "Mấy bà đang ưng loại nào nhất hoặc từng mua món này rồi có thấy đáng tiền không? "
+            "Comment chia sẻ bên dưới cho Mèo với nha 🐾👇"
+        )
+    if any(w in text for w in ("sa thải", "layoff", "thất nghiệp", "chuyển nghề", "đầu bếp", "nghỉ việc")):
+        return (
+            "Đôi khi thu nhập ít hơn chút mà tinh thần thoải mái, tối về ngủ ngon còn quý hơn nhiều mọi người nhỉ 🥺 "
+            "Nếu ở trong hoàn cảnh này, bạn chọn tiếp tục gồng hay dám bắt đầu lại? 👇"
+        )
+    if topic == "tai_chinh" or any(w in text for w in ("chi tiêu", "tiết kiệm", "tài chính", "thuê trọ", "mua nhà", "15tr", "ko tiết")):
+        return (
+            "Tầm thu nhập này chia khoản sao cho vừa đủ sống vừa có dư đúng là bài toán khó thật 💸 "
+            "Mọi người mỗi tháng để dành được tầm bao nhiêu % lương? Chia sẻ bí quyết bên dưới với 👇"
+        )
+    if topic == "tinh_yeu" or any(w in text for w in ("ở chung", "first date", "chia tay", "crush", "người yêu", "hẹn hò")):
+        return (
+            "Trong chuyện tình cảm đúng là lúc sống chung hay va chạm thực tế mới hiểu nhau rõ nhất mọi người nhỉ 💔 "
+            "Bạn nào từng trải qua cảm giác giống vậy chưa, kể Mèo nghe với 👇"
+        )
+    if topic == "tam_su" or any(w in text for w in ("áp lực", "mệt mỏi", "toxic", "overthinking", "ovtk", "khóc", "cô đơn", "tâm sự")):
+        return (
+            "Ai đang trải qua giai đoạn nặng lòng như vậy thì cho phép bản thân thở một nhịp nhé 🌙 "
+            "Nếu bạn cũng đang hơi quá tải, để lại bình luận tâm sự cho nhẹ lòng hơn nha 👇"
+        )
+    if topic == "cong_so" or any(w in text for w in ("đi làm", "sếp", "đồng nghiệp", "công ty", "văn phòng", "lương")):
+        return (
+            "Đi làm gặp tình huống này chắc nhiều người đồng cảm lắm... "
+            "Mọi người thường chọn nhịn cho êm chuyện hay nói thẳng một lần luôn? 👇"
+        )
+    return None
+
+
+def build_pinned_comment(
+    title: str,
+    topic: str = "all",
+    top_comments: Optional[List[Dict[str, Any]]] = None,
+    affiliate_research: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Generate an engaging discussion-starter pinned comment for YouTube Shorts & TikTok."""
+    title_lower = (title or "").lower()
+    combined = f"{title_lower} {' '.join((c.get('text') or '') for c in (top_comments or []))}".lower()
+    kw = (
+        str(affiliate_research.get("primary_keyword") or "").strip()
+        if isinstance(affiliate_research, dict)
+        else ""
+    )
+
+    matched = _match_theme_for_pinned_comment(title_lower, topic=topic, kw=kw)
+    if not matched:
+        matched = _match_theme_for_pinned_comment(combined, topic=topic, kw=kw)
+    if matched:
+        return matched
+    return (
+        "Đọc xong câu chuyện này mỗi người một góc nhìn khác nhau thật 👀 "
+        "Còn bạn thì sao, bạn thấy hướng xử lý thế nào là ổn nhất? Comment cho Mèo biết nha 🐾👇"
+    )
+
+
+def infer_post_topic(
+    title: str,
+    top_comments: Optional[List[Dict[str, Any]]] = None,
+    affiliate_research: Optional[Dict[str, Any]] = None,
+    fallback_topic: str = "all",
+) -> str:
+    """Infer specific Vietnamese niche topic when caller passed 'all' or empty."""
+    if fallback_topic and fallback_topic != "all" and fallback_topic in TREND_TOPICS:
+        return fallback_topic
+    title_l = (title or "").lower()
+    combined = f"{title_l} {' '.join((c.get('text') or '') for c in (top_comments or []))}".lower()
+    if (isinstance(affiliate_research, dict) and affiliate_research.get("primary_keyword")) or _SHOP_INTENT_RE.search(title_l):
+        return "affiliate"
+    if any(w in title_l for w in ("chi tiêu", "tiết kiệm", "tài chính", "thuê trọ", "mua nhà", "15tr", "ko tiết")):
+        return "tai_chinh"
+    if any(w in title_l for w in ("sa thải", "layoff", "thất nghiệp", "chuyển nghề", "đầu bếp", "nghỉ việc", "đi làm", "sếp", "đồng nghiệp", "công ty")):
+        return "cong_so"
+    if any(w in title_l for w in ("ở chung", "first date", "chia tay", "crush", "người yêu", "hẹn hò", "red flag")):
+        return "tinh_yeu"
+    if any(w in title_l for w in ("áp lực", "mệt mỏi", "toxic", "overthinking", "ovtk", "khóc", "cô đơn", "tâm sự")):
+        return "tam_su"
+    if any(w in combined for w in ("chi tiêu", "tiết kiệm", "thuê trọ")):
+        return "tai_chinh"
+    if any(w in combined for w in ("sa thải", "layoff", "công ty")):
+        return "cong_so"
+    if any(w in combined for w in ("chia tay", "first date", "người yêu")):
+        return "tinh_yeu"
+    if any(w in combined for w in ("overthinking", "tâm sự", "áp lực")):
+        return "tam_su"
+    return fallback_topic if fallback_topic in TREND_TOPICS else "all"
+
+
+def _build_niche_hashtags(
+    effective_topic: str,
+    title_lower: str,
+    combined_lower: str,
+    aff: Optional[Dict[str, Any]] = None,
+) -> Tuple[List[str], List[str], str]:
+    """Return `(tiktok_hashtags, youtube_hashtags, youtube_tags_csv)` tuned for discovery/virality."""
+    base_tt: List[str] = []
+    base_yt: List[str] = ["#shorts"]
+    kw_tags: List[str] = []
+
+    def _add(tt: str = "", yt: str = "", kw: str = "") -> None:
+        if tt and tt not in base_tt:
+            base_tt.append(tt)
+        if yt and yt not in base_yt:
+            base_yt.append(yt)
+        if kw and kw not in kw_tags:
+            kw_tags.append(kw)
+
+    # Fine-grained sub-niche viral tags first (specific financial/layoff rules before generic 'đi làm')
+    sub_rules = [
+        (("sa thải", "layoff", "thất nghiệp", "chuyển nghề", "đầu bếp"), ("#chuyennghe", "#chuyendilam", "#sathai"), ("chuyện đi làm", "chuyển nghề", "sa thải")),
+        (("chi tiêu", "tiết kiệm", "tài chính", "15tr", "ko tiết"), ("#taichinhcanhan", "#quanlychitieu", "#tietkiem"), ("tài chính cá nhân", "quản lý chi tiêu", "tiết kiệm")),
+        (("thuê trọ", "mua nhà", "ở ghép"), ("#thuetro", "#sinhvien", "#songmotminh"), ("thuê trọ", "tài chính người trẻ")),
+        (("đi làm", "sếp", "đồng nghiệp", "công ty", "văn phòng", "nhảy việc", "lương"), ("#dilam", "#congso", "#vanphong"), ("công sở", "đi làm", "nhảy việc")),
+        (("ở chung", "chia tay", "hết hợp đồng"), ("#chuyentinhyeu", "#tinhyeu", "#yeu"), ("chuyện tình yêu", "chia tay")),
+        (("first date", "crush", "hẹn hò", "red flag", "người yêu"), ("#tinhyeu", "#firstdate", "#henho"), ("tình yêu", "hẹn hò", "first date")),
+        (("áp lực", "overthinking", "ovtk", "mệt mỏi", "khóc", "chữa lành", "toxic"), ("#chualanh", "#overthinking", "#tamsu"), ("tâm sự", "chữa lành", "overthinking")),
+        (("phối đồ", "ăn mặc", "tối giản", "mặc đồ", "outfit", "áo ", "váy "), ("#phoido", "#thoitrang", "#macdep"), ("phối đồ", "thời trang", "mặc đẹp")),
+        (("son ", "dưỡng", "skincare", "serum", "kem "), ("#skincare", "#lamdep", "#reviewmypham"), ("skincare", "review mỹ phẩm", "làm đẹp")),
+        (("máy đọc sách", "kindle", "tai nghe", "bàn phím", "gia dụng"), ("#reviewcongnghe", "#hanghayho", "#gocsando"), ("review sản phẩm", "đồ hay ho")),
+    ]
+    for words, tags_tuple, kws_tuple in sub_rules:
+        if any(w in title_lower for w in words):
+            for tg in tags_tuple:
+                _add(tt=tg, yt=tg)
+            for k in kws_tuple:
+                _add(kw=k)
+
+    # Fallback / topic-level tags
+    for tg in _TOPIC_HASHTAGS.get(effective_topic, _TOPIC_HASHTAGS["all"]):
+        if tg not in ("#tiktokvn", "#fyp"):
+            _add(tt=tg, yt=tg if tg not in ("#tiktokshop",) else "")
+
+    # Product keyword tag if detected
+    if isinstance(aff, dict) and aff.get("primary_keyword"):
+        raw_kw = str(aff["primary_keyword"]).strip()
+        _add(kw=raw_kw)
+
+    # Always append reach/community anchors cleanly
+    _add(tt="#threads", yt="#threads", kw="threads việt nam")
+    if effective_topic == "affiliate":
+        _add(tt="#gocsando", kw="góc săn đồ")
+        _add(tt="#tiktokshop")
+    else:
+        _add(tt="#xuhuong", yt="#tamsuthreads", kw="tâm sự threads")
+
+    # Add sub-niche secondary check from comments if still sparse
+    if len(base_tt) < 5:
+        for words, tags_tuple, kws_tuple in sub_rules:
+            if any(w in combined_lower for w in words):
+                for tg in tags_tuple:
+                    _add(tt=tg, yt=tg)
+                for k in kws_tuple:
+                    _add(kw=k)
+                break
+
+    final_tt = [t for t in base_tt if t != "#fyp"][:6] + ["#fyp"]
+    return final_tt, base_yt[:5], ", ".join(kw_tags[:8])
+
+
+def build_social_post_kit(
+    title: str,
+    topic: str = "all",
+    author: str = "",
+    top_comments: Optional[List[Dict[str, Any]]] = None,
+    affiliate_research: Optional[Dict[str, Any]] = None,
+    explicit_channel: str = "",
+) -> Dict[str, Any]:
+    """Build channel routing, TikTok caption, YouTube Shorts title/description, niche hashtags, and pinned comment."""
+    clean_title = re.sub(r"\s+", " ", (title or "").strip())
+    title_lower = clean_title.lower()
+    combined = f"{title_lower} {' '.join((c.get('text') or '') for c in (top_comments or []))}".lower()
+    short_hook = _trim_at_word_boundary(clean_title, 130)
+
+    aff = (
+        affiliate_research
+        if isinstance(affiliate_research, dict)
+        else research_affiliate_products(clean_title, top_comments or [])
+    )
+    if isinstance(aff, dict) and not aff.get("has_product") and topic != "affiliate":
+        aff = None
+
+    effective_topic = infer_post_topic(
+        clean_title,
+        top_comments=top_comments,
+        affiliate_research=aff,
+        fallback_topic=topic,
+    )
+
+    channel, channel_label, channel_reason = infer_recommended_channel(
+        topic=effective_topic,
+        title=clean_title,
+        top_comments=top_comments,
+        affiliate_research=aff,
+        explicit_channel=explicit_channel,
+    )
+
+    tt_tags, yt_tags, yt_tags_csv = _build_niche_hashtags(
+        effective_topic=effective_topic,
+        title_lower=title_lower,
+        combined_lower=combined,
+        aff=aff,
+    )
+
+    cta_by_topic = {
+        "affiliate": "🛒 Mấy bà hay hỏi món này nè 👇 Ghé giỏ hàng góc trái xem chi tiết nha ✨",
+        "cong_so": "💼 Chọn áp lực lương cao hay bình yên sống khoẻ? Chia sẻ góc nhìn của bạn bên dưới nhé!",
+        "tai_chinh": "💸 Chia khoản kiểu này mọi người thấy ổn không? Để lại kinh nghiệm chi tiêu bên dưới nhé!",
+        "tinh_yeu": "💔 Gặp chuyện này bạn xử lý thế nào? Comment tâm sự cùng Mèo bên dưới nhé!",
+        "tam_su": "🌙 Ai đang trải qua cảm giác tương tự cứ bình luận cho nhẹ lòng nhé!",
+    }
+    tt_cta = cta_by_topic.get(effective_topic, "💬 Bạn nghĩ sao về câu chuyện này? Để lại bình luận bên dưới nhé!")
+
+    tt_lines = [
+        f"🛍️ {short_hook}" if effective_topic == "affiliate" and short_hook else (f"🎙️ {short_hook}" if short_hook else "🎙️ Tâm sự trên Threads"),
+    ]
+    if author and effective_topic != "affiliate":
+        tt_lines.append("Nguồn: Tổng hợp tâm sự trên Threads")
+    tt_lines.append(tt_cta)
+    tt_lines.append("")
+    tt_lines.append(" ".join(tt_tags))
+
+    yt_title = _build_youtube_shorts_title(clean_title, topic=effective_topic, yt_tags=yt_tags)
+    yt_hook = _trim_at_word_boundary(clean_title, 180) or "Câu chuyện thực tế được chia sẻ trên Threads."
+    yt_description = (
+        f"{yt_hook}\n\n"
+        f"{tt_cta}\n\n"
+        + " ".join(yt_tags)
+    )
+    pinned_comment = build_pinned_comment(
+        title=clean_title,
+        topic=effective_topic,
+        top_comments=top_comments,
+        affiliate_research=aff,
+    )
+
+    return {
+        "topic": effective_topic,
+        "recommended_channel": channel,
+        "recommended_label": channel_label,
+        "recommended_reason": channel_reason,
+        "tiktok_caption": "\n".join(tt_lines),
+        "tiktok_hashtags": " ".join(tt_tags),
+        "youtube_title": yt_title,
+        "youtube_description": yt_description,
+        "youtube_hashtags": " ".join(yt_tags),
+        "youtube_tags_csv": yt_tags_csv,
+        "pinned_comment": pinned_comment,
+        "hashtags": tt_tags,
+        "affiliate": aff,
+    }
+
 
 def build_tiktok_caption(
     title: str,
     topic: str = "all",
     author: str = "",
     top_comments: Optional[List[Dict[str, Any]]] = None,
+    affiliate_research: Optional[Dict[str, Any]] = None,
+    explicit_channel: str = "",
 ) -> str:
-    """Generate a ready-to-post TikTok caption and Vietnamese hashtags from post content."""
-    clean_title = re.sub(r"\s+", " ", (title or "").strip())
-    if len(clean_title) > 130:
-        clean_title = clean_title[:127].rstrip() + "..."
-
-    tags = list(_TOPIC_HASHTAGS.get(topic, _TOPIC_HASHTAGS["all"]))
-    lowered = f"{clean_title} {' '.join((c.get('text') or '') for c in (top_comments or []))}".lower()
-    keyword_tag_map = [
-        (("yêu", "chia tay", "crush", "hẹn hò", "người yêu"), "#chuyentinhyeu"),
-        (("lương", "sếp", "công ty", "nghỉ việc", "phỏng vấn"), "#chuyendilam"),
-        (("trọ", "tiền", "tiết kiệm", "mua nhà"), "#taichinhcanhan"),
-        (("áp lực", "cô đơn", "buồn", "khóc", "mệt"), "#chualanhtamhon"),
+    """Generate a concise Telegram video caption (<=1024 chars) with channel & copy cues."""
+    kit = build_social_post_kit(
+        title=title,
+        topic=topic,
+        author=author,
+        top_comments=top_comments,
+        affiliate_research=affiliate_research,
+        explicit_channel=explicit_channel,
+    )
+    lines = [
+        f"🎯 <b>Kênh hợp nhất:</b> {html.escape(kit['recommended_label'])}",
+        f"<i>{html.escape(kit['recommended_reason'])}</i>",
+        "",
+        html.escape(kit["tiktok_caption"]),
     ]
-    for words, tag in keyword_tag_map:
-        if any(w in lowered for w in words) and tag not in tags:
-            tags.append(tag)
-    if "#fyp" not in tags:
-        tags.append("#fyp")
-
-    lines = [f"🛍️ {clean_title}" if topic == "affiliate" and clean_title else (f"🎙️ {clean_title}" if clean_title else "🎙️ Tâm sự trên Threads")]
-    if author and topic != "affiliate":
-        lines.append(f"Nguồn Threads: @{author}")
-    if topic == "affiliate":
-        lines.append("🛒 Mấy bà hay hỏi món này nè 👇 Ghé giỏ hàng góc trái xem chi tiết nha ✨")
-    else:
-        lines.append("💬 Bạn nghĩ sao về câu chuyện này? Để lại bình luận bên dưới nhé!")
-    lines.append("")
-    lines.append(" ".join(tags[:8]))
-    aff = item.get("affiliate_research")
+    aff = kit.get("affiliate")
     if isinstance(aff, dict) and aff.get("primary_keyword"):
         kw_esc = html.escape(str(aff["primary_keyword"]))
         sum_esc = html.escape(str(aff.get("summary") or kw_esc))
@@ -163,6 +533,60 @@ def build_tiktok_caption(
         lines.append(f"• Từ khoá tìm giỏ TikTok Shop: <code>{kw_esc}</code>")
         if aff.get("shopee_url"):
             lines.append(f"• <a href=\"{html.escape(aff['shopee_url'])}\">Xem mẫu giá trên Shopee</a>")
+    return "\n".join(lines)
+
+
+def build_telegram_post_kit_message(
+    title: str,
+    topic: str = "all",
+    author: str = "",
+    top_comments: Optional[List[Dict[str, Any]]] = None,
+    affiliate_research: Optional[Dict[str, Any]] = None,
+    explicit_channel: str = "",
+    yt_upload_result: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Format a tap-to-copy Telegram HTML message with YouTube title/desc, TikTok caption, and pinned comment."""
+    kit = build_social_post_kit(
+        title=title,
+        topic=topic,
+        author=author,
+        top_comments=top_comments,
+        affiliate_research=affiliate_research,
+        explicit_channel=explicit_channel,
+    )
+    lines = [
+        f"📋 <b>BỘ COPY ĐĂNG BÀI</b> • {html.escape(kit['recommended_label'])}",
+        "",
+        "▶️ <b>Tiêu đề YouTube Shorts</b> <i>(chạm để copy)</i>:",
+        f"<code>{html.escape(kit['youtube_title'])}</code>",
+        "",
+        "📝 <b>Mô tả YouTube Shorts:</b>",
+        f"<pre>{html.escape(kit['youtube_description'])}</pre>",
+        "",
+        "🏷️ <b>Hashtag YouTube:</b>",
+        f"<code>{html.escape(kit['youtube_hashtags'])}</code>",
+        "",
+        "🎵 <b>Caption TikTok:</b>",
+        f"<pre>{html.escape(kit['tiktok_caption'])}</pre>",
+        "",
+        "🏷️ <b>Hashtag TikTok:</b>",
+        f"<code>{html.escape(kit['tiktok_hashtags'])}</code>",
+        "",
+        "📌 <b>Bình luận ghim (dùng cho cả YouTube &amp; TikTok):</b>",
+        f"<pre>{html.escape(kit['pinned_comment'])}</pre>",
+    ]
+    if isinstance(yt_upload_result, dict):
+        if yt_upload_result.get("video_id"):
+            pub_info = yt_upload_result.get("publish_at") or yt_upload_result.get("privacy_status") or "private"
+            lines.append("")
+            lines.append(f"▶️ <b>Đã tự đẩy lên YouTube Studio</b> (<code>{html.escape(str(pub_info))}</code>)")
+            if yt_upload_result.get("studio_url"):
+                lines.append(f"• <a href=\"{html.escape(str(yt_upload_result['studio_url']))}\">Mở chỉnh sửa / Lên lịch trong Studio</a>")
+            if yt_upload_result.get("note"):
+                lines.append(f"<i>{html.escape(str(yt_upload_result['note']))}</i>")
+        elif yt_upload_result.get("error"):
+            lines.append("")
+            lines.append(f"⚠️ <b>Tự upload YouTube lỗi:</b> {html.escape(str(yt_upload_result['error']))}")
     return "\n".join(lines)
 
 
@@ -257,6 +681,7 @@ class TelegramBotClient:
         supports_streaming: bool = True,
         width: int = 1080,
         height: int = 1920,
+        parse_mode: Optional[str] = "HTML",
     ) -> Dict[str, Any]:
         size_mb = video_path.stat().st_size / (1024 * 1024)
         if size_mb > 49.5:
@@ -302,15 +727,29 @@ class TelegramBotClient:
             "width": str(vid_w),
             "height": str(vid_h),
         }
+        if parse_mode:
+            payload["parse_mode"] = parse_mode
         if vid_dur > 0:
             payload["duration"] = str(vid_dur)
 
-        with video_path.open("rb") as fh:
-            return self._post(
-                "sendVideo",
-                data=payload,
-                files={"video": (video_path.name, fh, "video/mp4")},
-            )
+        try:
+            with video_path.open("rb") as fh:
+                return self._post(
+                    "sendVideo",
+                    data=payload,
+                    files={"video": (video_path.name, fh, "video/mp4")},
+                )
+        except Exception:
+            if not parse_mode:
+                raise
+            payload.pop("parse_mode", None)
+            payload["caption"] = re.sub(r"<[^>]+>", "", caption)[:1024]
+            with video_path.open("rb") as fh:
+                return self._post(
+                    "sendVideo",
+                    data=payload,
+                    files={"video": (video_path.name, fh, "video/mp4")},
+                )
 
     def send_photo(self, chat_id: str | int, photo_path: Path, caption: str = "") -> Dict[str, Any]:
         with photo_path.open("rb") as fh:
@@ -379,6 +818,7 @@ def send_report_to_telegram(
     pending_file: Path = DEFAULT_PENDING_FILE,
     min_likes: int = 40,
     min_replies: int = 8,
+    channel_target: str = "",
 ) -> Dict[str, Any]:
     """Send a Trend Research report and inline action buttons to a Telegram chat."""
     client = TelegramBotClient(bot_token)
@@ -393,19 +833,27 @@ def send_report_to_telegram(
         return report
 
     hot_terms = report.get("hot_terms") or []
+    ch_info = CHANNEL_PRESETS.get(channel_target)
+    header = (
+        f"🤖 <b>Trend Agent • {html.escape(ch_info['label'])} • {topic_label}</b>"
+        if ch_info
+        else f"🤖 <b>Trend Agent • {topic_label}</b>"
+    )
     summary_lines = [
-        f"🤖 <b>Trend Agent • {topic_label}</b>",
+        header,
         f"Đã quét {report.get('total_scanned', 0)} bài Việt Nam, chọn <b>{len(items)} bài hay nhất</b>:",
     ]
     if hot_terms:
         summary_lines.append("🏷️ Từ khoá nổi: " + ", ".join(html.escape(t) for t in hot_terms[:6]))
-    summary_lines.append("👇 Bấm <b>🎬 Tạo Video</b> dưới bài bạn thích để dựng &amp; nhận file + caption TikTok:")
+    summary_lines.append(
+        "👇 Bấm <b>🎬 Tạo Video</b> dưới bài bạn thích để dựng &amp; nhận video + bộ copy TikTok / YouTube + Bình luận ghim:"
+    )
     client.send_message(chat_id, "\n".join(summary_lines))
 
     pending = _load_json_dict(pending_file)
     for idx, item in enumerate(items, 1):
         pid = str(item["post_id"])
-        pending[pid] = {**item, "topic": topic}
+        pending[pid] = {**item, "topic": topic, "channel_target": channel_target}
         keyboard = {
             "inline_keyboard": [
                 [
@@ -479,7 +927,12 @@ def parse_telegram_trend_query(
     default_topic: str = "all",
 ) -> tuple[str, Optional[List[str]]]:
     """Parse '/trend <topic_or_keywords>' into `(topic_key, exclusive_custom_keywords)`."""
-    arg = re.sub(r"^/(?:trend|quet)(?:@\S+)?", "", (raw_text or "").strip(), flags=re.IGNORECASE).strip()
+    arg = re.sub(
+        r"^/(?:trend|quet|tiktok|tt|ytb|youtube|shorts)(?:@\S+)?",
+        "",
+        (raw_text or "").strip(),
+        flags=re.IGNORECASE,
+    ).strip()
     if not arg:
         return (default_topic if default_topic in TREND_TOPICS else "all"), None
     compact = re.sub(r"[\s_\-]+", "", arg.lower())
@@ -488,7 +941,221 @@ def parse_telegram_trend_query(
     if arg.lower() in _TG_TOPIC_ALIASES:
         return _TG_TOPIC_ALIASES[arg.lower()], None
     kws = [part.strip() for part in arg.split(",") if part.strip()]
-    return "all", (kws or [arg])
+    return (default_topic if default_topic in TREND_TOPICS else "all"), (kws or [arg])
+
+
+def parse_channel_command(raw_text: str) -> tuple[str, str, Optional[List[str]]]:
+    """Parse `/tiktok [topic_or_kw]` or `/ytb [topic_or_kw]` into `(channel_target, topic, custom_kws)`."""
+    stripped = (raw_text or "").strip()
+    cmd = stripped.split(maxsplit=1)[0].split("@", 1)[0].lower()
+    if cmd in ("/tiktok", "/tt"):
+        topic, kws = parse_telegram_trend_query(stripped, default_topic="affiliate")
+        return "tiktok", topic, kws
+    if cmd in ("/ytb", "/youtube", "/shorts"):
+        topic, kws = parse_telegram_trend_query(stripped, default_topic="tam_su")
+        return "youtube", topic, kws
+    return "", *parse_telegram_trend_query(stripped, default_topic="all")
+
+
+def run_daily_channel_autobuild(
+    bot_token: str,
+    chat_ids: List[str] | str,
+    per_channel: int = 1,
+    config_path: Path = DEFAULT_AUTO_CONFIG_PATH,
+    pending_file: Path = DEFAULT_PENDING_FILE,
+    trends_file: Path = DEFAULT_TRENDS_FILE,
+    done_file: Path = DEFAULT_DONE_FILE,
+    headless: bool = True,
+    send_backup_cards: bool = True,
+) -> Dict[str, Any]:
+    """Scan top Trends for TikTok & YouTube Shorts, auto-render videos, and send with copy kits."""
+    targets = [chat_ids] if isinstance(chat_ids, str) else [str(c).strip() for c in chat_ids if str(c).strip()]
+    if not targets:
+        raise ValueError("Chưa có Chat ID Telegram để gửi video.")
+
+    client = TelegramBotClient(bot_token)
+    cfg = _load_json_dict(config_path)
+    blocked_words = [str(w).strip() for w in cfg.get("blocked_words", []) if str(w).strip()]
+    min_likes = int(cfg.get("min_likes", 40))
+    min_replies = int(cfg.get("min_replies", 8))
+    use_feed = bool(cfg.get("feed", False))
+    vietnamese_only = bool(cfg.get("vietnamese_only", True))
+    per_ch = max(1, min(3, int(per_channel or 1)))
+
+    # Rotate YouTube topic daily so each day gets a fresh theme automatically
+    yt_rotation = ("tam_su", "cong_so", "tai_chinh", "tinh_yeu")
+    day_idx = datetime.now().timetuple().tm_yday
+    yt_ordered = [yt_rotation[(day_idx + i) % len(yt_rotation)] for i in range(len(yt_rotation))]
+    channel_plans = [
+        {
+            "channel": "tiktok",
+            "topics": ["affiliate", "gen_z"],
+            "bg_pool": CHANNEL_PRESETS["tiktok"]["bg_presets_pool"],
+        },
+        {
+            "channel": "youtube",
+            "topics": yt_ordered,
+            "bg_pool": CHANNEL_PRESETS["youtube"]["bg_presets_pool"],
+        },
+    ]
+
+    for cid in targets:
+        try:
+            client.send_message(
+                cid,
+                f"⚡ <b>Bắt đầu Tự Dựng Sẵn 2 Kênh</b> ({per_ch} TikTok + {per_ch} YouTube Shorts)…\n"
+                "• 📱 TikTok: quét Săn đồ / Gen Z (xoay vòng đa nền: Cafe, Tô màu, Trái cây, Nấu ăn, Anime)\n"
+                f"• ▶️ YouTube Shorts: quét <code>{yt_ordered[0]}</code> (xoay vòng Anime đa cảnh / Cafe chill)\n"
+                "⏳ Xong video nào Bot gửi ngay video + Bộ Copy + Bình luận ghim về đây!",
+            )
+        except Exception:
+            pass
+
+    seen_ids: set[str] = set()
+    built_summary: List[Dict[str, Any]] = []
+    backup_cards: List[tuple[str, str, Dict[str, Any]]] = []
+    pending = _load_json_dict(pending_file)
+
+    for plan in channel_plans:
+        ch = plan["channel"]
+        bg_pool = plan["bg_pool"]
+        chosen: List[tuple[str, Dict[str, Any]]] = []
+
+        for topic_try in plan["topics"]:
+            if len(chosen) >= per_ch + (2 if send_backup_cards else 0):
+                break
+            try:
+                report = research_threads_trends(
+                    topic=topic_try,
+                    use_feed=use_feed,
+                    limit=max(4, per_ch + 3),
+                    min_likes=min_likes,
+                    min_replies=min_replies,
+                    blocked_words=blocked_words,
+                    vietnamese_only=vietnamese_only,
+                    done_file=done_file,
+                    trends_file=trends_file,
+                    headless=headless,
+                    storage_state="threads_auth.json",
+                )
+            except Exception as exc:
+                print_substep(f"⚠️ Lỗi quét {ch}/{topic_try}: {exc}", style="yellow")
+                continue
+
+            for item in report.get("items") or []:
+                pid = str(item.get("post_id") or "")
+                if not pid or pid in seen_ids:
+                    continue
+                seen_ids.add(pid)
+                chosen.append((topic_try, item))
+
+        to_render = chosen[:per_ch]
+        extras = chosen[per_ch : per_ch + 2] if send_backup_cards else []
+        for ex_topic, ex_item in extras:
+            backup_cards.append((ch, ex_topic, ex_item))
+
+        if not to_render:
+            for cid in targets:
+                try:
+                    client.send_message(
+                        cid,
+                        f"⚠️ Kênh <b>{html.escape(CHANNEL_PRESETS[ch]['label'])}</b> chưa tìm thấy bài mới đạt ngưỡng ({min_likes} tim / {min_replies} cmt).",
+                    )
+                except Exception:
+                    pass
+            continue
+
+        for item_topic, item in to_render:
+            author_tag = item.get("author") or item.get("post_id") or "threads"
+            bg_preset = pick_rotating_bg_preset(ch, pool=bg_pool)
+            print_step(f"[Auto-Channels • {ch.upper()} • {bg_preset}] Dựng video @{author_tag}: {item['url']}")
+            try:
+                threads_obj, mp4_path = render_video_from_config(
+                    item["url"],
+                    config_path=config_path,
+                    done_file=done_file,
+                    headless=headless,
+                    topic=item_topic,
+                    bg_video_preset_override=bg_preset,
+                )
+                yt_res = _maybe_upload_video_to_youtube(
+                    mp4_path=mp4_path,
+                    title=threads_obj.get("thread_title") or item.get("text", ""),
+                    topic=item_topic,
+                    author=threads_obj.get("thread_author") or author_tag,
+                    top_comments=item.get("top_comments"),
+                    affiliate_research=item.get("affiliate_research"),
+                    explicit_channel=ch,
+                    cfg=cfg,
+                )
+                for cid in targets:
+                    _deliver_rendered_video_to_telegram(
+                        client=client,
+                        chat_id=cid,
+                        mp4_path=mp4_path,
+                        title=threads_obj.get("thread_title") or item.get("text", ""),
+                        topic=item_topic,
+                        author=threads_obj.get("thread_author") or author_tag,
+                        top_comments=item.get("top_comments"),
+                        threads_comments=threads_obj.get("comments", []),
+                        affiliate_research=item.get("affiliate_research"),
+                        explicit_channel=ch,
+                        yt_upload_result=yt_res,
+                    )
+                built_summary.append({"channel": ch, "topic": item_topic, "file": mp4_path.name})
+            except Exception as exc:
+                print_substep(f"❌ Lỗi auto-render @{author_tag} ({ch}): {exc}", style="red")
+                for cid in targets:
+                    try:
+                        client.send_message(cid, f"❌ Lỗi dựng video {ch.upper()} @{html.escape(str(author_tag))}: {exc}")
+                    except Exception:
+                        pass
+
+    # Send backup text cards with inline Make Video buttons in case user wants extras
+    if backup_cards:
+        for cid in targets:
+            try:
+                client.send_message(
+                    cid,
+                    "📌 <b>Bài dự phòng tìm thêm được</b> (nếu muốn dựng thêm bài nào thì bấm 🎬 bên dưới):",
+                )
+            except Exception:
+                pass
+        for idx, (ch, ex_topic, ex_item) in enumerate(backup_cards, 1):
+            pid = str(ex_item["post_id"])
+            pending[pid] = {**ex_item, "topic": ex_topic, "channel_target": ch}
+            kb = {
+                "inline_keyboard": [
+                    [
+                        {"text": f"🎬 Tạo cho {CHANNEL_PRESETS[ch]['label'].split()[1]}", "callback_data": f"make:{pid}"[:64]},
+                        {"text": "⏭️ Bỏ qua", "callback_data": f"skip:{pid}"[:64]},
+                    ],
+                    [{"text": "🔗 Mở bài trên Threads", "url": ex_item["url"]}],
+                ]
+            }
+            for cid in targets:
+                try:
+                    client.send_message(cid, format_trend_telegram_message(ex_item, idx), reply_markup=kb)
+                except Exception:
+                    pass
+        _save_json_dict(pending_file, pending)
+
+    for cid in targets:
+        try:
+            yt_built = [b for b in built_summary if b["channel"] == "youtube"]
+            tt_built = [b for b in built_summary if b["channel"] == "tiktok"]
+            summary_msg = (
+                f"✅ <b>Hoàn tất Tự Dựng 2 Kênh!</b>\n"
+                f"• 📱 TikTok: <b>{len(tt_built)}</b> video\n"
+                f"• ▶️ YouTube Shorts: <b>{len(yt_built)}</b> video\n\n"
+                "💡 <b>Nhắc Cách A:</b> File YouTube bạn gom 3–7 ngày up 1 lần vào YouTube Studio rồi chọn <b>Lên lịch 20:00 mỗi ngày</b> (an toàn 0% rủi ro); "
+                "file TikTok copy caption &amp; gắn giỏ hàng đăng trực tiếp trên điện thoại!"
+            )
+            client.send_message(cid, summary_msg)
+        except Exception:
+            pass
+
+    return {"built": built_summary, "backup_count": len(backup_cards)}
 
 
 def push_trends_to_telegram(
@@ -503,6 +1170,7 @@ def push_trends_to_telegram(
     trends_file: Path = DEFAULT_TRENDS_FILE,
     done_file: Path = DEFAULT_DONE_FILE,
     headless: bool = True,
+    channel_target: str = "",
 ) -> Dict[str, Any]:
     """Run Trend Research Agent and send each candidate card with inline actions to Telegram."""
     cfg = _load_json_dict(config_path)
@@ -535,6 +1203,7 @@ def push_trends_to_telegram(
         pending_file=pending_file,
         min_likes=min_likes,
         min_replies=min_replies,
+        channel_target=channel_target,
     )
 
 
@@ -544,6 +1213,7 @@ def render_video_from_config(
     done_file: Path = DEFAULT_DONE_FILE,
     headless: bool = True,
     topic: str = "",
+    bg_video_preset_override: str = "",
 ) -> tuple[Dict[str, Any], Path]:
     """Render a Threads video using shared settings in threads_auto.json."""
     cfg = _load_json_dict(config_path)
@@ -579,14 +1249,19 @@ def render_video_from_config(
         ai_spellcheck_model=str(cfg.get("ai_spellcheck_model", "")).strip() or None,
         topic_hint=topic,
         director_prompt=str(cfg.get("director_prompt", "") or ""),
+        outro_text=str(cfg.get("outro_text", "") or ""),
+        card_theme=str(cfg.get("card_theme", "light")),
     )
 
+    bg_preset = bg_video_preset_override or str(cfg.get("bg_video_preset", ""))
+    bg_video_override = None if bg_video_preset_override else (cfg.get("bg_video") or None)
+    bg_director_prompt = "" if bg_video_preset_override else str(cfg.get("director_prompt", "") or "")
     bg_video_path = resolve_background_video(
-        cfg.get("bg_video") or None,
-        preset=str(cfg.get("bg_video_preset", "")),
+        bg_video_override,
+        preset=bg_preset,
         threads_obj=threads_obj,
         topic_hint=topic,
-        director_prompt=str(cfg.get("director_prompt", "") or ""),
+        director_prompt=bg_director_prompt,
     )
     bg_audio_preset = cfg["bg_audio_preset"] if "bg_audio_preset" in cfg else "auto"
     bg_audio_path = resolve_background_audio(
@@ -756,6 +1431,97 @@ def run_telegram_bot_loop(
             _update_bot_state(active_job=None, bot_heartbeat=0)
 
 
+def _maybe_upload_video_to_youtube(
+    mp4_path: Path,
+    title: str,
+    topic: str,
+    author: str,
+    top_comments: Optional[List[Dict[str, Any]]],
+    affiliate_research: Optional[Dict[str, Any]],
+    explicit_channel: str,
+    cfg: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Auto-upload rendered YouTube Shorts video via YouTube Data API v3 when enabled."""
+    if explicit_channel == "tiktok" or not bool(cfg.get("youtube_auto_upload", False)):
+        return None
+    if not has_youtube_auth():
+        return {"error": "Chưa kết nối Google OAuth (vào Web GUI → Kết nối YouTube)."}
+    kit = build_social_post_kit(
+        title=title,
+        topic=topic,
+        author=author,
+        top_comments=top_comments,
+        affiliate_research=affiliate_research,
+        explicit_channel=explicit_channel,
+    )
+    try:
+        return upload_video_to_youtube(
+            mp4_path=mp4_path,
+            title=kit["youtube_title"],
+            description=kit["youtube_description"],
+            tags=kit["hashtags"],
+            privacy_mode=str(cfg.get("youtube_privacy_mode", "schedule") or "schedule"),
+            schedule_hhmm=str(cfg.get("youtube_schedule_time", "20:00") or "20:00"),
+            cfg=cfg,
+        )
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
+def _deliver_rendered_video_to_telegram(
+    client: TelegramBotClient,
+    chat_id: str,
+    mp4_path: Path,
+    title: str,
+    topic: str,
+    author: str,
+    top_comments: Optional[List[Dict[str, Any]]],
+    threads_comments: Optional[List[Dict[str, Any]]] = None,
+    affiliate_research: Optional[Dict[str, Any]] = None,
+    explicit_channel: str = "",
+    yt_upload_result: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Send rendered video, 1-tap copy social post kit (YT/TikTok + pinned comment), and thumbnail."""
+    caption = build_tiktok_caption(
+        title=title,
+        topic=topic,
+        author=author,
+        top_comments=top_comments,
+        affiliate_research=affiliate_research,
+        explicit_channel=explicit_channel,
+    )
+    client.send_video(chat_id, mp4_path, caption=caption)
+
+    kit_msg = build_telegram_post_kit_message(
+        title=title,
+        topic=topic,
+        author=author,
+        top_comments=top_comments,
+        affiliate_research=affiliate_research,
+        explicit_channel=explicit_channel,
+        yt_upload_result=yt_upload_result,
+    )
+    kit_markup = None
+    if not (isinstance(yt_upload_result, dict) and yt_upload_result.get("video_id")) and len(f"ytup:{mp4_path.stem}") <= 64:
+        kit_markup = {
+            "inline_keyboard": [
+                [{"text": "📤 Đẩy lên YouTube Studio", "callback_data": f"ytup:{mp4_path.stem}"}]
+            ]
+        }
+    client.send_message(chat_id, kit_msg, reply_markup=kit_markup)
+
+    thumb_path = mp4_path.with_name(f"{mp4_path.stem}_thumb.jpg")
+    if thumb_path.is_file():
+        aff_info = affiliate_research or research_affiliate_products(
+            title,
+            threads_comments or [],
+        )
+        thumb_cap = "🖼️ Ảnh bìa (Thumbnail 9:16) đã nhúng sẵn 0.1s đầu của video"
+        if isinstance(aff_info, dict) and aff_info.get("primary_keyword"):
+            thumb_cap += f"\n🛒 Từ khoá tìm giỏ TikTok Shop: <code>{html.escape(str(aff_info['primary_keyword']))}</code>"
+        client.send_photo(chat_id, thumb_path, caption=thumb_cap)
+
+
 def _run_telegram_poll_loop(
     client: TelegramBotClient,
     config_path: Path,
@@ -777,57 +1543,85 @@ def _run_telegram_poll_loop(
         subs = [str(s).strip() for s in state.get("subscribers", []) if str(s).strip()]
         daily_recipients = sorted({*( [chat_id] if chat_id else [] ), *(subs if is_public else [])})
 
-        # Check daily scheduled trend push
+        # Check daily scheduled push / auto-build
         if daily_recipients and _should_run_daily_schedule(cfg, state):
-            print_substep(f"Đến giờ hẹn quét Trend hằng ngày → đang gửi tới {len(daily_recipients)} người...")
-            update_state(active_job={"type": "daily", "label": "Quét Trend hằng ngày", "started_at": int(time.time())})
-            try:
-                topic = str(cfg.get("telegram_topic", "all"))
-                limit = int(cfg.get("telegram_limit", 5))
-                blocked_words = [str(w).strip() for w in cfg.get("blocked_words", []) if str(w).strip()]
-                custom_kws = [str(k).strip() for k in cfg.get("telegram_keywords", []) if str(k).strip()] or None
-                min_likes = int(cfg.get("min_likes", 40))
-                min_replies = int(cfg.get("min_replies", 8))
-                report = research_threads_trends(
-                    topic=topic,
-                    custom_keywords=custom_kws,
-                    use_feed=bool(cfg.get("feed", False)),
-                    limit=max(1, limit),
-                    min_likes=min_likes,
-                    min_replies=min_replies,
-                    blocked_words=blocked_words,
-                    vietnamese_only=bool(cfg.get("vietnamese_only", True)),
-                    done_file=DEFAULT_DONE_FILE,
-                    trends_file=DEFAULT_TRENDS_FILE,
-                    headless=headless,
-                    storage_state="threads_auth.json",
-                )
-                bot_token = str(cfg.get("telegram_bot_token", "")).strip()
-                for target_cid in daily_recipients:
-                    try:
-                        send_report_to_telegram(
-                            bot_token=bot_token,
-                            chat_id=target_cid,
-                            report=report,
-                            pending_file=pending_file,
-                            min_likes=min_likes,
-                            min_replies=min_replies,
-                        )
-                    except Exception as sub_exc:
-                        print_substep(f"Không gửi được cho {target_cid}: {sub_exc}", style="yellow")
-            except Exception as exc:
-                print_substep(f"Lỗi quét lịch hằng ngày: {exc}", style="red")
-                if chat_id:
-                    try:
-                        client.send_message(chat_id, f"⚠️ Lỗi khi chạy Trend Agent hằng ngày: {exc}")
-                    except Exception:
-                        pass
-            finally:
-                update_state(
-                    last_scheduled_date=datetime.now().strftime("%Y-%m-%d"),
-                    active_job=None,
-                    last_finished_at=int(time.time()),
-                )
+            sched_mode = str(cfg.get("telegram_schedule_mode", "auto_render") or "auto_render")
+            bot_token = str(cfg.get("telegram_bot_token", "")).strip()
+            if sched_mode == "auto_render":
+                per_ch = max(1, min(3, int(cfg.get("telegram_daily_per_channel", 1) or 1)))
+                print_substep(f"Đến giờ hẹn → Tự dựng sẵn {per_ch} TikTok + {per_ch} YouTube cho {len(daily_recipients)} người...")
+                update_state(active_job={"type": "daily_auto", "label": f"Tự dựng {per_ch} TT + {per_ch} YTB", "started_at": int(time.time())})
+                try:
+                    run_daily_channel_autobuild(
+                        bot_token=bot_token,
+                        chat_ids=daily_recipients,
+                        per_channel=per_ch,
+                        config_path=config_path,
+                        pending_file=pending_file,
+                        headless=headless,
+                    )
+                except Exception as exc:
+                    print_substep(f"Lỗi tự dựng hằng ngày: {exc}", style="red")
+                    if chat_id:
+                        try:
+                            client.send_message(chat_id, f"⚠️ Lỗi tự dựng hằng ngày: {exc}")
+                        except Exception:
+                            pass
+                finally:
+                    update_state(
+                        last_scheduled_date=datetime.now().strftime("%Y-%m-%d"),
+                        active_job=None,
+                        last_finished_at=int(time.time()),
+                    )
+            else:
+                print_substep(f"Đến giờ hẹn quét Trend hằng ngày → đang gửi tới {len(daily_recipients)} người...")
+                update_state(active_job={"type": "daily", "label": "Quét Trend hằng ngày", "started_at": int(time.time())})
+                try:
+                    topic = str(cfg.get("telegram_topic", "all"))
+                    limit = int(cfg.get("telegram_limit", 5))
+                    blocked_words = [str(w).strip() for w in cfg.get("blocked_words", []) if str(w).strip()]
+                    custom_kws = [str(k).strip() for k in cfg.get("telegram_keywords", []) if str(k).strip()] or None
+                    min_likes = int(cfg.get("min_likes", 40))
+                    min_replies = int(cfg.get("min_replies", 8))
+                    report = research_threads_trends(
+                        topic=topic,
+                        custom_keywords=custom_kws,
+                        use_feed=bool(cfg.get("feed", False)),
+                        limit=max(1, limit),
+                        min_likes=min_likes,
+                        min_replies=min_replies,
+                        blocked_words=blocked_words,
+                        vietnamese_only=bool(cfg.get("vietnamese_only", True)),
+                        done_file=DEFAULT_DONE_FILE,
+                        trends_file=DEFAULT_TRENDS_FILE,
+                        headless=headless,
+                        storage_state="threads_auth.json",
+                    )
+                    for target_cid in daily_recipients:
+                        try:
+                            send_report_to_telegram(
+                                bot_token=bot_token,
+                                chat_id=target_cid,
+                                report=report,
+                                pending_file=pending_file,
+                                min_likes=min_likes,
+                                min_replies=min_replies,
+                            )
+                        except Exception as sub_exc:
+                            print_substep(f"Không gửi được cho {target_cid}: {sub_exc}", style="yellow")
+                except Exception as exc:
+                    print_substep(f"Lỗi quét lịch hằng ngày: {exc}", style="red")
+                    if chat_id:
+                        try:
+                            client.send_message(chat_id, f"⚠️ Lỗi khi chạy Trend Agent hằng ngày: {exc}")
+                        except Exception:
+                            pass
+                finally:
+                    update_state(
+                        last_scheduled_date=datetime.now().strftime("%Y-%m-%d"),
+                        active_job=None,
+                        last_finished_at=int(time.time()),
+                    )
 
         try:
             updates = client.get_updates(offset=offset, long_poll_timeout=20)
@@ -889,6 +1683,12 @@ def _run_telegram_poll_loop(
                         sender_chat_id,
                         "✅ Đã đăng nhập &amp; kết nối Bot thành công!\n"
                         f"• Chat ID của bạn: <code>{sender_chat_id}</code>\n"
+                        "• Tự động dựng sẵn cả 2 kênh:\n"
+                        "  <code>/auto</code> — Tự quét &amp; dựng sẵn 1 TikTok + 1 YouTube Shorts gửi về đây\n"
+                        "  <code>/auto 2</code> — Dựng sẵn 2 TikTok + 2 YouTube Shorts\n"
+                        "• Chia theo kênh riêng (duyệt bài):\n"
+                        "  <code>/tiktok</code> — Quét chủ đề chuẩn TikTok (@tiemnhameo.rcm)\n"
+                        "  <code>/ytb</code> — Quét tâm sự/công sở/tài chính chuẩn YouTube Shorts (@nhameochill)\n"
                         "• Lệnh nhanh theo chủ đề:\n"
                         "  <code>/trend</code> — Quét chủ đề mặc định\n"
                         "  <code>/trend tinhyeu</code> — Tình yêu &amp; First Date\n"
@@ -899,23 +1699,48 @@ def _run_telegram_poll_loop(
                         "  <code>/trend gocnhin</code> — Góc nhìn &amp; Tranh luận\n"
                         "  <code>/trend affiliate</code> — 🛒 Săn Đồ / Xin Link Affiliate\n"
                         "  <code>/trend từ khoá bất kỳ</code> — Tìm theo từ khoá riêng\n"
-                        "• Hoặc dán trực tiếp link Threads để dựng video + nhận caption TikTok!",
+                        "• <code>/sanbg mô tả [số clip]</code> — Săn thêm video nền sạch (vd: <code>/sanbg pha matcha 5</code>)\n"
+                        "• Hoặc dán trực tiếp link Threads để dựng video + nhận bộ copy TikTok/YouTube + Bình luận ghim!",
                     )
-                elif text.startswith("/trend") or text.startswith("/quet"):
-                    req_topic, req_kws = parse_telegram_trend_query(
-                        text,
-                        default_topic=str(cfg.get("telegram_topic", "all")),
-                    )
+                elif text.startswith("/auto"):
+                    parts = text.split(maxsplit=1)
+                    per_ch = int(cfg.get("telegram_daily_per_channel", 1) or 1)
+                    if len(parts) > 1 and parts[1].strip().isdigit():
+                        per_ch = max(1, min(3, int(parts[1].strip())))
+                    print_step(f"[Telegram] Chạy /auto dựng sẵn {per_ch} TikTok + {per_ch} YouTube cho {sender_chat_id}...")
+                    update_state(active_job={"type": "auto_channels", "label": f"Tự dựng {per_ch} TT + {per_ch} YTB", "started_at": int(time.time())})
+                    try:
+                        run_daily_channel_autobuild(
+                            bot_token=str(cfg.get("telegram_bot_token", "")).strip(),
+                            chat_ids=[sender_chat_id],
+                            per_channel=per_ch,
+                            config_path=config_path,
+                            pending_file=pending_file,
+                            headless=headless,
+                        )
+                    except Exception as exc:
+                        print_substep(f"❌ Lỗi /auto: {exc}", style="red")
+                        client.send_message(sender_chat_id, f"❌ Lỗi tự dựng video: {exc}")
+                    finally:
+                        update_state(active_job=None, last_finished_at=int(time.time()))
+                elif text.startswith(("/trend", "/quet", "/tiktok", "/tt", "/ytb", "/youtube", "/shorts")):
+                    ch_target, req_topic, req_kws = parse_channel_command(text)
+                    if not ch_target:
+                        req_topic, req_kws = parse_telegram_trend_query(
+                            text,
+                            default_topic=str(cfg.get("telegram_topic", "all")),
+                        )
                     label_desc = (
                         f"từ khoá: {', '.join(req_kws)}"
                         if req_kws
                         else TREND_TOPICS.get(req_topic, TREND_TOPICS["all"])["label"]
                     )
+                    ch_prefix = f"[{CHANNEL_PRESETS[ch_target]['label']}] " if ch_target in CHANNEL_PRESETS else ""
                     client.send_message(
                         sender_chat_id,
-                        f"🔎 Đang chạy Trend Agent quét [{html.escape(label_desc)}], đợi chút nhé...",
+                        f"🔎 Đang chạy Trend Agent {html.escape(ch_prefix)}quét [{html.escape(label_desc)}], đợi chút nhé...",
                     )
-                    print_step(f"[Telegram] Đang quét Trend [{label_desc}] theo lệnh của {sender_chat_id}...")
+                    print_step(f"[Telegram] Đang quét Trend {ch_prefix}[{label_desc}] theo lệnh của {sender_chat_id}...")
                     update_state(active_job={"type": "research", "label": f"Quét Trend ({label_desc})", "started_at": int(time.time())})
                     try:
                         push_trends_to_telegram(
@@ -928,12 +1753,56 @@ def _run_telegram_poll_loop(
                             config_path=config_path,
                             pending_file=pending_file,
                             headless=headless,
+                            channel_target=ch_target,
                         )
                     except Exception as exc:
                         print_substep(f"❌ Quét trend lỗi: {exc}", style="red")
                         client.send_message(sender_chat_id, f"❌ Quét trend lỗi: {exc}")
                     finally:
                         update_state(active_job=None, last_finished_at=int(time.time()))
+                elif text.startswith("/sanbg"):
+                    raw_parts = text.split(maxsplit=1)
+                    arg_str = raw_parts[1].strip() if len(raw_parts) > 1 else ""
+                    hunt_count = 3
+                    hunt_query = str(cfg.get("bg_video_preset", "") or "auto-cafe")
+                    if arg_str:
+                        tokens = arg_str.split()
+                        if tokens and tokens[-1].isdigit():
+                            hunt_count = max(1, min(10, int(tokens[-1])))
+                            rest = " ".join(tokens[:-1]).strip()
+                            if rest:
+                                hunt_query = rest
+                        else:
+                            hunt_query = arg_str
+                    client.send_message(
+                        sender_chat_id,
+                        f"🕵️ Đang cho Agent săn {hunt_count} clip nền sạch cho: <code>{html.escape(hunt_query)}</code>...",
+                    )
+                    print_step(f"[Telegram] Săn {hunt_count} clip nền ({hunt_query})...")
+                    try:
+                        hunt_res = hunt_background_videos(
+                            style_or_prompt=hunt_query,
+                            count=hunt_count,
+                            pexels_api_key=str(cfg.get("pexels_api_key", "") or "").strip(),
+                            pixabay_api_key=str(cfg.get("pixabay_api_key", "") or "").strip(),
+                            portrait_only=bool(cfg.get("bg_hunt_portrait_only", False)),
+                        )
+                        names = hunt_res.get("names") or []
+                        if names:
+                            lines_msg = [
+                                f"✅ Đã săn thêm <b>{len(names)}</b> clip sạch vào <code>assets/backgrounds/video/</code>:",
+                                *[f"• <code>{html.escape(n)}</code>" for n in names],
+                            ]
+                            if hunt_res.get("rejected"):
+                                lines_msg.append(f"⚠️ Đã lọc bỏ {len(hunt_res['rejected'])} clip lỗi/viền đen.")
+                            client.send_message(sender_chat_id, "\n".join(lines_msg))
+                        else:
+                            client.send_message(
+                                sender_chat_id,
+                                "❌ Không tìm thấy clip sạch phù hợp. Thử đổi mô tả khác (vd: <code>/sanbg pha matcha 5</code>) nhé!",
+                            )
+                    except Exception as exc:
+                        client.send_message(sender_chat_id, f"❌ Săn clip nền lỗi: {exc}")
                 elif "threads.com/" in text or "threads.net/" in text:
                     match = re.search(r"https?://\S+", text)
                     if match:
@@ -947,23 +1816,27 @@ def _run_telegram_poll_loop(
                                 if render_fn
                                 else render_video_from_config(url, config_path=config_path, headless=headless)
                             )
-                            caption = build_tiktok_caption(
-                                threads_obj.get("thread_title", ""),
+                            yt_res = _maybe_upload_video_to_youtube(
+                                mp4_path=mp4_path,
+                                title=threads_obj.get("thread_title", ""),
                                 topic=str(cfg.get("telegram_topic", "all")),
                                 author=threads_obj.get("thread_author", ""),
                                 top_comments=[{"text": c.get("comment_body", "")} for c in threads_obj.get("comments", [])],
+                                affiliate_research=None,
+                                explicit_channel="",
+                                cfg=cfg,
                             )
-                            client.send_video(sender_chat_id, mp4_path, caption=caption)
-                            thumb_path = mp4_path.with_name(f"{mp4_path.stem}_thumb.jpg")
-                            if thumb_path.is_file():
-                                aff_info = research_affiliate_products(
-                                    threads_obj.get("thread_title", ""),
-                                    threads_obj.get("comments", []),
-                                )
-                                thumb_cap = "🖼️ Ảnh bìa (Thumbnail 9:16) gợi ý khi đăng TikTok"
-                                if aff_info.get("has_product"):
-                                    thumb_cap += f"\n🛒 Từ khoá tìm giỏ TikTok Shop: <code>{html.escape(aff_info['primary_keyword'])}</code>"
-                                client.send_photo(sender_chat_id, thumb_path, caption=thumb_cap)
+                            _deliver_rendered_video_to_telegram(
+                                client=client,
+                                chat_id=sender_chat_id,
+                                mp4_path=mp4_path,
+                                title=threads_obj.get("thread_title", ""),
+                                topic=str(cfg.get("telegram_topic", "all")),
+                                author=threads_obj.get("thread_author", ""),
+                                top_comments=[{"text": c.get("comment_body", "")} for c in threads_obj.get("comments", [])],
+                                threads_comments=threads_obj.get("comments", []),
+                                yt_upload_result=yt_res,
+                            )
                             print_substep(f"✅ Đã dựng & gửi video qua Telegram: {mp4_path.name}", style="bold green")
                         except Exception as exc:
                             print_substep(f"❌ Tạo video lỗi: {exc}", style="red")
@@ -1010,6 +1883,58 @@ def _run_telegram_poll_loop(
                             pass
                     continue
 
+                if cb_data.startswith("ytup:"):
+                    stem = cb_data.split(":", 1)[1].strip()
+                    mp4_path = Path("results/threads") / f"{stem}.mp4"
+                    if not mp4_path.is_file():
+                        client.answer_callback_query(cb_id, "Không tìm thấy file video để upload.", show_alert=True)
+                        continue
+                    if not has_youtube_auth():
+                        client.answer_callback_query(
+                            cb_id,
+                            "Chưa kết nối Google OAuth! Vào Web GUI → Kết nối YouTube trước nhé.",
+                            show_alert=True,
+                        )
+                        continue
+                    client.answer_callback_query(cb_id, f"⏳ Đang upload {mp4_path.name} lên YouTube Studio...")
+                    data_file = Path("assets/temp") / stem / "threads_data.json"
+                    tdata = _load_json_dict(data_file)
+                    title_raw = str(tdata.get("thread_title") or stem)
+                    cmts_raw = [{"text": str(c.get("comment_body") or "")} for c in (tdata.get("comments") or []) if isinstance(c, dict)]
+                    kit = build_social_post_kit(title=title_raw, top_comments=cmts_raw)
+                    try:
+                        yt_res = upload_video_to_youtube(
+                            mp4_path=mp4_path,
+                            title=kit["youtube_title"],
+                            description=kit["youtube_description"],
+                            tags=kit["hashtags"],
+                            privacy_mode=str(cfg.get("youtube_privacy_mode", "schedule") or "schedule"),
+                            schedule_hhmm=str(cfg.get("youtube_schedule_time", "20:00") or "20:00"),
+                            cfg=cfg,
+                        )
+                        pub_info = yt_res.get("publish_at") or yt_res.get("privacy_status") or "private"
+                        msg_lines = [
+                            f"✅ <b>Đã upload {html.escape(mp4_path.name)} lên YouTube Studio!</b>",
+                            f"• Trạng thái / Lịch: <code>{html.escape(str(pub_info))}</code>",
+                        ]
+                        if yt_res.get("studio_url"):
+                            msg_lines.append(f"• <a href=\"{html.escape(str(yt_res['studio_url']))}\">Mở ngay trong YouTube Studio</a>")
+                        if yt_res.get("note"):
+                            msg_lines.append(f"<i>{html.escape(str(yt_res['note']))}</i>")
+                        client.send_message(cb_chat_id, "\n".join(msg_lines))
+                        if cb_msg_id and yt_res.get("studio_url"):
+                            try:
+                                client.edit_reply_markup(
+                                    cb_chat_id,
+                                    int(cb_msg_id),
+                                    {"inline_keyboard": [[{"text": "✅ Đã đẩy lên YouTube Studio", "url": str(yt_res["studio_url"])}]]},
+                                )
+                            except Exception:
+                                pass
+                    except Exception as exc:
+                        client.send_message(cb_chat_id, f"❌ Upload YouTube lỗi: {html.escape(str(exc))}")
+                    continue
+
                 if cb_data.startswith("make:"):
                     pid = cb_data.split(":", 1)[1].strip()
                     pending = _load_json_dict(pending_file)
@@ -1041,6 +1966,12 @@ def _run_telegram_poll_loop(
                         }
                     )
                     try:
+                        item_ch = str(item.get("channel_target") or "")
+                        bg_override = (
+                            pick_rotating_bg_preset(item_ch, pool=CHANNEL_PRESETS[item_ch]["bg_presets_pool"])
+                            if item_ch in CHANNEL_PRESETS
+                            else ""
+                        )
                         threads_obj, mp4_path = (
                             render_fn(item["url"])
                             if render_fn
@@ -1049,25 +1980,32 @@ def _run_telegram_poll_loop(
                                 config_path=config_path,
                                 headless=headless,
                                 topic=str(item.get("topic") or cfg.get("telegram_topic") or ""),
+                                bg_video_preset_override=bg_override,
                             )
                         )
-                        caption = build_tiktok_caption(
+                        yt_res = _maybe_upload_video_to_youtube(
+                            mp4_path=mp4_path,
                             title=threads_obj.get("thread_title") or item.get("text", ""),
                             topic=str(item.get("topic") or cfg.get("telegram_topic", "all")),
                             author=threads_obj.get("thread_author") or item.get("author", ""),
                             top_comments=item.get("top_comments"),
+                            affiliate_research=item.get("affiliate_research"),
+                            explicit_channel=item_ch,
+                            cfg=cfg,
                         )
-                        client.send_video(cb_chat_id, mp4_path, caption=caption)
-                        thumb_path = mp4_path.with_name(f"{mp4_path.stem}_thumb.jpg")
-                        if thumb_path.is_file():
-                            aff_info = item.get("affiliate_research") or research_affiliate_products(
-                                threads_obj.get("thread_title", ""),
-                                threads_obj.get("comments", []),
-                            )
-                            thumb_cap = "🖼️ Ảnh bìa (Thumbnail 9:16) gợi ý khi đăng TikTok"
-                            if isinstance(aff_info, dict) and aff_info.get("primary_keyword"):
-                                thumb_cap += f"\n🛒 Từ khoá tìm giỏ TikTok Shop: <code>{html.escape(str(aff_info['primary_keyword']))}</code>"
-                            client.send_photo(cb_chat_id, thumb_path, caption=thumb_cap)
+                        _deliver_rendered_video_to_telegram(
+                            client=client,
+                            chat_id=cb_chat_id,
+                            mp4_path=mp4_path,
+                            title=threads_obj.get("thread_title") or item.get("text", ""),
+                            topic=str(item.get("topic") or cfg.get("telegram_topic", "all")),
+                            author=threads_obj.get("thread_author") or item.get("author", ""),
+                            top_comments=item.get("top_comments"),
+                            threads_comments=threads_obj.get("comments", []),
+                            affiliate_research=item.get("affiliate_research"),
+                            explicit_channel=item_ch,
+                            yt_upload_result=yt_res,
+                        )
                         print_substep(f"✅ Đã dựng & gửi video @{author_tag} qua Telegram: {mp4_path.name}", style="bold green")
                         if cb_msg_id:
                             try:

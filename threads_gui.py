@@ -23,9 +23,16 @@ from threads.affiliate_agent import (
 from threads.bg_video_agent import hunt_background_videos
 from threads.music_agent import edit_background_music, research_track_for_plan
 from threads.scraper import has_valid_threads_session, import_threads_cookies
-from threads.telegram_bot import detect_telegram_chat_id, read_telegram_gui_status
+from threads.telegram_bot import build_social_post_kit, detect_telegram_chat_id, read_telegram_gui_status
 from threads.trend_agent import TREND_TOPICS, load_trends_report
 from threads.video_editor_agent import build_video_edit_plan
+from threads.youtube_uploader import (
+    DEFAULT_YT_UPLOADS_FILE,
+    authenticate_youtube_oauth,
+    get_youtube_auth_status,
+    save_youtube_client_secret,
+    upload_video_to_youtube,
+)
 from video_creation.threads_video import (
     AUDIO_EXTS,
     VIDEO_EXTS,
@@ -230,6 +237,10 @@ def _read_auto_config() -> Dict[str, Any]:
         "bg_audio_preset": "auto",
         "bg_volume": 0.28,
         "director_prompt": "",
+        "outro_text": "",
+        "pexels_api_key": "",
+        "pixabay_api_key": "",
+        "bg_hunt_portrait_only": False,
         "blocked_words": ["ib", "zalo", "tuyển ctv", "việc nhẹ lương cao"],
         "cdp_url": "",
         "telegram_bot_token": "",
@@ -238,8 +249,13 @@ def _read_auto_config() -> Dict[str, Any]:
         "telegram_public_mode": True,
         "telegram_auto_schedule": False,
         "telegram_schedule_time": "20:00",
+        "telegram_schedule_mode": "auto_render",
+        "telegram_daily_per_channel": 1,
         "telegram_topic": "all",
         "telegram_limit": 5,
+        "youtube_auto_upload": False,
+        "youtube_privacy_mode": "schedule",
+        "youtube_schedule_time": "20:00",
     }
     if not AUTO_CONFIG_PATH.exists():
         return defaults
@@ -249,8 +265,57 @@ def _read_auto_config() -> Dict[str, Any]:
     return defaults
 
 
+def _build_post_kit_for_video(video_path: Path, aff_report: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    data_file = ROOT_DIR / "assets" / "temp" / video_path.stem / "threads_data.json"
+    if not data_file.is_file():
+        return None
+    try:
+        tdata = json.loads(data_file.read_text(encoding="utf-8"))
+        if not isinstance(tdata, dict):
+            return None
+        title = str(tdata.get("thread_title") or "").strip()
+        if not title:
+            return None
+        raw_cmts = tdata.get("comments") if isinstance(tdata.get("comments"), list) else []
+        top_cmts = [{"text": str(c.get("comment_body") or "")} for c in raw_cmts[:5] if isinstance(c, dict)]
+        kit = build_social_post_kit(
+            title=title,
+            topic="all",
+            author=str(tdata.get("thread_author") or ""),
+            top_comments=top_cmts,
+            affiliate_research=aff_report,
+        )
+        return {
+            "recommended_channel": kit["recommended_channel"],
+            "recommended_label": kit["recommended_label"],
+            "recommended_reason": kit["recommended_reason"],
+            "youtube_title": kit["youtube_title"],
+            "youtube_description": kit["youtube_description"],
+            "tiktok_caption": kit["tiktok_caption"],
+            "tiktok_hashtags": kit["tiktok_hashtags"],
+            "youtube_hashtags": kit["youtube_hashtags"],
+            "youtube_tags_csv": kit["youtube_tags_csv"],
+            "pinned_comment": kit["pinned_comment"],
+            "hashtags": kit["hashtags"],
+        }
+    except Exception:
+        return None
+
+
+def _load_youtube_uploads_map() -> Dict[str, Any]:
+    if not DEFAULT_YT_UPLOADS_FILE.is_file():
+        return {}
+    try:
+        obj = json.loads(DEFAULT_YT_UPLOADS_FILE.read_text(encoding="utf-8"))
+        items = obj.get("items") if isinstance(obj, dict) else {}
+        return items if isinstance(items, dict) else {}
+    except Exception:
+        return {}
+
+
 def _list_videos() -> List[Dict[str, Any]]:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    yt_map = _load_youtube_uploads_map()
     videos: List[Dict[str, Any]] = []
     for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True):
         stat = p.stat()
@@ -267,6 +332,8 @@ def _list_videos() -> List[Dict[str, Any]]:
                 "has_thumb": thumb_path.is_file(),
                 "thumb_url": f"/thumbs/{urllib.parse.quote(thumb_path.name)}",
                 "affiliate": aff_report,
+                "post_kit": _build_post_kit_for_video(p, aff_report),
+                "yt_upload": yt_map.get(p.stem),
             }
         )
     return videos
@@ -624,25 +691,77 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
           <div class="row">
             <div>
-              <label>Giờ tự quét &amp; gửi mỗi ngày (HH:MM)</label>
+              <label>Giờ tự chạy mỗi ngày (HH:MM)</label>
               <input id="tg_schedule_time" type="text" value="20:00" placeholder="20:00" />
             </div>
             <div>
-              <label>Số bài gửi mỗi đợt</label>
+              <label>Chế độ tự động hằng ngày</label>
+              <select id="tg_schedule_mode">
+                <option value="auto_render">⚡ Tự dựng sẵn video TikTok + YouTube Shorts (Khuyên dùng)</option>
+                <option value="cards_only">🔎 Chỉ gửi danh sách bài để bấm chọn tay</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="row">
+            <div>
+              <label>Số video mỗi kênh / lượt tự dựng (1–3)</label>
+              <input id="tg_daily_per_channel" type="number" min="1" max="3" value="1" />
+            </div>
+            <div>
+              <label>Số bài gửi khi quét tay (/trend)</label>
               <input id="tg_limit" type="number" min="1" max="10" value="5" />
             </div>
           </div>
 
           <div class="checks">
             <label><input id="tg_public_mode" type="checkbox" checked /> 🌐 Mở công khai (ai nhắn /start cũng dùng được Bot)</label>
-            <label><input id="tg_auto_schedule" type="checkbox" /> ⏰ Tự quét &amp; gửi qua Telegram hằng ngày</label>
+            <label><input id="tg_auto_schedule" type="checkbox" /> ⏰ Tự chạy hằng ngày (gửi video + Bộ Copy về Telegram)</label>
           </div>
+          <div class="subtitle" style="margin-top:6px;">💡 <strong>Cách A (An toàn 0% rủi ro):</strong> Tool tự dựng sẵn video gửi về Telegram (gõ <code>/auto</code> hoặc bấm nút dưới). Video YouTube bạn gom 3–7 file thả vào YouTube Studio → chọn <strong>Lên lịch 20:00 mỗi ngày</strong>; video TikTok copy caption + gắn giỏ hàng đăng tay.</div>
 
           <div class="actions" style="margin-top:12px;">
             <button id="btnTgToggle" type="button" class="btn btn-primary" onclick="toggleTelegramBot()">▶ Bật Bot Lắng Nghe</button>
-            <button id="btnTgPush" type="button" class="btn btn-secondary" onclick="pushTelegramNow()">📤 Quét &amp; Gửi Telegram Ngay</button>
+            <button id="btnAutoChannels" type="button" class="btn btn-primary" onclick="runAutoChannelsNow()">⚡ Tự Dựng Sẵn 2 Kênh Ngay</button>
+            <button id="btnTgPush" type="button" class="btn btn-secondary" onclick="pushTelegramNow()">📤 Chỉ Quét Bài Gửi Telegram</button>
           </div>
           <div id="tgLogBox" style="margin-top:8px; font-size:11.5px; color:var(--muted); white-space:pre-wrap;"></div>
+        </div>
+
+        <div style="margin-top:14px; border:1px solid var(--border); border-radius:12px; padding:12px 14px; background:#10131a;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <strong>▶️ Tự động Upload YouTube (Data API v3 chính chủ)</strong>
+            <span id="ytStatusPill" class="status-pill" style="font-size:11.5px;">⚪ Chưa kết nối Google</span>
+          </div>
+          <div class="subtitle" style="margin-top:4px;">
+            Bật <strong>YouTube Data API v3</strong> trên Google Cloud Console → tạo <strong>OAuth Client ID (Desktop app)</strong> → dán JSON vào đây và bấm Kết nối 1 lần.
+          </div>
+
+          <label>Dán Google OAuth <code>client_secret.json</code> (hoặc nhập Client ID + Secret)</label>
+          <textarea id="yt_client_json" rows="2" style="width:100%; background:#0b0e14; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:8px; font-size:12px;" placeholder='{"installed":{"client_id":"...","client_secret":"..."}}'></textarea>
+
+          <div class="row">
+            <div>
+              <label>Chế độ khi upload YouTube</label>
+              <select id="yt_privacy_mode">
+                <option value="schedule">⏰ Tự hẹn giờ Lên lịch (fallback Riêng tư nếu app chưa Audit)</option>
+                <option value="private">🔒 Luôn đẩy lên Riêng tư (chờ duyệt tay)</option>
+              </select>
+            </div>
+            <div>
+              <label>Giờ hẹn đăng YouTube mỗi ngày (HH:MM)</label>
+              <input id="yt_schedule_time" type="text" value="20:00" placeholder="20:00" />
+            </div>
+          </div>
+
+          <div class="checks">
+            <label><input id="yt_auto_upload" type="checkbox" /> 📤 Tự động upload video YouTube lên YouTube Studio sau khi dựng xong</label>
+          </div>
+
+          <div class="actions" style="margin-top:10px;">
+            <button type="button" class="btn btn-secondary" onclick="saveYouTubeClientSecret()">💾 Lưu Client Secret</button>
+            <button id="btnYtConnect" type="button" class="btn btn-primary" onclick="connectYouTubeOAuth()">🔑 Kết nối Google / YouTube</button>
+          </div>
         </div>
       </div>
 
@@ -651,7 +770,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
         <strong>⚙️ Cài đặt Video chung (dùng cho cả 2 chế độ)</strong>
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
-          <button type="button" class="btn btn-secondary" style="padding:6px 10px; font-size:12px;" onclick="applyAffiliateMode()">🛒 Chế độ Affiliate (@zkaoakhhee)</button>
+          <button type="button" class="btn btn-secondary" style="padding:6px 10px; font-size:12px;" onclick="applyChannelPreset('tiktok')">🎵 Chuẩn TikTok (@tiemnhameo.rcm)</button>
+          <button type="button" class="btn btn-secondary" style="padding:6px 10px; font-size:12px;" onclick="applyChannelPreset('youtube')">▶️ Chuẩn YouTube Shorts (@nhameochill)</button>
           <button class="btn btn-secondary" style="padding:6px 12px; font-size:12px;" onclick="saveAutoConfig()">💾 Lưu mặc định</button>
         </div>
       </div>
@@ -693,6 +813,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <div style="display:flex; gap:6px;">
             <select id="v_bg_video_preset">
               <option value="">-- Tự chọn file có sẵn / không preset --</option>
+              <option value="auto-rotate">🎲 Tự xoay vòng đa kiểu nền (Chống lặp chán)</option>
+              <option value="auto-rotate-tiktok">🎲 Xoay vòng chuẩn TikTok (Cafe/Tô màu/Trái cây/Nấu ăn/Anime)</option>
+              <option value="auto-rotate-youtube">🎲 Xoay vòng chuẩn YouTube (Anime đa cảnh/Cafe/Tô màu)</option>
               <option value="auto-director">🎬 Tự tìm video theo chủ đề Agent</option>
               <option value="auto-black-gloves">🧤 Nấu ăn găng đen / Thớt gỗ (@tp.ho.kem.keng)</option>
               <option value="auto-douyin-cooking">🥢 Ẩm thực POV kiểu Douyin / Trung</option>
@@ -700,6 +823,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
               <option value="auto-cooking">🍳 Nấu ăn ASMR (tự tìm nhiều clip)</option>
               <option value="auto-cafe">☕ Pha chế / Cafe chill (tự tìm)</option>
               <option value="auto-satisfying">🧼 Cắt ghép / ASMR (tự tìm)</option>
+              <option value="auto-anime">🌸 Anime Chill / Lofi Aesthetic (tự tìm)</option>
               <option value="auto-coloring">🎨 POV Tô màu / Vẽ tranh (kiểu @zkaoakhhee)</option>
               <option value="minecraft">Minecraft Parkour</option>
               <option value="gta">GTA Stunt</option>
@@ -712,9 +836,24 @@ HTML_PAGE = r"""<!DOCTYPE html>
       </div>
 
       <label>🕵️ Hoặc gõ mô tả cho Agent Săn Video Nền tự tìm &amp; lọc clip sạch (không viền đen / không đứng hình)</label>
-      <div style="display:flex; gap:6px;">
+      <div style="display:flex; gap:6px; align-items:center;">
         <input id="v_bg_hunt_prompt" type="text" placeholder="vd: nấu ăn găng tay đen thớt gỗ, hái trái cây, tô màu, pha matcha..." />
+        <select id="v_bg_hunt_count" style="width:95px; flex:0 0 auto;">
+          <option value="3" selected>3 clip</option>
+          <option value="5">5 clip</option>
+          <option value="10">10 clip</option>
+        </select>
         <button id="btnHuntBgAgent" type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="fetchBgVideoNow(true)">🕵️ Agent tự săn</button>
+      </div>
+      <div class="row" style="margin-top:6px; align-items:center;">
+        <div>
+          <label>🔑 Pixabay API Key (miễn phí tại pixabay.com/api/docs — video sạch 0 chữ/0 watermark)</label>
+          <input id="v_pixabay_api_key" type="password" placeholder="Dán Pixabay API Key (bỏ trống = dùng YouTube Shorts)" />
+        </div>
+        <div class="inline-check" style="margin-top:18px;">
+          <input id="v_bg_portrait_only" type="checkbox" />
+          <label for="v_bg_portrait_only" style="margin:0;">Chỉ lấy video dọc 9:16 (lọc bỏ clip ngang)</label>
+        </div>
       </div>
 
       <div class="row">
@@ -750,6 +889,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <div id="v_director_summary" style="line-height:1.5; margin-bottom:8px;"></div>
         <video id="v_director_player" controls playsinline style="width:100%; max-height:360px; border-radius:8px; background:#000;"></video>
       </div>
+
+      <label>💬 Câu kết thảo luận cuối video (tuỳ chọn — bỏ trống nếu không dùng)</label>
+      <input id="v_outro_text" type="text" placeholder="vd: Còn mấy bà thấy sao? Comment bên dưới cho Mèo biết nha 🐾" />
 
       <div class="row">
         <div>
@@ -879,22 +1021,51 @@ HTML_PAGE = r"""<!DOCTYPE html>
     document.getElementById('a_keywords').value = csv;
   }
 
-  async function applyAffiliateMode() {
-    document.getElementById('a_keywords').value = 'mấy mom rcm,xin link,áo thun,son dưỡng,đồ gia dụng,mua ở đâu';
-    document.getElementById('t_topic').value = 'affiliate';
+  async function applyChannelPreset(channel) {
+    const presets = {
+      tiktok: {
+        keywords: 'mấy mom rcm,xin link,áo thun,son dưỡng,đồ gia dụng,mua ở đâu',
+        topic: 'affiliate',
+        bg_video_preset: 'auto-rotate-tiktok',
+        audio_preset: 'lofi',
+        director_prompt: '',
+        outro_text: 'Còn mấy bà thích mặc tối giản hay phối nhiều đồ? Comment bên dưới cho Mèo biết nha 🐾',
+        max_duration: 60,
+        alertMsg: '✅ Đã bật & lưu Chuẩn TikTok (@tiemnhameo.rcm): Làm mờ tác giả + Xoay vòng đa nền (Cafe/Tô màu/Trái cây/Nấu ăn/Anime) + Outro thảo luận!',
+      },
+      youtube: {
+        keywords: 'tâm sự,đi làm,sa thải,lương tháng,chi tiêu,tình yêu',
+        topic: 'tam_su',
+        bg_video_preset: 'auto-rotate-youtube',
+        audio_preset: 'auto',
+        director_prompt: '',
+        outro_text: 'Còn bạn, bạn nghĩ sao về câu chuyện này? Comment chia sẻ cùng Mèo nhé 🐾',
+        max_duration: 150,
+        alertMsg: '✅ Đã bật & lưu Chuẩn YouTube Shorts (@nhameochill): Làm mờ tác giả + Xoay vòng Anime/Cafe nối tiếp + Thời lượng tới 2.5p!',
+      },
+    };
+    const p = presets[channel] || presets.tiktok;
+    document.getElementById('a_keywords').value = p.keywords;
+    document.getElementById('t_topic').value = p.topic;
     document.getElementById('v_layout').value = 'overlay';
     document.getElementById('v_card_theme').value = 'light';
     document.getElementById('v_hide_author').checked = true;
     document.getElementById('v_bg_video').value = '';
-    document.getElementById('v_bg_video_preset').value = 'auto-coloring';
+    document.getElementById('v_bg_video_preset').value = p.bg_video_preset;
     document.getElementById('v_tts').value = 'vieneu';
     syncVoiceOptions('clone:nho-ngot-ngao', '');
-    syncAudioChoiceOptions('', 'lofi');
+    syncAudioChoiceOptions('', p.audio_preset);
     document.getElementById('v_speed').value = 1.15;
     document.getElementById('v_bg_volume').value = 0.28;
-    document.getElementById('v_director_prompt').value = 'review sản phẩm lofi chill';
+    document.getElementById('v_director_prompt').value = p.director_prompt;
+    document.getElementById('v_outro_text').value = p.outro_text;
+    document.getElementById('v_max_duration').value = p.max_duration;
     await api('/api/config', 'POST', collectSharedConfig());
-    alert('✅ Đã bật & lưu chế độ Affiliate chuẩn @zkaoakhhee (Ẩn tác giả + Thẻ trắng + Nhỏ Ngọt Ngào + Lofi + Nền POV tô màu)!');
+    alert(p.alertMsg);
+  }
+
+  async function applyAffiliateMode() {
+    return applyChannelPreset('tiktok');
   }
 
   async function api(path, method='GET', body=null) {
@@ -1060,6 +1231,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
     const bgVideo = document.getElementById('v_bg_video').value.trim();
     const huntPrompt = (document.getElementById('v_bg_hunt_prompt')?.value || '').trim();
     const preset = document.getElementById('v_bg_video_preset').value || 'auto-black-gloves';
+    const huntCount = Number(document.getElementById('v_bg_hunt_count')?.value || 3);
+    const portraitOnly = Boolean(document.getElementById('v_bg_portrait_only')?.checked);
+    const pixabayKey = (document.getElementById('v_pixabay_api_key')?.value || '').trim();
     btn.disabled = true;
     btn.textContent = '⏳ Agent đang săn & lọc...';
     try {
@@ -1067,7 +1241,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
         bg_video: fromHunt ? '' : bgVideo,
         preset,
         hunt_prompt: fromHunt ? (huntPrompt || preset) : '',
-        count: 3,
+        count: huntCount,
+        portrait_only: portraitOnly,
+        pixabay_api_key: pixabayKey,
       });
       if (!res.ok) {
         alert(res.error || 'Không tìm/tải được video nền.');
@@ -1168,6 +1344,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
       bg_audio_preset: aud.bg_audio_preset,
       bg_volume: Number(document.getElementById('v_bg_volume').value || 0.28),
       director_prompt: document.getElementById('v_director_prompt').value.trim(),
+      outro_text: document.getElementById('v_outro_text').value.trim(),
+      pixabay_api_key: (document.getElementById('v_pixabay_api_key')?.value || '').trim(),
+      bg_hunt_portrait_only: Boolean(document.getElementById('v_bg_portrait_only')?.checked),
       hide_author: document.getElementById('v_hide_author').checked,
       no_grid: document.getElementById('v_no_grid').checked,
       cdp_url: document.getElementById('v_cdp_url').value.trim(),
@@ -1177,8 +1356,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
       telegram_public_mode: document.getElementById('tg_public_mode').checked,
       telegram_auto_schedule: document.getElementById('tg_auto_schedule').checked,
       telegram_schedule_time: document.getElementById('tg_schedule_time').value.trim() || '20:00',
+      telegram_schedule_mode: document.getElementById('tg_schedule_mode').value || 'auto_render',
+      telegram_daily_per_channel: Number(document.getElementById('tg_daily_per_channel').value || 1),
       telegram_topic: document.getElementById('t_topic').value,
       telegram_limit: Number(document.getElementById('tg_limit').value || 5),
+      youtube_auto_upload: Boolean(document.getElementById('yt_auto_upload')?.checked),
+      youtube_privacy_mode: document.getElementById('yt_privacy_mode')?.value || 'schedule',
+      youtube_schedule_time: (document.getElementById('yt_schedule_time')?.value || '20:00').trim(),
     };
   }
 
@@ -1215,6 +1399,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
     document.getElementById('v_ai_model').value = cfg.ai_spellcheck_model || '';
     document.getElementById('v_speed').value = cfg.speed ?? 1.15;
     document.getElementById('v_director_prompt').value = cfg.director_prompt || '';
+    document.getElementById('v_outro_text').value = cfg.outro_text || '';
+    if (document.getElementById('v_pixabay_api_key')) {
+      document.getElementById('v_pixabay_api_key').value = cfg.pixabay_api_key || '';
+    }
+    if (document.getElementById('v_bg_portrait_only')) {
+      document.getElementById('v_bg_portrait_only').checked = Boolean(cfg.bg_hunt_portrait_only);
+    }
     document.getElementById('v_hide_author').checked = Boolean(cfg.hide_author);
     document.getElementById('v_no_grid').checked = Boolean(cfg.no_grid);
     document.getElementById('v_cdp_url').value = cfg.cdp_url || '';
@@ -1224,7 +1415,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
     document.getElementById('tg_public_mode').checked = cfg.telegram_public_mode !== false;
     document.getElementById('tg_auto_schedule').checked = Boolean(cfg.telegram_auto_schedule);
     document.getElementById('tg_schedule_time').value = cfg.telegram_schedule_time || '20:00';
+    document.getElementById('tg_schedule_mode').value = cfg.telegram_schedule_mode || 'auto_render';
+    document.getElementById('tg_daily_per_channel').value = cfg.telegram_daily_per_channel ?? 1;
     document.getElementById('tg_limit').value = cfg.telegram_limit ?? 5;
+    if (document.getElementById('yt_auto_upload')) {
+      document.getElementById('yt_auto_upload').checked = Boolean(cfg.youtube_auto_upload);
+      document.getElementById('yt_privacy_mode').value = cfg.youtube_privacy_mode || 'schedule';
+      document.getElementById('yt_schedule_time').value = cfg.youtube_schedule_time || '20:00';
+    }
     if (cfg.telegram_topic) document.getElementById('t_topic').value = cfg.telegram_topic;
     syncVoiceOptions(cfg.voice || null, cfg.comment_voice || null);
     syncAiSpellcheckUi();
@@ -1279,6 +1477,55 @@ HTML_PAGE = r"""<!DOCTYPE html>
     refreshStatus();
   }
 
+  async function saveYouTubeClientSecret() {
+    const raw = (document.getElementById('yt_client_json')?.value || '').trim();
+    if (!raw) { alert('Hãy dán nội dung file client_secret.json từ Google Cloud trước!'); return; }
+    const res = await api('/api/youtube/save-secret', 'POST', { raw });
+    if (!res.ok) { alert(res.error || 'Không thể lưu OAuth secret'); return; }
+    document.getElementById('yt_client_json').value = '';
+    alert('✅ Đã lưu Google OAuth Client Secret! Bây giờ bấm "🔑 Kết nối Google / YouTube".');
+    refreshStatus();
+  }
+
+  async function connectYouTubeOAuth() {
+    const btn = document.getElementById('btnYtConnect');
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang mở Google đăng nhập...';
+    try {
+      await api('/api/config', 'POST', collectSharedConfig());
+      const res = await api('/api/youtube/auth', 'POST', {});
+      if (!res.ok) {
+        alert(res.error || 'Kết nối YouTube thất bại');
+        return;
+      }
+      alert('✅ Đã kết nối kênh YouTube: ' + (res.channel_title || res.channel_handle || res.channel_id));
+      refreshStatus();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🔑 Kết nối Google / YouTube';
+    }
+  }
+
+  async function uploadVideoYouTube(videoName, btnEl) {
+    const old = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Đang up YTB...';
+    try {
+      await api('/api/config', 'POST', collectSharedConfig());
+      const res = await api('/api/videos/youtube-upload', 'POST', { name: videoName });
+      if (!res.ok) {
+        alert(res.error || 'Upload YouTube thất bại');
+        return;
+      }
+      const r = res.upload || {};
+      alert('✅ Đã upload lên YouTube Studio!\nTrạng thái/Lịch: ' + (r.publish_at || r.privacy_status || 'private') + (r.note ? ('\n' + r.note) : ''));
+      await loadVideos();
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = old;
+    }
+  }
+
   async function detectTelegramChat() {
     const token = document.getElementById('tg_token').value.trim();
     if (!token) { alert('Hãy dán Telegram Bot Token trước!'); return; }
@@ -1313,6 +1560,21 @@ HTML_PAGE = r"""<!DOCTYPE html>
       mode: 'push_telegram',
       topic: shared.telegram_topic,
       limit: shared.telegram_limit,
+    });
+    if (!res.ok) alert(res.error || 'Không thể chạy');
+    refreshStatus();
+  }
+
+  async function runAutoChannelsNow() {
+    const shared = collectSharedConfig();
+    if (!shared.telegram_bot_token || !shared.telegram_chat_id) {
+      alert('Vui lòng nhập Bot Token và Chat ID trước khi tự dựng 2 kênh gửi Telegram!');
+      return;
+    }
+    await api('/api/config', 'POST', shared);
+    const res = await api('/api/run', 'POST', {
+      mode: 'auto_channels',
+      per_channel: shared.telegram_daily_per_channel || 1,
     });
     if (!res.ok) alert(res.error || 'Không thể chạy');
     refreshStatus();
@@ -1524,6 +1786,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     if (btnRes) btnRes.disabled = st.running;
     const btnPush = document.getElementById('btnTgPush');
     if (btnPush) btnPush.disabled = st.running;
+    const btnAutoCh = document.getElementById('btnAutoChannels');
+    if (btnAutoCh) btnAutoCh.disabled = st.running;
 
     tgRunningState = Boolean(st.tg_running);
     const tgPill = document.getElementById('tgStatusPill');
@@ -1537,6 +1801,19 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     if (tgLogBox && st.tg_logs) {
       tgLogBox.textContent = st.tg_logs.slice(-6).join('\n');
+    }
+    const ytPill = document.getElementById('ytStatusPill');
+    if (ytPill && st.yt_auth) {
+      if (st.yt_auth.authenticated) {
+        ytPill.textContent = '🟢 Đã kết nối: ' + (st.yt_auth.channel_title || st.yt_auth.channel_handle || 'YouTube');
+        ytPill.style.color = '#4ade80';
+      } else if (st.yt_auth.has_client_secret) {
+        ytPill.textContent = '🟡 Đã có OAuth Secret — Bấm Kết nối';
+        ytPill.style.color = '#facc15';
+      } else {
+        ytPill.textContent = '⚪ Chưa có OAuth Secret';
+        ytPill.style.color = 'var(--muted)';
+      }
     }
 
     if (st.running && !prevRunning) {
@@ -1584,6 +1861,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       { value: 'preset:auto-fruit', label: '🍓 Cắt / Hái trái cây POV' },
       { value: 'preset:auto-cooking', label: '🍳 Nấu ăn ASMR' },
       { value: 'preset:auto-cafe', label: '☕ Pha chế / Cafe chill' },
+      { value: 'preset:auto-anime', label: '🌸 Anime Chill / Lofi Aesthetic' },
       { value: 'preset:auto-coloring', label: '🎨 POV Tô màu / Vẽ tranh (Affiliate)' },
     ];
     for (const vf of (localMedia.video_files || [])) {
@@ -1665,6 +1943,68 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
   }
 
+  function togglePostKitBox(safeId) {
+    const box = document.getElementById('postkit_' + safeId);
+    if (!box) return;
+    box.style.display = (box.style.display === 'none' || !box.style.display) ? 'block' : 'none';
+  }
+
+  function copyPostKitField(btnEl, text) {
+    navigator.clipboard.writeText(text || '');
+    const old = btnEl.textContent;
+    btnEl.textContent = '✅ Đã copy';
+    setTimeout(() => { btnEl.textContent = old; }, 1600);
+  }
+
+  function renderVideoPostKitBox(v, sid) {
+    const kit = v.post_kit;
+    if (!kit) return '';
+    return `
+      <div id="postkit_${sid}" style="display:none; padding:9px 10px; margin-bottom:8px; border-radius:8px; background:#0f172a; border:1px solid #334155; font-size:12px;">
+        <div style="margin-bottom:6px;">
+          <strong>🎯 Kênh khuyên đăng:</strong> ${escHtml(kit.recommended_label || '')}
+          <div style="color:var(--muted); font-size:11px; margin-top:2px;">${escHtml(kit.recommended_reason || '')}</div>
+        </div>
+        <div style="margin-top:6px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+            <strong>▶️ Tiêu đề YouTube Shorts (đã kèm Hashtag)</strong>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-secondary" style="padding:2px 8px; font-size:11px;" onclick='copyPostKitField(this, ${JSON.stringify(kit.youtube_title)})'>📋 Copy Tiêu đề YT</button>
+              <button type="button" class="btn btn-secondary" style="padding:2px 8px; font-size:11px;" onclick='copyPostKitField(this, ${JSON.stringify(kit.youtube_hashtags || "")})'>🏷️ Copy Hashtag YT</button>
+            </div>
+          </div>
+          <div style="margin-top:3px; color:#e2e8f0; background:#090d16; padding:5px 7px; border-radius:5px;">${escHtml(kit.youtube_title)}</div>
+        </div>
+        <div style="margin-top:6px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+            <strong>📝 Mô tả YouTube Shorts</strong>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-secondary" style="padding:2px 8px; font-size:11px;" onclick='copyPostKitField(this, ${JSON.stringify(kit.youtube_description)})'>📋 Copy Mô tả YT</button>
+              ${kit.youtube_tags_csv ? `<button type="button" class="btn btn-secondary" style="padding:2px 8px; font-size:11px;" onclick='copyPostKitField(this, ${JSON.stringify(kit.youtube_tags_csv)})'>🔖 Copy Tag Studio</button>` : ''}
+            </div>
+          </div>
+          <div style="margin-top:3px; color:#cbd5e1; background:#090d16; padding:5px 7px; border-radius:5px; white-space:pre-wrap;">${escHtml(kit.youtube_description)}</div>
+        </div>
+        <div style="margin-top:6px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+            <strong>🎵 Caption TikTok</strong>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-secondary" style="padding:2px 8px; font-size:11px;" onclick='copyPostKitField(this, ${JSON.stringify(kit.tiktok_caption)})'>📋 Copy Caption TikTok</button>
+              <button type="button" class="btn btn-secondary" style="padding:2px 8px; font-size:11px;" onclick='copyPostKitField(this, ${JSON.stringify(kit.tiktok_hashtags || "")})'>🏷️ Copy Hashtag TikTok</button>
+            </div>
+          </div>
+          <div style="margin-top:3px; color:#cbd5e1; background:#090d16; padding:5px 7px; border-radius:5px; white-space:pre-wrap;">${escHtml(kit.tiktok_caption)}</div>
+        </div>
+        <div style="margin-top:6px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+            <strong>📌 Bình luận Ghim (YouTube &amp; TikTok)</strong>
+            <button type="button" class="btn btn-secondary" style="padding:2px 8px; font-size:11px;" onclick='copyPostKitField(this, ${JSON.stringify(kit.pinned_comment)})'>📌 Copy Bình luận Ghim</button>
+          </div>
+          <div style="margin-top:3px; color:#fde68a; background:#090d16; padding:5px 7px; border-radius:5px; white-space:pre-wrap;">${escHtml(kit.pinned_comment)}</div>
+        </div>
+      </div>`;
+  }
+
   function renderVideoAffiliateBox(v) {
     const aff = v.affiliate;
     if (!aff) return '';
@@ -1717,6 +2057,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <div class="video-meta">
           <span><strong>${escHtml(v.name)}</strong> (${v.size_mb} MB)</span>
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            ${v.post_kit ? `<button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="togglePostKitBox('${sid}')">📋 Bộ Copy &amp; BL Ghim</button>` : ''}
+            ${v.yt_upload && v.yt_upload.studio_url ? `<a class="dl" href="${escHtml(v.yt_upload.studio_url)}" target="_blank">✅ Studio YTB</a>` : `<button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="uploadVideoYouTube('${escHtml(v.name)}', this)">▶️ Up YouTube</button>`}
             <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="researchVideoAffiliate('${escHtml(v.name)}', this, false)">🔍 Research SP</button>
             ${v.has_thumb ? `<a class="dl" href="${v.thumb_url}?t=${bust}" download="${escHtml(v.name.replace('.mp4', '_thumb.jpg'))}">🖼️ Tải Thumb</a>` : ''}
             <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="makeThumb('${escHtml(v.name)}', this)">${v.has_thumb ? '🔄 Tạo lại Thumb' : '🖼️ Tạo Thumb'}</button>
@@ -1724,6 +2066,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <a class="dl" href="${v.url}" download="${escHtml(v.name)}">⬇ Tải về</a>
           </div>
         </div>
+        ${renderVideoPostKitBox(v, sid)}
         ${renderVideoAffiliateBox(v)}
         ${v.has_remix ? `
         <div id="remix_${sid}" style="display:none; padding:8px; margin-bottom:8px; border-radius:6px; background:#0b1220; border:1px solid var(--border); font-size:12px;">
@@ -1850,6 +2193,7 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             st_payload["tg_last_finished_at"] = tg_shared["tg_last_finished_at"]
             st_payload["tg_logs"] = tg_shared["tg_file_logs"] or TG_BOT.recent_logs()
             st_payload["video_count"] = len(list(RESULTS_DIR.glob("*.mp4"))) if RESULTS_DIR.exists() else 0
+            st_payload["yt_auth"] = get_youtube_auth_status(cfg=_read_auto_config())
             self._send_json(st_payload)
             return
         if parsed.path == "/api/videos":
@@ -1944,6 +2288,11 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     "--topic", str(data.get("telegram_topic") or data.get("topic") or "all"),
                     "--research-limit", str(data.get("telegram_limit") or data.get("limit") or 5),
                 ]
+            elif mode == "auto_channels":
+                args = [
+                    "--auto-channels",
+                    str(max(1, min(3, int(data.get("per_channel") or 1)))),
+                ]
             else:
                 url = str(data.get("url", "")).strip()
                 if not url:
@@ -1964,6 +2313,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 ]
                 if data.get("director_prompt"):
                     args.extend(["--director-prompt", str(data["director_prompt"])])
+                if data.get("outro_text"):
+                    args.extend(["--outro-text", str(data["outro_text"])])
                 if data.get("comment_tts"):
                     args.extend(["--comment-tts", str(data["comment_tts"])])
                 if data.get("comment_voice"):
@@ -2204,6 +2555,51 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True})
             return
 
+        if parsed.path == "/api/youtube/save-secret":
+            data = self._read_json_body()
+            try:
+                res = save_youtube_client_secret(str(data.get("raw") or ""), str(data.get("secret") or ""))
+                self._send_json({"ok": True, **res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/youtube/auth":
+            try:
+                info = authenticate_youtube_oauth(cfg=_read_auto_config(), open_browser=True)
+                self._send_json({"ok": True, **info})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/videos/youtube-upload":
+            data = self._read_json_body()
+            video_name = Path(str(data.get("name", ""))).name
+            target_mp4 = (RESULTS_DIR / video_name).resolve()
+            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+                self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
+                return
+            try:
+                cfg_now = _read_auto_config()
+                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4)) or {
+                    "youtube_title": f"{target_mp4.stem} #shorts",
+                    "youtube_description": "Video chia sẻ trên Threads #shorts",
+                    "hashtags": ["shorts", "threads"],
+                }
+                rec = upload_video_to_youtube(
+                    mp4_path=target_mp4,
+                    title=kit["youtube_title"],
+                    description=kit["youtube_description"],
+                    tags=kit.get("hashtags"),
+                    privacy_mode=str(cfg_now.get("youtube_privacy_mode", "schedule") or "schedule"),
+                    schedule_hhmm=str(cfg_now.get("youtube_schedule_time", "20:00") or "20:00"),
+                    cfg=cfg_now,
+                )
+                self._send_json({"ok": True, "upload": rec})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
         if parsed.path == "/api/telegram/detect":
             data = self._read_json_body()
             token = str(data.get("token", "")).strip()
@@ -2232,7 +2628,11 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             bg_video = str(data.get("bg_video", "")).strip()
             preset = str(data.get("preset", "")).strip() or "auto-black-gloves"
             hunt_prompt = str(data.get("hunt_prompt", "")).strip()
-            count = max(1, min(6, int(data.get("count", 3) or 3)))
+            count = max(1, min(10, int(data.get("count", 3) or 3)))
+            portrait_only = bool(data.get("portrait_only", False))
+            cfg_now = _read_auto_config()
+            pexels_key = str(data.get("pexels_api_key") or cfg_now.get("pexels_api_key") or "").strip()
+            pixabay_key = str(data.get("pixabay_api_key") or cfg_now.get("pixabay_api_key") or "").strip()
             try:
                 rejected_list: List[str] = []
                 if bg_video.startswith(("http://", "https://")):
@@ -2243,6 +2643,9 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                         hunt_prompt or preset,
                         count=count,
                         bg_dir=BG_VIDEO_DIR,
+                        pexels_api_key=pexels_key,
+                        pixabay_api_key=pixabay_key,
+                        portrait_only=portrait_only,
                     )
                     saved_list = [Path(p) for p in hunt_res.get("clips", []) if Path(p).is_file()]
                     rejected_list = list(hunt_res.get("rejected") or [])

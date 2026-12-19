@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import random
 import re
 import shutil
@@ -105,8 +106,9 @@ BG_STYLE_SPECS: Dict[str, BgStyleSpec] = {
             "tô màu thư giãn #shorts",
             "coloring markers satisfying #shorts",
             "relaxing coloring pages alcohol markers asmr",
+            "cozy coloring book acrylic markers no talking #shorts",
         ),
-        pexels_queries=("drawing coloring paper markers", "painting watercolor top view"),
+        pexels_queries=("drawing coloring paper markers", "painting watercolor top view", "sketchbook drawing hands"),
     ),
     "auto-cafe": BgStyleSpec(
         preset_key="auto-cafe",
@@ -129,6 +131,19 @@ BG_STYLE_SPECS: Dict[str, BgStyleSpec] = {
         ),
         pexels_queries=("cutting soap clay satisfying", "pouring paint abstract"),
     ),
+    "auto-anime": BgStyleSpec(
+        preset_key="auto-anime",
+        file_prefix="auto_anime",
+        label="🌸 Anime Chill / Lofi Aesthetic (tự tìm)",
+        yt_queries=(
+            "anime rain night window lofi loop no talking #shorts",
+            "anime sunset train scenery lofi chill loop #shorts",
+            "anime lofi scenery aesthetic loop no talking #shorts",
+            "anime cherry blossom street lofi chill loop #shorts",
+            "ghibli style aesthetic chill scenery loop",
+        ),
+        pexels_queries=("anime scenery", "rainy night neon window", "sunset train sky aesthetic", "cherry blossom street"),
+    ),
 }
 
 _PROMPT_STYLE_RULES: Tuple[Tuple[str, re.Pattern[str]], ...] = (
@@ -138,6 +153,7 @@ _PROMPT_STYLE_RULES: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("auto-coloring", re.compile(r"(?i)(?:tô\s*màu|vẽ\s*tranh|coloring|marker|drawing)")),
     ("auto-cafe", re.compile(r"(?i)(?:cafe|cà\s*phê|matcha|pha\s*chế|trà\s*sữa|coffee|latte)")),
     ("auto-satisfying", re.compile(r"(?i)(?:xà\s*phòng|cát|slime|asmr\s*cắt|satisfying|soap|clay)")),
+    ("auto-anime", re.compile(r"(?i)(?:anime|hoạt\s*hình|ghibli|anh\s*đào|cherry\s*blossom|scenery)")),
     ("auto-cooking", re.compile(r"(?i)(?:nấu\s*ăn|đồ\s*ăn|cooking|chopping|food|kitchen)")),
 )
 
@@ -202,13 +218,15 @@ def _probe_video_meta(video_path: Path) -> Tuple[int, int, float]:
         return 0, 0, 0.0
 
 
-def inspect_clip_quality(video_path: Path) -> Tuple[bool, str]:
-    """Check resolution, motion, split black bars, and letterbox/pillarbox quality."""
+def inspect_clip_quality(video_path: Path, portrait_only: bool = False) -> Tuple[bool, str]:
+    """Check resolution, orientation, motion, split black bars, and letterbox/pillarbox quality."""
     w, h, dur = _probe_video_meta(video_path)
     if w == 0 or h == 0 or dur < 4.0:
         return False, f"Clip quá ngắn hoặc lỗi stream ({w}x{h}, {dur:.1f}s)"
     if max(w, h) < 720:
         return False, f"Độ phân giải thấp ({w}x{h})"
+    if portrait_only and w > h:
+        return False, f"Không phải video dọc 9:16 ({w}x{h})"
 
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin:
@@ -288,6 +306,7 @@ def _hunt_from_pexels(
     bg_dir: Path,
     api_key: str,
     rejected_ids: set[str],
+    portrait_only: bool = False,
 ) -> List[Path]:
     saved: List[Path] = []
     if not api_key.strip():
@@ -325,7 +344,7 @@ def _hunt_from_pexels(
                         for chunk in r.iter_content(chunk_size=65536):
                             if chunk:
                                 fh.write(chunk)
-                    ok, _ = inspect_clip_quality(target)
+                    ok, _ = inspect_clip_quality(target, portrait_only=portrait_only)
                     if ok:
                         saved.append(target)
                     else:
@@ -336,12 +355,164 @@ def _hunt_from_pexels(
     return saved
 
 
+def _resolve_pexels_api_key(explicit_key: str = "") -> str:
+    """Resolve Pexels API key from explicit arg, env var, or threads_auto.json."""
+    if (explicit_key or "").strip():
+        return explicit_key.strip()
+    env_key = os.environ.get("PEXELS_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    cfg_path = Path("threads_auto.json")
+    if cfg_path.is_file():
+        try:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(cfg, dict):
+                return str(cfg.get("pexels_api_key", "") or "").strip()
+        except Exception:
+            pass
+    return ""
+
+
+def _resolve_pixabay_api_key(explicit_key: str = "") -> str:
+    """Resolve Pixabay API key from explicit arg, env var, or threads_auto.json."""
+    if (explicit_key or "").strip():
+        return explicit_key.strip()
+    env_key = os.environ.get("PIXABAY_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    cfg_path = Path("threads_auto.json")
+    if cfg_path.is_file():
+        try:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(cfg, dict):
+                key = str(cfg.get("pixabay_api_key", "") or "").strip()
+                if key:
+                    return key
+                # Also accept a Pixabay-formatted key (`<digits>-<hex>`) if pasted into pexels_api_key
+                px_key = str(cfg.get("pexels_api_key", "") or "").strip()
+                if re.match(r"^\d+-[0-9a-fA-F]{16,}$", px_key):
+                    return px_key
+        except Exception:
+            pass
+    return ""
+
+
+def _hunt_from_pixabay(
+    queries: Tuple[str, ...],
+    file_prefix: str,
+    preset_key: str,
+    count: int,
+    bg_dir: Path,
+    api_key: str,
+    rejected_ids: set[str],
+    lib: Dict[str, Any],
+    portrait_only: bool = False,
+) -> Tuple[List[Path], List[str]]:
+    """Fetch clean watermark-free stock clips from Pixabay Video API."""
+    from video_creation.threads_video import trim_black_edges_inplace
+
+    saved: List[Path] = []
+    rejected_notes: List[str] = []
+    if not api_key.strip():
+        return saved, rejected_notes
+
+    existing_ids = {
+        p.stem[len(file_prefix) + 1 :]
+        for p in bg_dir.glob(f"{file_prefix}_pb_*.mp4")
+        if p.is_file() and p.stat().st_size > 20_000
+    }
+    seen = set(existing_ids) | rejected_ids
+    candidates: List[Tuple[str, str, int, int, str]] = []
+
+    for q in queries:
+        try:
+            resp = requests.get(
+                "https://pixabay.com/api/videos/",
+                params={"key": api_key.strip(), "q": q, "per_page": 15, "safesearch": "true"},
+                timeout=15,
+            )
+            if not resp.ok:
+                continue
+            for hit in resp.json().get("hits") or []:
+                raw_id = hit.get("id")
+                if not raw_id:
+                    continue
+                vid_id = f"pb_{raw_id}"
+                if vid_id in seen:
+                    continue
+                videos = hit.get("videos") or {}
+                best = None
+                for tier in ("large", "medium", "small"):
+                    info = videos.get(tier) or {}
+                    vw = int(info.get("width") or 0)
+                    vh = int(info.get("height") or 0)
+                    vurl = str(info.get("url") or "").strip()
+                    if vurl and max(vw, vh) >= 720:
+                        best = (vurl, vw, vh)
+                        break
+                if not best:
+                    continue
+                vurl, vw, vh = best
+                if portrait_only and vw > vh:
+                    continue
+                seen.add(vid_id)
+                tags = str(hit.get("tags") or q).strip()
+                candidates.append((vid_id, vurl, vw, vh, tags))
+        except Exception:
+            continue
+
+    portrait_first = [c for c in candidates if c[3] >= c[2]]
+    landscape_rest = [c for c in candidates if c[3] < c[2]]
+    random.shuffle(portrait_first)
+    random.shuffle(landscape_rest)
+
+    for vid_id, vurl, vw, vh, tags in [*portrait_first, *landscape_rest]:
+        if len(saved) >= count:
+            break
+        target = bg_dir / f"{file_prefix}_{vid_id}.mp4"
+        try:
+            r = requests.get(vurl, stream=True, timeout=30)
+            if not r.ok:
+                continue
+            with target.open("wb") as fh:
+                for chunk in r.iter_content(chunk_size=65536):
+                    if chunk:
+                        fh.write(chunk)
+            if not target.is_file() or target.stat().st_size < 20_000:
+                target.unlink(missing_ok=True)
+                continue
+            trim_black_edges_inplace(target)
+            ok, reason = inspect_clip_quality(target, portrait_only=portrait_only)
+            if ok:
+                saved.append(target)
+                lib["clips"].append(
+                    {
+                        "name": target.name,
+                        "style": preset_key,
+                        "source_url": vurl,
+                        "title": f"Pixabay: {tags}",
+                        "added_at": int(time.time()),
+                    }
+                )
+            else:
+                if "Không phải video dọc" not in reason:
+                    rejected_ids.add(vid_id)
+                rejected_notes.append(f"{target.name}: {reason}")
+                target.unlink(missing_ok=True)
+        except Exception:
+            target.unlink(missing_ok=True)
+
+    return saved, rejected_notes
+
+
 def hunt_background_videos(
     style_or_prompt: str = "auto-black-gloves",
     count: int = 3,
     bg_dir: Path = DEFAULT_BG_VIDEO_DIR,
     lib_path: Path = DEFAULT_BG_LIBRARY_PATH,
     pexels_api_key: str = "",
+    pixabay_api_key: str = "",
+    portrait_only: bool = False,
 ) -> Dict[str, Any]:
     """Autonomously hunt, inspect, and cache clean background clips matching a style or user prompt."""
     from video_creation.threads_video import trim_black_edges_inplace
@@ -350,14 +521,42 @@ def hunt_background_videos(
     preset_key, file_prefix, label, yt_queries, pexels_queries = resolve_hunt_brief(style_or_prompt)
     lib = _load_library(lib_path)
     rejected_ids = set(str(x) for x in lib.get("rejected_ids", []))
+    resolved_pixabay_key = _resolve_pixabay_api_key(pixabay_api_key)
+    resolved_pexels_key = _resolve_pexels_api_key(pexels_api_key)
+    if resolved_pexels_key == resolved_pixabay_key:
+        resolved_pexels_key = ""
 
     accepted: List[Path] = []
     rejected_notes: List[str] = []
 
-    # 1. Optional Pexels portrait videos (cleanest, zero text/watermarks)
-    if pexels_api_key.strip():
+    # 1. Optional Pixabay stock videos (free instant key, zero text/watermarks)
+    if resolved_pixabay_key:
+        pb_saved, pb_rej = _hunt_from_pixabay(
+            pexels_queries,
+            file_prefix,
+            preset_key,
+            count,
+            bg_dir,
+            resolved_pixabay_key,
+            rejected_ids,
+            lib,
+            portrait_only=portrait_only,
+        )
+        accepted.extend(pb_saved)
+        rejected_notes.extend(pb_rej)
+
+    # 2. Optional Pexels portrait videos (cleanest, zero text/watermarks)
+    if len(accepted) < count and resolved_pexels_key:
         accepted.extend(
-            _hunt_from_pexels(pexels_queries, file_prefix, count, bg_dir, pexels_api_key, rejected_ids)
+            _hunt_from_pexels(
+                pexels_queries,
+                file_prefix,
+                count - len(accepted),
+                bg_dir,
+                resolved_pexels_key,
+                rejected_ids,
+                portrait_only=portrait_only,
+            )
         )
 
     # 2. YouTube Shorts / overhead ASMR search
@@ -400,12 +599,14 @@ def hunt_background_videos(
 
             attempts = 0
             for vid_id, vid_url, title in [*vertical_first, *others]:
-                if len(accepted) >= count or attempts >= max(6, count * 3):
+                if len(accepted) >= count or attempts >= max(8, count * 4):
                     break
                 attempts += 1
                 target = bg_dir / f"{file_prefix}_{vid_id}.mp4"
                 dl_opts = {
                     "format": "bestvideo[vcodec^=avc1][width<=1080][height<=1920][ext=mp4]/bestvideo[vcodec^=avc1][height<=1080][ext=mp4]/bestvideo[height<=1920][ext=mp4]/best[ext=mp4]",
+                    "js_runtimes": {"node": {}},
+                    "remote_components": ["ejs:github"],
                     "outtmpl": str(target),
                     "retries": 2,
                     "socket_timeout": 15,
@@ -419,7 +620,7 @@ def hunt_background_videos(
                         target.unlink(missing_ok=True)
                         continue
                     trim_black_edges_inplace(target)
-                    ok, reason = inspect_clip_quality(target)
+                    ok, reason = inspect_clip_quality(target, portrait_only=portrait_only)
                     if ok:
                         accepted.append(target)
                         lib["clips"].append(
@@ -432,7 +633,8 @@ def hunt_background_videos(
                             }
                         )
                     else:
-                        rejected_ids.add(vid_id)
+                        if "Không phải video dọc" not in reason:
+                            rejected_ids.add(vid_id)
                         rejected_notes.append(f"{target.name}: {reason}")
                         target.unlink(missing_ok=True)
                 except Exception:

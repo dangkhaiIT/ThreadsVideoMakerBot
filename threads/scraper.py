@@ -255,11 +255,16 @@ def _inject_card_styles(page: Page, mask_author: bool = True, card_theme: str = 
     mask_css = ""
     if mask_author:
         mask_css = """
-        div[data-pressable-container="true"] a[href^="/@"]:not(:has(img)),
-        div[data-pressable-container="true"] a[href*="/post/"]:has(time):not(:has(img)):not(:has(video)),
-        div[data-pressable-container="true"] time,
+        div[data-pressable-container="true"] a[href^="/@"]:not(:has(img)):not(:has(video)) {
+            filter: blur(5.5px) !important;
+            opacity: 0.88 !important;
+            display: inline-block !important;
+        }
         div[data-pressable-container="true"] svg[aria-label="Đã xác minh"],
-        div[data-pressable-container="true"] svg[aria-label="Verified"],
+        div[data-pressable-container="true"] svg[aria-label="Verified"] {
+            filter: blur(4px) !important;
+            opacity: 0.75 !important;
+        }
         div[data-pressable-container="true"] [aria-label="Xem thêm"],
         div[data-pressable-container="true"] [aria-label="More"] {
             visibility: hidden !important;
@@ -319,22 +324,39 @@ def _inject_card_styles(page: Page, mask_author: bool = True, card_theme: str = 
                     }}
                 }}
                 if (!maskAuthor) continue;
-                for (const a of card.querySelectorAll('a[href^="/@"]')) {{
-                    if (!a.querySelector('img, video')) {{
-                        a.style.visibility = 'hidden';
+                for (const img of card.querySelectorAll('img')) {{
+                    const alt = (img.getAttribute('alt') || '').toLowerCase();
+                    const rect = img.getBoundingClientRect();
+                    const isAvatar =
+                        alt.includes('ảnh đại diện') ||
+                        alt.includes('profile picture') ||
+                        alt.includes('avatar') ||
+                        (rect.width > 0 && rect.width <= 56 && rect.height > 0 && rect.height <= 56 && !img.closest('a[href*="/post/"]'));
+                    if (isAvatar) {{
+                        img.style.filter = 'blur(5px)';
+                        img.style.transform = 'scale(1.06)';
+                        img.style.visibility = 'visible';
                     }}
                 }}
-                // Only hide timestamp/permalink anchors, NEVER hide media links containing <img> or <video>
-                for (const a of card.querySelectorAll('a[href*="/post/"]')) {{
-                    if (!a.querySelector('img, video') && (a.querySelector('time') || a.innerText.trim().length > 0)) {{
-                        a.style.visibility = 'hidden';
+                for (const a of card.querySelectorAll('a[href^="/@"]')) {{
+                    if (!a.querySelector('img, video')) {{
+                        a.style.filter = 'blur(5.5px)';
+                        a.style.opacity = '0.88';
+                        a.style.display = 'inline-block';
+                        a.style.visibility = 'visible';
                     }}
                 }}
                 for (const btn of card.querySelectorAll('[role="button"], button')) {{
                     const title = btn.querySelector('svg title')?.textContent?.trim() || '';
                     const aria = btn.getAttribute('aria-label') || '';
                     if (/^(Xem thêm|More|Theo dõi|Follow)$/i.test(title) || /^(Xem thêm|More|Theo dõi|Follow)$/i.test(aria)) {{
-                        btn.style.visibility = 'hidden';
+                        if (btn.querySelector('img')) {{
+                            for (const svg of btn.querySelectorAll('svg')) {{
+                                svg.style.visibility = 'hidden';
+                            }}
+                        }} else {{
+                            btn.style.visibility = 'hidden';
+                        }}
                     }}
                 }}
             }}

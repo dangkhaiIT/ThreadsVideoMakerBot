@@ -255,3 +255,7 @@ assets/voices/*.onnx
 video_creation/data/telegram_*.json
 video_creation/data/telegram_bot.log
 video_creation/data/threads_*.json
+video_creation/data/youtube_*.json
+video_creation/data/recent_bg_clips.json
+video_creation/data/bg_video_library.json
+video_creation/data/outfit_trends.json
