@@ -35,7 +35,7 @@ def _even(value: int) -> int:
 
 
 def _clean_raw_threads_text(text: str, remove_emojis: bool = True) -> str:
-    """Strip Threads metadata headers, links, mentions, and emojis before spelling normalization."""
+    """Strip Threads metadata headers, carousel counters, links, mentions, and emojis before TTS."""
     cleaned = re.sub(
         r"^(?:(?:khoảng\s+)?\d+\s*(?:giây|phút|giờ|ngày|tuần|tháng|năm)(?:\s+trước)?|\d{1,2}/\d{1,2}/\d{2,4})\s*\n+",
         "",
@@ -43,6 +43,7 @@ def _clean_raw_threads_text(text: str, remove_emojis: bool = True) -> str:
         flags=re.IGNORECASE,
     )
     cleaned = re.sub(r"\n+(?:Dịch|Translate)\s*$", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"(?:\s*\n+\s*\d+\s*\n*\s*/\s*\n*\s*\d+|\s+\d+/\d+)\s*$", "", cleaned)
     cleaned = re.sub(r"https?://\S+", " ", cleaned)
     cleaned = re.sub(r"@[A-Za-z0-9_.]+", " ", cleaned)
     cleaned = re.sub(r"\n+", ". ", cleaned)
@@ -221,6 +222,49 @@ def select_auto_music_preset_for_threads(
     return (plan.preset_key, plan.reason)
 
 
+def _card_has_attached_image(png_path: Path) -> bool:
+    """Heuristic: Threads cards with attached photos are tall (height/width >= 0.42)."""
+    if not png_path.is_file():
+        return False
+    try:
+        with Image.open(png_path) as im:
+            w, h = im.size
+        return w > 0 and h >= 520 and (h / w) >= 0.42
+    except Exception:
+        return False
+
+
+def _concat_mp3_list(concat_files: List[Path], list_file: Path, out_mp3: Path) -> float:
+    """Concatenate MP3 clips cleanly with FFmpeg and return resulting duration."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise RuntimeError("ffmpeg not found in PATH.")
+    list_file.write_text(
+        "\n".join(f"file '{p.resolve()}'" for p in concat_files),
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(list_file),
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "192k",
+            str(out_mp3),
+        ],
+        capture_output=True,
+        check=True,
+    )
+    return probe_duration(out_mp3)
+
+
 def generate_threads_tts(
     threads_obj: Dict[str, Any],
     temp_dir: Path,
@@ -231,6 +275,7 @@ def generate_threads_tts(
     lang: str = "vi",
     max_duration: float = 60.0,
     silence_duration: float = 0.32,
+    min_image_card_duration: float = 3.2,
     speed: float = 1.0,
     ai_spellcheck_provider: str = "none",
     ai_spellcheck_api_key: Optional[str] = None,
@@ -320,9 +365,12 @@ def generate_threads_tts(
             speed=speed,
         )
         dur = probe_duration(clip_path)
+        has_img = _card_has_attached_image(png_path)
+        hold_dur = max(0.0, min_image_card_duration - dur) if has_img else 0.0
+        effective_dur = dur + hold_dur
 
         # Stop before adding another comment if we've passed max_duration (keep at least title + 1 comment)
-        if item_idx >= 2 and (current_t + dur) > max_duration:
+        if item_idx >= 2 and (current_t + effective_dur) > max_duration:
             clip_path.unlink(missing_ok=True)
             break
 
@@ -331,45 +379,22 @@ def generate_threads_tts(
             current_t += silence_duration
 
         start_t = current_t
-        end_t = current_t + dur
+        end_t = current_t + effective_dur
         concat_files.append(clip_path)
+        if hold_dur >= 0.2:
+            hold_path = mp3_dir / f"hold_{clip_name}.mp3"
+            create_silence_mp3(hold_path, hold_dur)
+            concat_files.append(hold_path)
         segments.append((png_path, start_t, end_t))
         current_t = end_t
-        print_substep(f"  {clip_name}: {dur:.2f}s ({active_provider}:{active_voice or 'default'}) -> {spoken}")
+        hold_note = f" + giữ ảnh +{hold_dur:.2f}s" if hold_dur >= 0.2 else ""
+        print_substep(f"  {clip_name}: {dur:.2f}s{hold_note} ({active_provider}:{active_voice or 'default'}) -> {spoken}")
 
     if not concat_files:
         raise RuntimeError("No TTS audio clips were generated.")
 
-    list_file = mp3_dir / "concat.txt"
-    list_file.write_text(
-        "\n".join(f"file '{p.resolve()}'" for p in concat_files),
-        encoding="utf-8",
-    )
     voice_all = temp_dir / "voice_all.mp3"
-    ffmpeg_bin = shutil.which("ffmpeg")
-    if not ffmpeg_bin:
-        raise RuntimeError("ffmpeg not found in PATH.")
-
-    subprocess.run(
-        [
-            ffmpeg_bin,
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(list_file),
-            "-c:a",
-            "libmp3lame",
-            "-b:a",
-            "192k",
-            str(voice_all),
-        ],
-        capture_output=True,
-        check=True,
-    )
-    total_duration = probe_duration(voice_all)
+    total_duration = _concat_mp3_list(concat_files, mp3_dir / "concat.txt", voice_all)
     # Extend the last card segment cleanly to total_duration
     if segments:
         last_png, last_start, _ = segments[-1]
@@ -1276,11 +1301,13 @@ def remix_rendered_video(
         tmp_out.replace(video_path)
         return video_path
 
-    # Full visual remix using cached PNGs + voice_all.mp3 (0s browser, 0s TTS)
+    # Full visual remix using cached PNGs + mp3 clips (0s browser, 0s TTS; holds image cards >= 3.2s)
     mp3_dir = temp_dir / "mp3"
     png_dir = temp_dir / "png"
-    silence_dur = probe_duration(mp3_dir / "silence.mp3") if (mp3_dir / "silence.mp3").is_file() else 0.0
+    silence_mp3 = mp3_dir / "silence.mp3"
+    silence_dur = probe_duration(silence_mp3) if silence_mp3.is_file() else 0.0
     segments: List[Tuple[Path, float, float]] = []
+    remix_concat: List[Path] = []
     cur_t = 0.0
     candidates: List[Tuple[Path, Path]] = [(mp3_dir / "title.mp3", png_dir / "title.png")]
     idx = 0
@@ -1290,13 +1317,26 @@ def remix_rendered_video(
             candidates.append((mp3_dir / f"comment_{idx}.mp3", c_png))
         idx += 1
 
-    for clip_mp3, clip_png in candidates:
+    for clip_idx, (clip_mp3, clip_png) in enumerate(candidates):
         if not clip_mp3.is_file() or not clip_png.is_file():
             continue
+        if clip_idx > 0 and silence_mp3.is_file() and silence_dur > 0:
+            remix_concat.append(silence_mp3)
+            cur_t += silence_dur
         d = probe_duration(clip_mp3)
-        end_t = min(total_duration, cur_t + d + silence_dur)
+        hold_dur = max(0.0, 3.2 - d) if _card_has_attached_image(clip_png) else 0.0
+        remix_concat.append(clip_mp3)
+        if hold_dur >= 0.2:
+            hold_mp3 = mp3_dir / f"hold_{clip_mp3.stem}.mp3"
+            create_silence_mp3(hold_mp3, hold_dur)
+            remix_concat.append(hold_mp3)
+        end_t = cur_t + d + hold_dur
         segments.append((clip_png, cur_t, end_t))
         cur_t = end_t
+
+    if remix_concat:
+        total_duration = _concat_mp3_list(remix_concat, mp3_dir / "concat.txt", voice_all)
+
     if segments:
         last_png, last_start, _ = segments[-1]
         segments[-1] = (last_png, last_start, total_duration)
