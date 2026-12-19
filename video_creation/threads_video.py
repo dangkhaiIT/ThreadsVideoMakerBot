@@ -14,6 +14,11 @@ from PIL import Image, ImageDraw
 from TTS.edge_tts import EdgeTTS
 from TTS.piper_tts import PiperTTS
 from TTS.vieneu_tts import VieNeuTTS
+from threads.bg_video_agent import (
+    BG_STYLE_SPECS,
+    hunt_background_videos,
+    inspect_clip_quality,
+)
 from threads.music_agent import (
     analyze_music_brief,
     classify_threads_mood,
@@ -418,39 +423,8 @@ def _pick_local_media(path_str: Optional[str], valid_exts: set[str]) -> Optional
 
 
 AUTO_BG_VIDEO_PRESETS: Dict[str, Dict[str, Any]] = {
-    "auto-cooking": {
-        "label": "🍳 Nấu ăn ASMR (tự tìm nhiều clip)",
-        "queries": [
-            "cooking ASMR chopping food preparation no talking #shorts",
-            "silent home cooking frying aesthetic cozy #shorts",
-            "street food cooking sizzling closeup no talking #shorts",
-            "chopping vegetables meat knife asmr #shorts",
-            "late night cooking noodles aesthetic no talking #shorts",
-        ],
-    },
-    "auto-cafe": {
-        "label": "☕ Pha chế / Cafe chill (tự tìm)",
-        "queries": [
-            "aesthetic coffee making pouring ASMR no talking #shorts",
-            "matcha latte ice pouring cafe aesthetic #shorts",
-            "rainy coffee shop desk aesthetic lofi #shorts",
-        ],
-    },
-    "auto-satisfying": {
-        "label": "🧼 Cắt ghép / ASMR (tự tìm)",
-        "queries": [
-            "satisfying kinetic sand soap cutting ASMR no talking #shorts",
-            "oddly satisfying clay slime mixing asmr #shorts",
-        ],
-    },
-    "auto-coloring": {
-        "label": "🎨 POV Tô màu / Vẽ tranh (kiểu @zkaoakhhee)",
-        "queries": [
-            "tô màu thư giãn #shorts",
-            "coloring markers satisfying #shorts",
-            "relaxing coloring pages alcohol markers asmr",
-        ],
-    },
+    key: {"label": spec.label, "queries": list(spec.yt_queries)}
+    for key, spec in BG_STYLE_SPECS.items()
 }
 
 _BG_SKIP_TITLE_RE = re.compile(
@@ -598,6 +572,10 @@ def batch_research_background_videos(
                     dl_ydl.download([vid_url])
                 if target.is_file() and target.stat().st_size > 10_000:
                     trim_black_edges_inplace(target)
+                    ok_clip, _ = inspect_clip_quality(target)
+                    if not ok_clip:
+                        target.unlink(missing_ok=True)
+                        continue
                     vw, vh = _probe_video_size(target)
                     if vh > vw > 0:
                         downloaded.append(target)
@@ -1155,6 +1133,21 @@ def render_threads_video(
         raise RuntimeError(f"FFmpeg render failed:\n{res.stderr}")
 
     print_substep(f"Done! Video saved to: {final_path}", style="bold green")
+    if final_path.stem != "_director_preview" and not final_path.name.startswith("."):
+        try:
+            thumb_out = final_path.with_name(f"{final_path.stem}_thumb.jpg")
+            # Prefer a card that contains an attached photo for maximum curiosity
+            best_card = next((p for p, _, _ in segments if _card_has_attached_image(p)), segments[0][0] if segments else None)
+            generate_hook_thumbnail(
+                threads_obj=threads_obj,
+                out_path=thumb_out,
+                bg_video_path=bg_video_path,
+                card_png_path=best_card,
+                topic_hint=topic_hint,
+                director_prompt=director_prompt,
+            )
+        except Exception:
+            pass
     return final_path
 
 
@@ -1202,6 +1195,201 @@ def create_preview_thread_card(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path, "PNG")
     return out_path
+
+
+def _load_vi_font(size: int, bold: bool = True) -> Any:
+    from PIL import ImageFont
+
+    candidates = (
+        [Path("fonts/Roboto-Black.ttf"), Path("fonts/Roboto-Bold.ttf"), Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf")]
+        if bold
+        else [Path("fonts/Roboto-Medium.ttf"), Path("fonts/Roboto-Regular.ttf"), Path("/System/Library/Fonts/Supplemental/Arial.ttf")]
+    )
+    for fp in candidates:
+        if fp.is_file():
+            try:
+                return ImageFont.truetype(str(fp), size)
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
+def generate_hook_thumbnail(
+    threads_obj: Dict[str, Any],
+    out_path: Path,
+    bg_video_path: Optional[Path] = None,
+    card_png_path: Optional[Path] = None,
+    topic_hint: str = "",
+    director_prompt: str = "",
+    width: int = 1080,
+    height: int = 1920,
+) -> Path:
+    """Create a 9:16 curiosity-hook TikTok cover thumbnail safely inside the 3:4 center profile crop."""
+    import textwrap
+    from PIL import ImageFilter
+    from threads.affiliate_agent import research_affiliate_products
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    bg_img: Optional[Image.Image] = None
+    if ffmpeg_bin and bg_video_path and bg_video_path.is_file():
+        try:
+            dur = probe_duration(bg_video_path)
+            seek_t = max(0.3, min(dur * 0.25, max(0.3, dur - 1.0))) if dur > 1.0 else 0.0
+            tmp_frame = out_path.with_name(f".thumb_bg_{out_path.stem}.jpg")
+            subprocess.run(
+                [ffmpeg_bin, "-y", "-ss", f"{seek_t:.2f}", "-i", str(bg_video_path), "-frames:v", "1", str(tmp_frame)],
+                capture_output=True,
+            )
+            if tmp_frame.is_file():
+                with Image.open(tmp_frame) as im:
+                    src = im.convert("RGB")
+                # Center-crop cover to 1080x1920
+                sw, sh = src.size
+                scale = max(width / max(1, sw), height / max(1, sh))
+                rw, rh = int(sw * scale), int(sh * scale)
+                resized = src.resize((rw, rh), Image.Resampling.LANCZOS)
+                left = max(0, (rw - width) // 2)
+                top = max(0, (rh - height) // 2)
+                bg_img = resized.crop((left, top, left + width, top + height)).filter(ImageFilter.GaussianBlur(3))
+                tmp_frame.unlink(missing_ok=True)
+        except Exception:
+            bg_img = None
+
+    if bg_img is None:
+        bg_img = Image.new("RGB", (width, height), (20, 24, 34))
+
+    canvas = bg_img.convert("RGBA")
+    # Dark scrim overlay so headline and card pop crisply
+    scrim = Image.new("RGBA", (width, height), (10, 12, 18, 125))
+    canvas = Image.alpha_composite(canvas, scrim)
+    draw = ImageDraw.Draw(canvas)
+
+    raw_title = _clean_raw_threads_text(str(threads_obj.get("thread_title") or ""), remove_emojis=True)
+    aff = research_affiliate_products(raw_title, threads_obj.get("comments", []))
+    hint = (topic_hint or str(threads_obj.get("topic") or "")).strip().lower()
+
+    if hint == "affiliate" or aff.get("has_product"):
+        badge_text = "MẤY MOM HỎI NHIỀU"
+        badge_bg = (250, 204, 21, 255)
+        badge_fg = (18, 18, 22, 255)
+        cta_text = "Xem mẫu thật & câu trả lời  >>"
+    elif hint in ("tam_su", "cong_so", "tai_chinh") or "tâm sự" in (director_prompt or "").lower():
+        badge_text = "GÓC TÂM SỰ"
+        badge_bg = (99, 102, 241, 255)
+        badge_fg = (255, 255, 255, 255)
+        cta_text = "Nghe hết câu chuyện  >>"
+    else:
+        badge_text = "CHUYỆN TRÊN THREADS"
+        badge_bg = (244, 63, 94, 255)
+        badge_fg = (255, 255, 255, 255)
+        cta_text = "Xem bình luận cực cuốn  >>"
+
+    # TikTok 3:4 grid safe zone is y=260..1660 -> anchor cleanly from y=340
+    cur_y = 330
+    font_badge = _load_vi_font(34, bold=True)
+    bbox = draw.textbbox((0, 0), badge_text, font=font_badge)
+    bw = (bbox[2] - bbox[0]) + 54
+    bh = (bbox[3] - bbox[1]) + 28
+    bx = (width - bw) // 2
+    draw.rounded_rectangle([(bx, cur_y), (bx + bw, cur_y + bh)], radius=24, fill=badge_bg)
+    draw.text((bx + 27, cur_y + 11), badge_text, fill=badge_fg, font=font_badge)
+    cur_y += bh + 34
+
+    # Punchy hook headline (max 3 lines, crisp dark stroke)
+    hook = raw_title[:68].strip()
+    if len(raw_title) > 68:
+        hook = hook.rsplit(" ", 1)[0].rstrip(",;:") + "...?"
+    if hook:
+        hook = hook[0].upper() + hook[1:]
+    else:
+        hook = "Câu chuyện đang gây bão trên Threads..."
+
+    font_hook = _load_vi_font(58, bold=True)
+    hook_lines = textwrap.wrap(hook, width=24)[:3]
+    for l_idx, line in enumerate(hook_lines):
+        lb = draw.textbbox((0, 0), line, font=font_hook)
+        lw = lb[2] - lb[0]
+        lx = (width - lw) // 2
+        fill_col = (254, 240, 138, 255) if l_idx == 0 else (255, 255, 255, 255)
+        draw.text(
+            (lx, cur_y),
+            line,
+            fill=fill_col,
+            font=font_hook,
+            stroke_width=6,
+            stroke_fill=(12, 14, 20, 255),
+        )
+        cur_y += 74
+
+    cur_y += 22
+    # Mini card preview with drop shadow
+    if card_png_path and card_png_path.is_file():
+        try:
+            with Image.open(card_png_path) as cim:
+                card = cim.convert("RGBA")
+            cw, ch = card.size
+            target_w = 820
+            target_h = int(ch * target_w / max(1, cw))
+            if target_h > 640:
+                target_h = 640
+                target_w = int(cw * target_h / max(1, ch))
+            card = card.resize((target_w, target_h), Image.Resampling.LANCZOS)
+            cx = (width - target_w) // 2
+            shadow = Image.new("RGBA", (target_w + 28, target_h + 28), (0, 0, 0, 0))
+            sdraw = ImageDraw.Draw(shadow)
+            sdraw.rounded_rectangle([(14, 14), (target_w + 14, target_h + 14)], radius=24, fill=(0, 0, 0, 150))
+            shadow = shadow.filter(ImageFilter.GaussianBlur(12))
+            canvas.alpha_composite(shadow, (cx - 14, cur_y - 8))
+            canvas.alpha_composite(card, (cx, cur_y))
+            cur_y += target_h + 34
+        except Exception:
+            cur_y += 40
+
+    # Bottom CTA pill inside safe zone
+    likes = int(threads_obj.get("thread_likes") or 0)
+    if likes > 0:
+        likes_str = f"{likes / 1000:.1f}K" if likes >= 1000 else str(likes)
+        cta_text = f"{likes_str} TIM  •  {cta_text}"
+    font_cta = _load_vi_font(32, bold=True)
+    cb = draw.textbbox((0, 0), cta_text, font=font_cta)
+    cw_p = (cb[2] - cb[0]) + 56
+    ch_p = (cb[3] - cb[1]) + 28
+    cx_p = (width - cw_p) // 2
+    cy_p = min(cur_y, 1540)
+    draw.rounded_rectangle([(cx_p, cy_p), (cx_p + cw_p, cy_p + ch_p)], radius=24, fill=(17, 24, 39, 230), outline=(255, 255, 255, 90), width=2)
+    draw.text((cx_p + 28, cy_p + 11), cta_text, fill=(255, 255, 255, 255), font=font_cta)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.convert("RGB").save(out_path, "JPEG", quality=92)
+    print_substep(f"🖼️ Đã tạo Thumbnail TikTok 9:16: {out_path.name}", style="green")
+    return out_path
+
+
+def create_thumbnail_for_existing_video(video_path: Path) -> Path:
+    """Generate/refresh a 9:16 hook thumbnail for an already-rendered video in results/threads/."""
+    if not video_path.is_file():
+        raise FileNotFoundError(f"Không tìm thấy video: {video_path}")
+    temp_dir = Path("assets/temp") / video_path.stem
+    data_file = temp_dir / "threads_data.json"
+    threads_obj: Dict[str, Any] = (
+        json.loads(data_file.read_text(encoding="utf-8"))
+        if data_file.is_file()
+        else {"thread_id": video_path.stem, "thread_title": f"Video {video_path.stem}", "comments": []}
+    )
+    png_dir = temp_dir / "png"
+    best_card: Optional[Path] = None
+    if png_dir.is_dir():
+        pngs = [png_dir / "title.png", *sorted(png_dir.glob("comment_*.png"))]
+        best_card = next((p for p in pngs if p.is_file() and _card_has_attached_image(p)), None)
+        if not best_card:
+            best_card = next((p for p in pngs if p.is_file()), None)
+    thumb_out = video_path.with_name(f"{video_path.stem}_thumb.jpg")
+    return generate_hook_thumbnail(
+        threads_obj=threads_obj,
+        out_path=thumb_out,
+        bg_video_path=video_path,
+        card_png_path=best_card,
+    )
 
 
 def remix_rendered_video(

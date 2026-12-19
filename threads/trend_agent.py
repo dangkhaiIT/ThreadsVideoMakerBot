@@ -14,6 +14,7 @@ from threads.discovery import (
     get_done_thread_ids,
     rank_and_filter_candidates,
 )
+from threads.affiliate_agent import research_affiliate_products
 from threads.scraper import (
     _EXTRACT_CARDS_JS,
     _dismiss_popups,
@@ -210,6 +211,7 @@ def evaluate_post_with_comments(
     else:
         reasons.append("Chưa nhiều cmt dài")
 
+    aff = research_affiliate_products(candidate.get("text", ""), top_comments)
     return {
         "post_id": main_id,
         "url": candidate["url"],
@@ -222,6 +224,7 @@ def evaluate_post_with_comments(
         "quality_comment_count": quality_count,
         "reason": " • ".join(reasons),
         "top_comments": top_comments,
+        "affiliate_research": aff if (aff.get("has_product") or topic_key == "affiliate") else None,
     }
 
 

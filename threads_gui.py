@@ -15,6 +15,8 @@ from typing import Any, Dict, List, Optional
 
 from TTS.piper_tts import discover_piper_voices
 from TTS.vieneu_tts import list_vieneu_voices
+from threads.affiliate_agent import research_affiliate_products
+from threads.bg_video_agent import hunt_background_videos
 from threads.music_agent import edit_background_music, research_track_for_plan
 from threads.scraper import has_valid_threads_session, import_threads_cookies
 from threads.telegram_bot import detect_telegram_chat_id, read_telegram_gui_status
@@ -27,6 +29,7 @@ from video_creation.threads_video import (
     auto_fetch_background_video,
     batch_research_background_videos,
     create_preview_thread_card,
+    create_thumbnail_for_existing_video,
     download_video_from_url,
     probe_duration,
     remix_rendered_video,
@@ -247,6 +250,7 @@ def _list_videos() -> List[Dict[str, Any]]:
     videos: List[Dict[str, Any]] = []
     for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True):
         stat = p.stat()
+        thumb_path = RESULTS_DIR / f"{p.stem}_thumb.jpg"
         videos.append(
             {
                 "name": p.name,
@@ -254,6 +258,8 @@ def _list_videos() -> List[Dict[str, Any]]:
                 "mtime": int(stat.st_mtime),
                 "url": f"/videos/{urllib.parse.quote(p.name)}",
                 "has_remix": (ROOT_DIR / "assets" / "temp" / p.stem / "voice_all.mp3").is_file(),
+                "has_thumb": thumb_path.is_file(),
+                "thumb_url": f"/thumbs/{urllib.parse.quote(thumb_path.name)}",
             }
         )
     return videos
@@ -681,6 +687,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <select id="v_bg_video_preset">
               <option value="">-- Tự chọn file có sẵn / không preset --</option>
               <option value="auto-director">🎬 Tự tìm video theo chủ đề Agent</option>
+              <option value="auto-black-gloves">🧤 Nấu ăn găng đen / Thớt gỗ (@tp.ho.kem.keng)</option>
+              <option value="auto-fruit">🍓 Cắt / Hái trái cây POV</option>
               <option value="auto-cooking">🍳 Nấu ăn ASMR (tự tìm nhiều clip)</option>
               <option value="auto-cafe">☕ Pha chế / Cafe chill (tự tìm)</option>
               <option value="auto-satisfying">🧼 Cắt ghép / ASMR (tự tìm)</option>
@@ -690,9 +698,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
               <option value="csgo-surf">CSGO Surf</option>
               <option value="cluster-truck">Cluster Truck</option>
             </select>
-            <button id="btnFetchBgVid" type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="fetchBgVideoNow()">🔍 Tải 3 clip</button>
+            <button id="btnFetchBgVid" type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="fetchBgVideoNow()">🔍 Săn 3 clip</button>
           </div>
         </div>
+      </div>
+
+      <label>🕵️ Hoặc gõ mô tả cho Agent Săn Video Nền tự tìm &amp; lọc clip sạch (không viền đen / không đứng hình)</label>
+      <div style="display:flex; gap:6px;">
+        <input id="v_bg_hunt_prompt" type="text" placeholder="vd: nấu ăn găng tay đen thớt gỗ, hái trái cây, tô màu, pha matcha..." />
+        <button id="btnHuntBgAgent" type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="fetchBgVideoNow(true)">🕵️ Agent tự săn</button>
       </div>
 
       <div class="row">
@@ -1033,25 +1047,32 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
   }
 
-  async function fetchBgVideoNow() {
-    const btn = document.getElementById('btnFetchBgVid');
+  async function fetchBgVideoNow(fromHunt=false) {
+    const btn = document.getElementById(fromHunt ? 'btnHuntBgAgent' : 'btnFetchBgVid');
     const bgVideo = document.getElementById('v_bg_video').value.trim();
-    const preset = document.getElementById('v_bg_video_preset').value || 'auto-cooking';
+    const huntPrompt = (document.getElementById('v_bg_hunt_prompt')?.value || '').trim();
+    const preset = document.getElementById('v_bg_video_preset').value || 'auto-black-gloves';
     btn.disabled = true;
-    btn.textContent = '⏳ Đang tải...';
+    btn.textContent = '⏳ Agent đang săn & lọc...';
     try {
-      const res = await api('/api/backgrounds/fetch-video', 'POST', { bg_video: bgVideo, preset, count: 3 });
+      const res = await api('/api/backgrounds/fetch-video', 'POST', {
+        bg_video: fromHunt ? '' : bgVideo,
+        preset,
+        hunt_prompt: fromHunt ? (huntPrompt || preset) : '',
+        count: 3,
+      });
       if (!res.ok) {
         alert(res.error || 'Không tìm/tải được video nền.');
         return;
       }
-      if (bgVideo.startsWith('http://') || bgVideo.startsWith('https://')) {
+      if (!fromHunt && (bgVideo.startsWith('http://') || bgVideo.startsWith('https://'))) {
         document.getElementById('v_bg_video').value = res.path;
       }
-      alert('✅ Đã tải ' + (res.count || 1) + ' video nền:\n' + (res.names || [res.name]).join('\n'));
+      const extra = (res.rejected && res.rejected.length) ? ` (đã lọc bỏ ${res.rejected.length} clip lỗi/viền đen)` : '';
+      alert(`✅ Agent đã săn ${res.count || 1} clip sạch${extra}:\n` + (res.names || [res.name]).join('\n'));
     } finally {
       btn.disabled = false;
-      btn.textContent = '🔍 Tải 3 clip';
+      btn.textContent = fromHunt ? '🕵️ Agent tự săn' : '🔍 Săn 3 clip';
     }
   }
 
@@ -1336,6 +1357,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <strong>@${escHtml(c.author || 'ẩn danh')}</strong> (${c.likes || 0} ♥): ${escHtml(c.text)}
         </div>
       `).join('');
+      const aff = item.affiliate_research;
+      const affBox = (aff && aff.primary_keyword) ? `
+        <div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:#0d1a26; border:1px solid #1e3a5f; font-size:12px;">
+          <div><strong>🛒 Gợi ý gắn Affiliate:</strong> ${escHtml(aff.summary || aff.primary_keyword)}</div>
+          <div style="margin-top:4px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <span>Từ khoá tìm giỏ: <code>${escHtml(aff.primary_keyword)}</code></span>
+            <button type="button" class="btn btn-secondary" style="padding:2px 8px; font-size:11px;" onclick='navigator.clipboard.writeText(${JSON.stringify(aff.primary_keyword)}); this.textContent="✅ Đã copy";'>📋 Copy</button>
+            ${aff.shopee_url ? `<a class="dl" href="${escHtml(aff.shopee_url)}" target="_blank">🛍️ Tìm Shopee</a>` : ''}
+            ${aff.tiktok_search_url ? `<a class="dl" href="${escHtml(aff.tiktok_search_url)}" target="_blank">🎵 Tìm TikTok</a>` : ''}
+          </div>
+        </div>` : '';
       return `
         <div class="trend-card">
           <div class="trend-head">
@@ -1345,6 +1377,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <div class="trend-reason">✨ ${escHtml(item.reason)}</div>
           <div class="trend-body">${escHtml(item.text)}</div>
           ${cmts ? `<div class="trend-cmts">${cmts}</div>` : ''}
+          ${affBox}
           <div class="actions" style="margin-top:10px;">
             <button type="button" class="btn btn-primary" style="padding:8px 13px;font-size:13px;" onclick='createVideoFromTrend(${JSON.stringify(item.url)})'>🎬 Tạo Video Bài Này</button>
             <a class="btn btn-secondary" style="padding:8px 13px;font-size:13px;text-decoration:none;" href="${escHtml(item.url)}" target="_blank">🔗 Mở trên Threads</a>
@@ -1538,6 +1571,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     const opts = [
       { value: 'keep', label: '-- Giữ nguyên video nền hiện tại (~1 giây) --' },
       { value: 'preset:auto-director', label: '🎬 Tự tìm clip nền mới theo chủ đề Agent' },
+      { value: 'preset:auto-black-gloves', label: '🧤 Nấu ăn găng đen / Thớt gỗ' },
+      { value: 'preset:auto-fruit', label: '🍓 Cắt / Hái trái cây POV' },
       { value: 'preset:auto-cooking', label: '🍳 Nấu ăn ASMR' },
       { value: 'preset:auto-cafe', label: '☕ Pha chế / Cafe chill' },
       { value: 'preset:auto-coloring', label: '🎨 POV Tô màu / Vẽ tranh (Affiliate)' },
@@ -1586,6 +1621,21 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
   }
 
+  async function makeThumb(videoName, btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳...';
+    try {
+      const res = await api('/api/videos/thumbnail', 'POST', { name: videoName });
+      if (!res.ok) {
+        alert(res.error || 'Tạo thumbnail thất bại');
+        return;
+      }
+      await loadVideos();
+    } finally {
+      btnEl.disabled = false;
+    }
+  }
+
   async function loadVideos() {
     const data = await api('/api/videos');
     const list = document.getElementById('videoList');
@@ -1601,7 +1651,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div class="video-item">
         <div class="video-meta">
           <span><strong>${escHtml(v.name)}</strong> (${v.size_mb} MB)</span>
-          <div style="display:flex; gap:10px; align-items:center;">
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            ${v.has_thumb ? `<a class="dl" href="${v.thumb_url}?t=${bust}" download="${escHtml(v.name.replace('.mp4', '_thumb.jpg'))}">🖼️ Tải Thumb</a>` : ''}
+            <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="makeThumb('${escHtml(v.name)}', this)">${v.has_thumb ? '🔄 Tạo lại Thumb' : '🖼️ Tạo Thumb'}</button>
             ${v.has_remix ? `<button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="toggleRemixBox('${sid}')">🎨 Đổi nền / Nhạc</button>` : ''}
             <a class="dl" href="${v.url}" download="${escHtml(v.name)}">⬇ Tải về</a>
           </div>
@@ -1773,6 +1825,14 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
             self._serve_file_with_range(file_path, "video/mp4")
+            return
+        if parsed.path.startswith("/thumbs/"):
+            filename = Path(urllib.parse.unquote(parsed.path[len("/thumbs/"):])).name
+            file_path = (RESULTS_DIR / filename).resolve()
+            if not file_path.is_file() or file_path.parent != RESULTS_DIR.resolve():
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self._serve_file_with_range(file_path, "image/jpeg")
             return
         self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -2011,6 +2071,29 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
 
+        if parsed.path == "/api/videos/thumbnail":
+            data = self._read_json_body()
+            video_name = Path(str(data.get("name", ""))).name
+            target_mp4 = (RESULTS_DIR / video_name).resolve()
+            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+                self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
+                return
+            try:
+                thumb_p = create_thumbnail_for_existing_video(target_mp4)
+                self._send_json({"ok": True, "thumb_url": f"/thumbs/{urllib.parse.quote(thumb_p.name)}"})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/affiliate/research":
+            data = self._read_json_body()
+            res = research_affiliate_products(
+                str(data.get("text", "")),
+                data.get("comments") if isinstance(data.get("comments"), list) else None,
+            )
+            self._send_json({"ok": True, **res})
+            return
+
         if parsed.path == "/api/confirm-login":
             self._send_json({"ok": JOBS.send_input("\n")})
             return
@@ -2061,19 +2144,27 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/backgrounds/fetch-video":
             data = self._read_json_body()
             bg_video = str(data.get("bg_video", "")).strip()
-            preset = str(data.get("preset", "")).strip() or "auto-cooking"
+            preset = str(data.get("preset", "")).strip() or "auto-black-gloves"
+            hunt_prompt = str(data.get("hunt_prompt", "")).strip()
             count = max(1, min(6, int(data.get("count", 3) or 3)))
             try:
+                rejected_list: List[str] = []
                 if bg_video.startswith(("http://", "https://")):
                     saved = download_video_from_url(bg_video, bg_dir=BG_VIDEO_DIR)
                     saved_list = [saved] if saved and saved.is_file() else []
-                elif preset.startswith("auto-") or preset.startswith("auto:"):
-                    saved_list = batch_research_background_videos(preset, count=count, bg_dir=BG_VIDEO_DIR)
+                elif hunt_prompt or preset.startswith("auto-") or preset.startswith("auto:"):
+                    hunt_res = hunt_background_videos(
+                        hunt_prompt or preset,
+                        count=count,
+                        bg_dir=BG_VIDEO_DIR,
+                    )
+                    saved_list = [Path(p) for p in hunt_res.get("clips", []) if Path(p).is_file()]
+                    rejected_list = list(hunt_res.get("rejected") or [])
                 else:
                     saved = resolve_background_video(bg_video, preset=preset)
                     saved_list = [saved] if saved and saved.is_file() else []
                 if not saved_list:
-                    self._send_json({"ok": False, "error": "Không tải được video nền. Thử chọn preset khác hoặc dán link video khác."}, status=400)
+                    self._send_json({"ok": False, "error": "Không tìm thấy clip sạch phù hợp. Hãy thử mô tả khác hoặc dán link trực tiếp."}, status=400)
                     return
                 self._send_json({
                     "ok": True,
@@ -2081,6 +2172,7 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     "name": saved_list[0].name,
                     "names": [p.name for p in saved_list],
                     "count": len(saved_list),
+                    "rejected": rejected_list,
                 })
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)

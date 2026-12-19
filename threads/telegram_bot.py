@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import requests
 
+from threads.affiliate_agent import research_affiliate_products
 from threads.discovery import DEFAULT_DONE_FILE, mark_thread_done
 from threads.scraper import extract_threads_post, parse_threads_url
 from threads.trend_agent import DEFAULT_TRENDS_FILE, TREND_TOPICS, research_threads_trends
@@ -153,6 +154,15 @@ def build_tiktok_caption(
         lines.append("💬 Bạn nghĩ sao về câu chuyện này? Để lại bình luận bên dưới nhé!")
     lines.append("")
     lines.append(" ".join(tags[:8]))
+    aff = item.get("affiliate_research")
+    if isinstance(aff, dict) and aff.get("primary_keyword"):
+        kw_esc = html.escape(str(aff["primary_keyword"]))
+        sum_esc = html.escape(str(aff.get("summary") or kw_esc))
+        lines.append("")
+        lines.append(f"🛒 <b>Gợi ý gắn Affiliate:</b> {sum_esc}")
+        lines.append(f"• Từ khoá tìm giỏ TikTok Shop: <code>{kw_esc}</code>")
+        if aff.get("shopee_url"):
+            lines.append(f"• <a href=\"{html.escape(aff['shopee_url'])}\">Xem mẫu giá trên Shopee</a>")
     return "\n".join(lines)
 
 
@@ -302,6 +312,14 @@ class TelegramBotClient:
                 files={"video": (video_path.name, fh, "video/mp4")},
             )
 
+    def send_photo(self, chat_id: str | int, photo_path: Path, caption: str = "") -> Dict[str, Any]:
+        with photo_path.open("rb") as fh:
+            return self._post(
+                "sendPhoto",
+                data={"chat_id": str(chat_id), "caption": caption[:1024], "parse_mode": "HTML"},
+                files={"photo": (photo_path.name, fh, "image/jpeg")},
+            )
+
 
 def _load_json_dict(path: Path) -> Dict[str, Any]:
     if not path.exists():
@@ -342,6 +360,15 @@ def format_trend_telegram_message(item: Dict[str, Any], index: int) -> str:
             if len(c_text) > 220:
                 c_text = c_text[:217] + "..."
             lines.append(f"• <b>@{c_author}</b> ({c.get('likes', 0)} ♥): {c_text}")
+    aff = item.get("affiliate_research")
+    if isinstance(aff, dict) and aff.get("primary_keyword"):
+        kw_esc = html.escape(str(aff["primary_keyword"]))
+        sum_esc = html.escape(str(aff.get("summary") or kw_esc))
+        lines.append("")
+        lines.append(f"🛒 <b>Gợi ý gắn Affiliate:</b> {sum_esc}")
+        lines.append(f"• Từ khoá tìm giỏ TikTok Shop: <code>{kw_esc}</code>")
+        if aff.get("shopee_url"):
+            lines.append(f"• <a href=\"{html.escape(aff['shopee_url'])}\">Xem mẫu giá trên Shopee</a>")
     return "\n".join(lines)
 
 
@@ -927,6 +954,16 @@ def _run_telegram_poll_loop(
                                 top_comments=[{"text": c.get("comment_body", "")} for c in threads_obj.get("comments", [])],
                             )
                             client.send_video(sender_chat_id, mp4_path, caption=caption)
+                            thumb_path = mp4_path.with_name(f"{mp4_path.stem}_thumb.jpg")
+                            if thumb_path.is_file():
+                                aff_info = research_affiliate_products(
+                                    threads_obj.get("thread_title", ""),
+                                    threads_obj.get("comments", []),
+                                )
+                                thumb_cap = "🖼️ Ảnh bìa (Thumbnail 9:16) gợi ý khi đăng TikTok"
+                                if aff_info.get("has_product"):
+                                    thumb_cap += f"\n🛒 Từ khoá tìm giỏ TikTok Shop: <code>{html.escape(aff_info['primary_keyword'])}</code>"
+                                client.send_photo(sender_chat_id, thumb_path, caption=thumb_cap)
                             print_substep(f"✅ Đã dựng & gửi video qua Telegram: {mp4_path.name}", style="bold green")
                         except Exception as exc:
                             print_substep(f"❌ Tạo video lỗi: {exc}", style="red")
@@ -1021,6 +1058,16 @@ def _run_telegram_poll_loop(
                             top_comments=item.get("top_comments"),
                         )
                         client.send_video(cb_chat_id, mp4_path, caption=caption)
+                        thumb_path = mp4_path.with_name(f"{mp4_path.stem}_thumb.jpg")
+                        if thumb_path.is_file():
+                            aff_info = item.get("affiliate_research") or research_affiliate_products(
+                                threads_obj.get("thread_title", ""),
+                                threads_obj.get("comments", []),
+                            )
+                            thumb_cap = "🖼️ Ảnh bìa (Thumbnail 9:16) gợi ý khi đăng TikTok"
+                            if isinstance(aff_info, dict) and aff_info.get("primary_keyword"):
+                                thumb_cap += f"\n🛒 Từ khoá tìm giỏ TikTok Shop: <code>{html.escape(str(aff_info['primary_keyword']))}</code>"
+                            client.send_photo(cb_chat_id, thumb_path, caption=thumb_cap)
                         print_substep(f"✅ Đã dựng & gửi video @{author_tag} qua Telegram: {mp4_path.name}", style="bold green")
                         if cb_msg_id:
                             try:
