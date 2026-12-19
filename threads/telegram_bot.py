@@ -115,6 +115,7 @@ _TOPIC_HASHTAGS: Dict[str, List[str]] = {
     "tai_chinh": ["#taichinh", "#thuetro", "#tietkiem", "#nguoitre", "#threads"],
     "gen_z": ["#genz", "#threads", "#xuhuong", "#giaitri", "#tiktokvn"],
     "goc_nhin": ["#gocnhin", "#quandiem", "#tranhluan", "#threads", "#xuhuong"],
+    "affiliate": ["#review", "#gocsando", "#threads", "#tiktokshop", "#xuhuong"],
 }
 
 
@@ -143,10 +144,13 @@ def build_tiktok_caption(
     if "#fyp" not in tags:
         tags.append("#fyp")
 
-    lines = [f"🎙️ {clean_title}" if clean_title else "🎙️ Tâm sự trên Threads"]
-    if author:
+    lines = [f"🛍️ {clean_title}" if topic == "affiliate" and clean_title else (f"🎙️ {clean_title}" if clean_title else "🎙️ Tâm sự trên Threads")]
+    if author and topic != "affiliate":
         lines.append(f"Nguồn Threads: @{author}")
-    lines.append("💬 Bạn nghĩ sao về câu chuyện này? Để lại bình luận bên dưới nhé!")
+    if topic == "affiliate":
+        lines.append("🛒 Mấy bà hay hỏi món này nè 👇 Ghé giỏ hàng góc trái xem chi tiết nha ✨")
+    else:
+        lines.append("💬 Bạn nghĩ sao về câu chuyện này? Để lại bình luận bên dưới nhé!")
     lines.append("")
     lines.append(" ".join(tags[:8]))
     return "\n".join(lines)
@@ -429,6 +433,17 @@ _TG_TOPIC_ALIASES: Dict[str, str] = {
     "goc_nhin": "goc_nhin",
     "gócnhìn": "goc_nhin",
     "tranhluan": "goc_nhin",
+    "affiliate": "affiliate",
+    "sando": "affiliate",
+    "sănđồ": "affiliate",
+    "xinlink": "affiliate",
+    "muasam": "affiliate",
+    "muasắm": "affiliate",
+    "rcm": "affiliate",
+    "shop": "affiliate",
+    "thoitrang": "affiliate",
+    "mypham": "affiliate",
+    "giadung": "affiliate",
 }
 
 
@@ -855,6 +870,7 @@ def _run_telegram_poll_loop(
                         "  <code>/trend taichinh</code> — Nhà trọ &amp; Tài chính\n"
                         "  <code>/trend genz</code> — Gen Z &amp; Hỏi đáp\n"
                         "  <code>/trend gocnhin</code> — Góc nhìn &amp; Tranh luận\n"
+                        "  <code>/trend affiliate</code> — 🛒 Săn Đồ / Xin Link Affiliate\n"
                         "  <code>/trend từ khoá bất kỳ</code> — Tìm theo từ khoá riêng\n"
                         "• Hoặc dán trực tiếp link Threads để dựng video + nhận caption TikTok!",
                     )

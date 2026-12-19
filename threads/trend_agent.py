@@ -55,7 +55,16 @@ TREND_TOPICS: Dict[str, Dict[str, Any]] = {
         "label": "🗣️ Góc nhìn & Tranh luận",
         "keywords": ["quan điểm", "theo mọi người", "có nên", "đúng hay sai", "góc nhìn"],
     },
+    "affiliate": {
+        "label": "🛒 Săn Đồ / Xin Link Affiliate",
+        "keywords": ["mấy mom rcm", "xin link", "áo thun", "son dưỡng", "đồ gia dụng", "mua ở đâu"],
+    },
 }
+
+_AFFILIATE_INTENT_RE = re.compile(
+    r"(?i)(?:\b(?:rcm|recommend|xin link|gắn link|mua ở đâu|hãng nào|loại nào|son|kem|dưỡng|"
+    r"áo|quần|váy|giày|túi|gia dụng|shopee|tiktok shop|order|dùng ổn|pass|review)\b|mấy mom|mấy bà)"
+)
 
 _STOPWORDS_VI = frozenset({
     "của", "và", "là", "có", "không", "được", "cho", "với", "trong", "này", "đó",
@@ -127,6 +136,7 @@ def evaluate_post_with_comments(
     blocked_words: Optional[List[str]] = None,
     vietnamese_only: bool = True,
     max_top_comments: int = 5,
+    topic_key: str = "all",
 ) -> Dict[str, Any]:
     """Evaluate a candidate post alongside its replies and build a structured trend entry."""
     blocked = [w.strip().lower() for w in (blocked_words or []) if w.strip()]
@@ -177,15 +187,20 @@ def evaluate_post_with_comments(
     comment_bonus = sum(c["comment_score"] for c in top_comments[:3]) * 0.6
 
     # Combine viral traction, discussion intensity, and quality Vietnamese comment depth
+    has_affiliate_intent = bool(_AFFILIATE_INTENT_RE.search(candidate.get("text", "")))
+    affiliate_bonus = 38.0 if (topic_key == "affiliate" and has_affiliate_intent) else 0.0
     trend_score = round(
         math.log1p(likes) * 18.0
         + math.log1p(replies) * 26.0
         + quality_count * 12.0
-        + min(comment_bonus, 300.0),
+        + min(comment_bonus, 300.0)
+        + affiliate_bonus,
         1,
     )
 
     reasons = [f"{likes:,} tim • {replies:,} cmt"]
+    if has_affiliate_intent and (topic_key == "affiliate" or affiliate_bonus > 0):
+        reasons.append("🛒 Hỏi mua / Xin link sản phẩm")
     if replies >= 30 and likes > 0 and (replies / max(likes, 1)) >= 0.04:
         reasons.append("Tỉ lệ thảo luận cao")
     if quality_count >= 3:
@@ -316,6 +331,7 @@ def research_threads_trends(
                 raw_replies=replies_raw,
                 blocked_words=blocked_words,
                 vietnamese_only=vietnamese_only,
+                topic_key=topic_key,
             )
             researched_items.append(item)
 

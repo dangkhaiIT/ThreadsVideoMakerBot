@@ -36,8 +36,9 @@ DEEP_TOPIC_WORDS_RE = re.compile(
 LIGHT_TOPIC_WORDS_RE = re.compile(
     r"(?i)(?:\b(?:góc thắc mắc|hỏi thật|hỏi nhẹ|xin vía|cứu tui|các bảnh|hài|haha|"
     r"cute|đáng yêu|dễ thương|crush|first date|tỏ tình|người yêu|nữ chính|nam chính|"
-    r"ngôn tình|troll|lầy|flex|kiếp nạn|cười xỉu|ảo thật|red flag|mắc ỉa|chúng mày|vãi)\b|"
-    r"=+\)+|:\)+|\b(?:ny|nữ9|nam9|vl|vkl|vchg)\b)"
+    r"ngôn tình|troll|lầy|flex|kiếp nạn|cười xỉu|ảo thật|red flag|mắc ỉa|chúng mày|vãi|"
+    r"rcm|recommend|xin link|gắn link|mua ở đâu|son dưỡng|áo thun|đồ gia dụng|review)\b|"
+    r"mấy mom|mấy bà|=+\)+|:\)+|\b(?:ny|nữ9|nam9|vl|vkl|vchg)\b)"
 )
 COMMON_EN_TERMS_RE = re.compile(r"\b[a-zA-Z]{4,}\b")
 
@@ -132,7 +133,7 @@ _PROMPT_MOOD_RULES: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("dramatic_ambient", re.compile(r"(?i)(?:drama|căng|kịch tính|hồi hộp|bóc phốt|kinh dị|tâm linh|ma quái|suspense|dark)")),
     ("acoustic_warm", re.compile(r"(?i)(?:guitar|acoustic|mộc|du lịch|bình yên|sáng sớm|nhẹ nhàng ấm)")),
     ("sad_piano", re.compile(r"(?i)(?:piano|buồn|suy|tâm sự|chữa lành|cô đơn|khóc|thất tình|mưa đêm|deep|sad)")),
-    ("lofi_chill", re.compile(r"(?i)(?:lofi|chill|vui|hài|gen z|tình yêu|crush|ngôn tình|cafe|study|cute)")),
+    ("lofi_chill", re.compile(r"(?i)(?:lofi|chill|vui|hài|gen z|tình yêu|crush|ngôn tình|cafe|study|cute|affiliate|săn đồ|review|mua sắm|mỹ phẩm|thời trang|gia dụng|mấy mom|rcm|xin link)")),
 )
 
 
@@ -159,7 +160,7 @@ def classify_threads_mood(
 
     if hint in ("tam_su", "cong_so", "tai_chinh", "goc_nhin"):
         deep_score += 2
-    elif hint in ("tinh_yeu", "gen_z"):
+    elif hint in ("tinh_yeu", "gen_z", "affiliate"):
         light_score += 2
 
     if light_score > deep_score:

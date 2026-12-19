@@ -513,6 +513,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <button class="chip" onclick="applyPreset('đi làm,layoff,nhảy việc,deal lương,sếp')">+ Đi làm &amp; Công sở</button>
           <button class="chip" onclick="applyPreset('thuê trọ,mua nhà,tiết kiệm,tài chính cá nhân')">+ Nhà trọ &amp; Tài chính</button>
           <button class="chip" onclick="applyPreset('các bảnh,xin vía,kinh nghiệm,review')">+ Hỏi đáp &amp; Review</button>
+          <button class="chip" onclick="applyPreset('mấy mom rcm,xin link,áo thun,son dưỡng,đồ gia dụng,mua ở đâu')">+ 🛒 Săn Đồ / Xin Link Affiliate</button>
         </div>
 
         <label>Danh sách @username muốn theo dõi (tuỳ chọn, cách nhau bằng dấu phẩy)</label>
@@ -559,6 +560,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
               <option value="tai_chinh">💸 Nhà trọ &amp; Tài chính</option>
               <option value="gen_z">⚡ Trend Gen Z &amp; Hỏi đáp</option>
               <option value="goc_nhin">🗣️ Góc nhìn &amp; Tranh luận</option>
+              <option value="affiliate">🛒 Săn Đồ / Xin Link Affiliate</option>
             </select>
           </div>
           <div>
@@ -633,9 +635,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
       <!-- SHARED VIDEO SETTINGS (USED BY BOTH TABS) -->
       <hr style="border:none; border-top:1px solid var(--border); margin:20px 0 14px;" />
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
         <strong>⚙️ Cài đặt Video chung (dùng cho cả 2 chế độ)</strong>
-        <button class="btn btn-secondary" style="padding:6px 12px; font-size:12px;" onclick="saveAutoConfig()">💾 Lưu mặc định</button>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary" style="padding:6px 10px; font-size:12px;" onclick="applyAffiliateMode()">🛒 Chế độ Affiliate (@zkaoakhhee)</button>
+          <button class="btn btn-secondary" style="padding:6px 12px; font-size:12px;" onclick="saveAutoConfig()">💾 Lưu mặc định</button>
+        </div>
       </div>
 
       <div class="row">
@@ -679,6 +684,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
               <option value="auto-cooking">🍳 Nấu ăn ASMR (tự tìm nhiều clip)</option>
               <option value="auto-cafe">☕ Pha chế / Cafe chill (tự tìm)</option>
               <option value="auto-satisfying">🧼 Cắt ghép / ASMR (tự tìm)</option>
+              <option value="auto-coloring">🎨 POV Tô màu / Vẽ tranh (kiểu @zkaoakhhee)</option>
               <option value="minecraft">Minecraft Parkour</option>
               <option value="gta">GTA Stunt</option>
               <option value="csgo-surf">CSGO Surf</option>
@@ -849,6 +855,24 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
   function applyPreset(csv) {
     document.getElementById('a_keywords').value = csv;
+  }
+
+  async function applyAffiliateMode() {
+    document.getElementById('a_keywords').value = 'mấy mom rcm,xin link,áo thun,son dưỡng,đồ gia dụng,mua ở đâu';
+    document.getElementById('t_topic').value = 'affiliate';
+    document.getElementById('v_layout').value = 'overlay';
+    document.getElementById('v_card_theme').value = 'light';
+    document.getElementById('v_hide_author').checked = true;
+    document.getElementById('v_bg_video').value = '';
+    document.getElementById('v_bg_video_preset').value = 'auto-coloring';
+    document.getElementById('v_tts').value = 'vieneu';
+    syncVoiceOptions('clone:nho-ngot-ngao', '');
+    syncAudioChoiceOptions('', 'lofi');
+    document.getElementById('v_speed').value = 1.15;
+    document.getElementById('v_bg_volume').value = 0.28;
+    document.getElementById('v_director_prompt').value = 'review sản phẩm lofi chill';
+    await api('/api/config', 'POST', collectSharedConfig());
+    alert('✅ Đã bật & lưu chế độ Affiliate chuẩn @zkaoakhhee (Ẩn tác giả + Thẻ trắng + Nhỏ Ngọt Ngào + Lofi + Nền POV tô màu)!');
   }
 
   async function api(path, method='GET', body=null) {
@@ -1516,6 +1540,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       { value: 'preset:auto-director', label: '🎬 Tự tìm clip nền mới theo chủ đề Agent' },
       { value: 'preset:auto-cooking', label: '🍳 Nấu ăn ASMR' },
       { value: 'preset:auto-cafe', label: '☕ Pha chế / Cafe chill' },
+      { value: 'preset:auto-coloring', label: '🎨 POV Tô màu / Vẽ tranh (Affiliate)' },
     ];
     for (const vf of (localMedia.video_files || [])) {
       opts.push({ value: 'file:' + vf.path, label: '🎬 ' + vf.name });

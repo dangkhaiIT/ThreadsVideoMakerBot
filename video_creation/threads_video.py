@@ -418,6 +418,14 @@ AUTO_BG_VIDEO_PRESETS: Dict[str, Dict[str, Any]] = {
             "oddly satisfying clay slime mixing asmr #shorts",
         ],
     },
+    "auto-coloring": {
+        "label": "🎨 POV Tô màu / Vẽ tranh (kiểu @zkaoakhhee)",
+        "queries": [
+            "tô màu thư giãn #shorts",
+            "coloring markers satisfying #shorts",
+            "relaxing coloring pages alcohol markers asmr",
+        ],
+    },
 }
 
 _BG_SKIP_TITLE_RE = re.compile(
@@ -523,7 +531,7 @@ def batch_research_background_videos(
                         continue
                     if _BG_SKIP_TITLE_RE.search(title):
                         continue
-                    if dur is not None and not (12 <= float(dur) <= 240):
+                    if dur is not None and not (12 <= float(dur) <= 600):
                         continue
                     seen_ids.add(vid_id)
                     candidates.append((vid_id, vid_url, title))
@@ -550,7 +558,10 @@ def batch_research_background_videos(
                     landscape_fallbacks.append(target)
                 continue
             dl_opts = {
-                "format": "bestvideo[vcodec^=avc1][width<=1080][height<=1920][ext=mp4]/bestvideo[width<=1080][height<=1920][ext=mp4]/best[width<=1080][height<=1920][ext=mp4]/best[ext=mp4]",
+                "format": "bestvideo[vcodec^=avc1][height<=1920][ext=mp4]/bestvideo[height<=1920][ext=mp4]/best[ext=mp4]",
+                "js_runtimes": {"node": {}},
+                "remote_components": ["ejs:github"],
+                "max_filesize": 45 * 1024 * 1024,
                 "outtmpl": str(target),
                 "retries": 3,
                 "socket_timeout": 15,
@@ -566,7 +577,7 @@ def batch_research_background_videos(
                     if vh > vw > 0:
                         downloaded.append(target)
                         print_substep(f"Đã tải clip dọc 9:16: {target.name} ({vw}x{vh}, {title[:42]})", style="green")
-                    elif vw >= 720 and vh >= 720:
+                    elif vw >= 1080 and vh >= 720:
                         landscape_fallbacks.append(target)
                     else:
                         target.unlink(missing_ok=True)
