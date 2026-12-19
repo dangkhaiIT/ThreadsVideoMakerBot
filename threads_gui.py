@@ -15,7 +15,11 @@ from typing import Any, Dict, List, Optional
 
 from TTS.piper_tts import discover_piper_voices
 from TTS.vieneu_tts import list_vieneu_voices
-from threads.affiliate_agent import research_affiliate_products
+from threads.affiliate_agent import (
+    create_affiliate_report_for_video,
+    load_affiliate_report_for_video,
+    research_affiliate_products,
+)
 from threads.bg_video_agent import hunt_background_videos
 from threads.music_agent import edit_background_music, research_track_for_plan
 from threads.scraper import has_valid_threads_session, import_threads_cookies
@@ -251,6 +255,7 @@ def _list_videos() -> List[Dict[str, Any]]:
     for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True):
         stat = p.stat()
         thumb_path = RESULTS_DIR / f"{p.stem}_thumb.jpg"
+        aff_report = load_affiliate_report_for_video(p)
         videos.append(
             {
                 "name": p.name,
@@ -258,8 +263,10 @@ def _list_videos() -> List[Dict[str, Any]]:
                 "mtime": int(stat.st_mtime),
                 "url": f"/videos/{urllib.parse.quote(p.name)}",
                 "has_remix": (ROOT_DIR / "assets" / "temp" / p.stem / "voice_all.mp3").is_file(),
+                "has_thread_data": (ROOT_DIR / "assets" / "temp" / p.stem / "threads_data.json").is_file(),
                 "has_thumb": thumb_path.is_file(),
                 "thumb_url": f"/thumbs/{urllib.parse.quote(thumb_path.name)}",
+                "affiliate": aff_report,
             }
         )
     return videos
@@ -1638,6 +1645,62 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
   }
 
+  async function researchVideoAffiliate(videoName, btnEl, fetchTikTok) {
+    const oldText = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = fetchTikTok ? '⏳ Đang quét TikTok...' : '⏳ Đang phân tích...';
+    try {
+      const res = await api('/api/videos/affiliate', 'POST', {
+        name: videoName,
+        fetch_tiktok_links: Boolean(fetchTikTok),
+      });
+      if (!res.ok) {
+        alert(res.error || 'Research sản phẩm thất bại');
+        return;
+      }
+      await loadVideos();
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = oldText;
+    }
+  }
+
+  function renderVideoAffiliateBox(v) {
+    const aff = v.affiliate;
+    if (!aff) return '';
+    const kws = Array.isArray(aff.tiktok_search_urls) && aff.tiktok_search_urls.length
+      ? aff.tiktok_search_urls
+      : (aff.keywords || []).map(k => ({ keyword: k, url: 'https://www.tiktok.com/search?q=' + encodeURIComponent(k) }));
+    const kwHtml = kws.map(k => `
+      <span style="display:inline-flex; gap:4px; align-items:center; background:#111c2d; border:1px solid #243b55; border-radius:6px; padding:2px 6px;">
+        <a class="dl" href="${escHtml(k.url)}" target="_blank" title="Tìm trên TikTok">🎵 ${escHtml(k.keyword)}</a>
+        <button type="button" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:11px;padding:0 2px;" onclick='navigator.clipboard.writeText(${JSON.stringify(k.keyword)}); this.textContent="✅";' title="Copy từ khóa">📋</button>
+      </span>
+    `).join('');
+    const srcLinks = (aff.source_links || []).map((u, i) =>
+      `<a class="dl" href="${escHtml(u)}" target="_blank">🔗 Link gốc #${i + 1}</a>`
+    ).join('');
+    const ttVids = (aff.tiktok_videos || []).map(tv => `
+      <div style="margin-top:4px; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+        • <a class="dl" href="${escHtml(tv.url)}" target="_blank">${escHtml(tv.handle || 'TikTok')}</a>: ${escHtml(tv.title || tv.query || '')}
+      </div>
+    `).join('');
+    return `
+      <div style="padding:8px 10px; margin-bottom:8px; border-radius:8px; background:#0d1a26; border:1px solid #1e3a5f; font-size:12px;">
+        <div style="display:flex; justify-content:space-between; gap:8px; align-items:center; flex-wrap:wrap;">
+          <div><strong>🛒 Gợi ý TikTok Shop:</strong> ${escHtml(aff.summary || aff.primary_keyword || 'Chưa rõ sản phẩm')}</div>
+          <button type="button" class="btn btn-secondary" style="padding:2px 8px; font-size:11px;" onclick="researchVideoAffiliate('${escHtml(v.name)}', this, true)">🎵 Quét link video TikTok</button>
+        </div>
+        ${kws.length ? `<div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap; align-items:center;">${kwHtml}</div>` : ''}
+        <div style="margin-top:6px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+          ${aff.shopee_url ? `<a class="dl" href="${escHtml(aff.shopee_url)}" target="_blank">🛍️ Tìm Shopee</a>` : ''}
+          ${aff.google_url ? `<a class="dl" href="${escHtml(aff.google_url)}" target="_blank">🔎 Google Shopping</a>` : ''}
+          ${srcLinks}
+        </div>
+        ${ttVids ? `<div style="margin-top:6px; padding-top:6px; border-top:1px dashed #243b55;"><strong>🎬 Video TikTok liên quan (mở app xem giỏ hàng):</strong>${ttVids}</div>` : (aff.tiktok_scan_note ? `<div style="margin-top:6px; color:var(--muted); font-size:11px;">ℹ️ ${escHtml(aff.tiktok_scan_note)}</div>` : '')}
+      </div>`;
+  }
+
   async function loadVideos() {
     const data = await api('/api/videos');
     const list = document.getElementById('videoList');
@@ -1654,12 +1717,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <div class="video-meta">
           <span><strong>${escHtml(v.name)}</strong> (${v.size_mb} MB)</span>
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="researchVideoAffiliate('${escHtml(v.name)}', this, false)">🔍 Research SP</button>
             ${v.has_thumb ? `<a class="dl" href="${v.thumb_url}?t=${bust}" download="${escHtml(v.name.replace('.mp4', '_thumb.jpg'))}">🖼️ Tải Thumb</a>` : ''}
             <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="makeThumb('${escHtml(v.name)}', this)">${v.has_thumb ? '🔄 Tạo lại Thumb' : '🖼️ Tạo Thumb'}</button>
             ${v.has_remix ? `<button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="toggleRemixBox('${sid}')">🎨 Đổi nền / Nhạc</button>` : ''}
             <a class="dl" href="${v.url}" download="${escHtml(v.name)}">⬇ Tải về</a>
           </div>
         </div>
+        ${renderVideoAffiliateBox(v)}
         ${v.has_remix ? `
         <div id="remix_${sid}" style="display:none; padding:8px; margin-bottom:8px; border-radius:6px; background:#0b1220; border:1px solid var(--border); font-size:12px;">
           <div class="row" style="margin-top:0;">
@@ -2083,6 +2148,25 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             try:
                 thumb_p = create_thumbnail_for_existing_video(target_mp4)
                 self._send_json({"ok": True, "thumb_url": f"/thumbs/{urllib.parse.quote(thumb_p.name)}"})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/videos/affiliate":
+            data = self._read_json_body()
+            video_name = Path(str(data.get("name", ""))).name
+            target_mp4 = (RESULTS_DIR / video_name).resolve()
+            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+                self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
+                return
+            try:
+                cfg = _read_auto_config()
+                report = create_affiliate_report_for_video(
+                    target_mp4,
+                    fetch_tiktok_links=bool(data.get("fetch_tiktok_links")),
+                    cdp_url=str(data.get("cdp_url") or cfg.get("cdp_url") or ""),
+                )
+                self._send_json({"ok": True, "affiliate": report})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return

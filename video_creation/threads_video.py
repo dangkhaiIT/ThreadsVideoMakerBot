@@ -1147,6 +1147,23 @@ def render_threads_video(
             )
         except Exception:
             pass
+        try:
+            from threads.affiliate_agent import create_affiliate_report_for_video, research_affiliate_products
+
+            raw_title = _clean_raw_threads_text(str(threads_obj.get("thread_title") or ""), remove_emojis=True)
+            aff_preview = research_affiliate_products(raw_title, threads_obj.get("comments", []))
+            if (topic_hint or "").strip().lower() == "affiliate" or aff_preview.get("has_product"):
+                aff_rep = create_affiliate_report_for_video(
+                    final_path,
+                    threads_obj=threads_obj,
+                    fetch_tiktok_links=False,
+                )
+                print_substep(
+                    f"🛒 Gợi ý Affiliate TikTok Shop: {aff_rep.get('summary') or aff_rep.get('primary_keyword')}",
+                    style="cyan",
+                )
+        except Exception:
+            pass
     return final_path
 
 
