@@ -35,7 +35,8 @@ DEFAULT_BG_LIBRARY_PATH = Path("video_creation/data/bg_video_library.json")
 
 _SKIP_TITLE_RE = re.compile(
     r"(?i)\b(?:how to|tutorial|tips|guide|shoot|camera|gear|setup|behind the scenes|"
-    r"react|review|podcast|explained|talking|vlog|voiceover|compilation|1 hour|2 hours)\b"
+    r"react|review|podcast|explained|(?<!no )(?<!without )talking|vlog|voiceover|compilation|1 hour|2 hours|"
+    r"create|with ai|100% free|step by step|miniature|factory|mass produces|diy)\b"
 )
 
 
@@ -71,6 +72,17 @@ BG_STYLE_SPECS: Dict[str, BgStyleSpec] = {
             "slicing mango fresh fruit ASMR #shorts",
         ),
         pexels_queries=("cutting fresh fruit closeup", "harvesting fruit tree"),
+    ),
+    "auto-douyin-cooking": BgStyleSpec(
+        preset_key="auto-douyin-cooking",
+        file_prefix="auto_douyin_cooking",
+        label="🥢 Ẩm thực POV kiểu Douyin / Trung",
+        yt_queries=(
+            "沉浸式做饭 no talking #shorts",
+            "第一视角切菜 #shorts",
+            "治愈系美食制作 #shorts",
+        ),
+        pexels_queries=("asian cooking wok kitchen pov", "chopping vegetables food prep"),
     ),
     "auto-cooking": BgStyleSpec(
         preset_key="auto-cooking",
@@ -121,6 +133,7 @@ BG_STYLE_SPECS: Dict[str, BgStyleSpec] = {
 
 _PROMPT_STYLE_RULES: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("auto-black-gloves", re.compile(r"(?i)(?:găng\s*đen|găng\s*tay\s*đen|thớt\s*gỗ|black\s*glove|bagel|sandwich|băm|thịt|steak)")),
+    ("auto-douyin-cooking", re.compile(r"(?i)(?:douyin|trung\s*quốc|tiểu\s*hồng\s*thư|xiaohongshu|沉浸式|第一视角|治愈系)")),
     ("auto-fruit", re.compile(r"(?i)(?:trái\s*cây|hoa\s*quả|hái\s*quả|cắt\s*xoài|fruit|mango|peach|cherry)")),
     ("auto-coloring", re.compile(r"(?i)(?:tô\s*màu|vẽ\s*tranh|coloring|marker|drawing)")),
     ("auto-cafe", re.compile(r"(?i)(?:cafe|cà\s*phê|matcha|pha\s*chế|trà\s*sữa|coffee|latte)")),

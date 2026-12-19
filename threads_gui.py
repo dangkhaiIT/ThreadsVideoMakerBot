@@ -688,6 +688,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
               <option value="">-- Tự chọn file có sẵn / không preset --</option>
               <option value="auto-director">🎬 Tự tìm video theo chủ đề Agent</option>
               <option value="auto-black-gloves">🧤 Nấu ăn găng đen / Thớt gỗ (@tp.ho.kem.keng)</option>
+              <option value="auto-douyin-cooking">🥢 Ẩm thực POV kiểu Douyin / Trung</option>
               <option value="auto-fruit">🍓 Cắt / Hái trái cây POV</option>
               <option value="auto-cooking">🍳 Nấu ăn ASMR (tự tìm nhiều clip)</option>
               <option value="auto-cafe">☕ Pha chế / Cafe chill (tự tìm)</option>
@@ -1572,6 +1573,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       { value: 'keep', label: '-- Giữ nguyên video nền hiện tại (~1 giây) --' },
       { value: 'preset:auto-director', label: '🎬 Tự tìm clip nền mới theo chủ đề Agent' },
       { value: 'preset:auto-black-gloves', label: '🧤 Nấu ăn găng đen / Thớt gỗ' },
+      { value: 'preset:auto-douyin-cooking', label: '🥢 Ẩm thực POV kiểu Douyin / Trung' },
       { value: 'preset:auto-fruit', label: '🍓 Cắt / Hái trái cây POV' },
       { value: 'preset:auto-cooking', label: '🍳 Nấu ăn ASMR' },
       { value: 'preset:auto-cafe', label: '☕ Pha chế / Cafe chill' },

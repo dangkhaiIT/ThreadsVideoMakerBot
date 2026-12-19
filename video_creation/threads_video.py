@@ -16,6 +16,7 @@ from TTS.piper_tts import PiperTTS
 from TTS.vieneu_tts import VieNeuTTS
 from threads.bg_video_agent import (
     BG_STYLE_SPECS,
+    _SKIP_TITLE_RE as _BG_SKIP_TITLE_RE,
     hunt_background_videos,
     inspect_clip_quality,
 )
@@ -427,9 +428,7 @@ AUTO_BG_VIDEO_PRESETS: Dict[str, Dict[str, Any]] = {
     for key, spec in BG_STYLE_SPECS.items()
 }
 
-_BG_SKIP_TITLE_RE = re.compile(
-    r"(?i)\b(?:how to|tutorial|tips|guide|shoot|camera|gear|setup|behind the scenes|react|review|podcast|explained)\b"
-)
+# Reused from threads.bg_video_agent._SKIP_TITLE_RE above.
 
 
 def download_video_from_url(url: str, bg_dir: Optional[Path] = None) -> Optional[Path]:
