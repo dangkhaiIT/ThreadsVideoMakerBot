@@ -184,7 +184,7 @@ def _synthesize_text(
     """Synthesize a single text string into an MP3 file."""
     provider = tts_provider.casefold()
     if provider in ("vieneu", "vieneu_tts", "clone"):
-        resolved_voice = "clone:vitkechuyen" if (voice or "").strip().lower() == "auto" else (voice or "clone:nho-ngot-ngao")
+        resolved_voice = "clone:nho-ngot-ngao" if (voice or "").strip().lower() in ("", "auto") else voice
         VieNeuTTS(voice=resolved_voice, speed=speed).run(text, str(filepath))
         return
 
@@ -352,10 +352,18 @@ def generate_threads_tts(
         resolved_primary_voice = auto_voice
         print_substep(f"✨ {auto_reason} ({auto_prov}:{auto_voice})", style="cyan")
 
+    story_part_by_clip = {
+        f"comment_{idx}": bool(c.get("is_story_part"))
+        for idx, c in enumerate(threads_obj.get("comments", []))
+    }
+    has_story_chain = any(story_part_by_clip.values())
+    community_budget_end: Optional[float] = None
+
     for item_idx, ((clip_name, _, png_path), corrected) in enumerate(zip(cleaned_items, corrected_texts)):
         spoken = _finalize_spoken_punctuation(corrected)
         if not spoken:
             continue
+        is_story_item = story_part_by_clip.get(clip_name, False)
         clip_path = mp3_dir / f"{clip_name}.mp3"
         if item_idx == 0 or not secondary_provider:
             active_provider = resolved_primary_provider
@@ -383,10 +391,17 @@ def generate_threads_tts(
         hold_dur = max(0.0, min_image_card_duration - dur) if has_img else 0.0
         effective_dur = dur + hold_dur
 
-        # Stop before adding another comment if we've passed max_duration (keep at least title + 1 comment)
-        if item_idx >= 2 and (current_t + effective_dur) > max_duration:
-            clip_path.unlink(missing_ok=True)
-            break
+        # Never truncate author's chained story parts (1/N..N/N); for chained stories, allow 60s+ for community replies after the story
+        if not is_story_item:
+            if has_story_chain:
+                if community_budget_end is None and item_idx >= 1:
+                    community_budget_end = max(max_duration, current_t + 65.0)
+                limit_dur = community_budget_end if community_budget_end is not None else max_duration
+            else:
+                limit_dur = max_duration
+            if item_idx >= 2 and (current_t + effective_dur) > limit_dur:
+                clip_path.unlink(missing_ok=True)
+                break
 
         if item_idx > 0 and silence_duration > 0:
             concat_files.append(silence_path)

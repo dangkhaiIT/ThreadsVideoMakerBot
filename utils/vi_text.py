@@ -168,19 +168,26 @@ def normalize_vietnamese_for_tts(text: str) -> str:
     # 1. Collapse stretched characters ("trờiiii" -> "trời", "buồnnn" -> "buồn")
     result = _collapse_stretched_letters(result)
 
-    # 2. Strip trailing Threads multi-part badge (e.g. "...cho lắm... 1/2") and convert only genuine dates
+    # 2. Strip leading/trailing Threads multi-part badge (e.g. "1/7", "1 / 2", "(2/7)", "1\n/\n2")
+    def _strip_part_badge(m: re.Match[str], full_txt: str) -> str:
+        cur_n, tot_n = int(m.group(1)), int(m.group(2))
+        if not (1 <= cur_n <= tot_n <= 20 and tot_n >= 2):
+            return m.group(0)
+        if re.search(
+            r"(?i)\b(?:ngày|hôm|mùng|mồng|tỉ lệ|tỷ lệ|chấm|điểm|đạt|được|mất|giảm|tăng|còn|khoảng|tầm)\s*$",
+            full_txt[: m.start()],
+        ):
+            return m.group(0)
+        return ""
+
     result = re.sub(
-        r"(?:\s+|(?<=[.!?…]))(\d{1,2})/(\d{1,2})\s*$",
-        lambda m: ""
-        if (
-            1 <= int(m.group(1)) <= int(m.group(2)) <= 20
-            and int(m.group(2)) >= 2
-            and not re.search(
-                r"(?i)\b(?:ngày|hôm|mùng|mồng|tỉ lệ|tỷ lệ|chấm|điểm|đạt|được|mất|giảm|tăng|còn|khoảng|tầm)\s*$",
-                result[: m.start()],
-            )
-        )
-        else m.group(0),
+        r"(?:\s+|(?<=[.!?…]))\(?\s*(\d{1,2})\s*/\s*(\d{1,2})\s*\)?\s*$",
+        lambda m: _strip_part_badge(m, result),
+        result,
+    ).strip()
+    result = re.sub(
+        r"^\s*\(?\s*(\d{1,2})\s*/\s*(\d{1,2})\s*\)?\s+",
+        lambda m: _strip_part_badge(m, result),
         result,
     ).strip()
 

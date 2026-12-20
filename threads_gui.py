@@ -2462,6 +2462,13 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
+        if parsed.path == "/api/tiktok/insights":
+            from threads.tiktok_analytics_agent import load_saved_insights, recommend_next_videos
+
+            insights = load_saved_insights()
+            recs = recommend_next_videos(insights=insights, limit=5)
+            self._send_json({"ok": True, "insights": insights, "recommendations": recs})
+            return
         if parsed.path == "/api/voices":
             self._send_json(
                 {
@@ -2552,6 +2559,21 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True})
             return
 
+        if parsed.path == "/api/tiktok/analyze":
+            data = self._read_json_body()
+            try:
+                from threads.channel_config import get_channel_branding
+                from threads.tiktok_analytics_agent import analyze_tiktok_channel, recommend_next_videos
+
+                cfg = load_runtime_config(AUTO_CONFIG_PATH)
+                cdp_url = str(data.get("cdp_url") or cfg.get("cdp_url") or "http://127.0.0.1:9222").strip()
+                handle = str(data.get("handle") or get_channel_branding(cfg)["tiktok_handle"]).strip()
+                insights = analyze_tiktok_channel(cdp_url=cdp_url, handle=handle)
+                recs = recommend_next_videos(insights=insights, limit=5)
+                self._send_json({"ok": True, "insights": insights, "recommendations": recs})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
         if parsed.path == "/api/youtube/exchange_code":
             data = self._read_json_body()
             try:
@@ -2677,6 +2699,21 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True})
             return
 
+        if parsed.path == "/api/tiktok/analyze":
+            data = self._read_json_body()
+            try:
+                from threads.channel_config import get_channel_branding
+                from threads.tiktok_analytics_agent import analyze_tiktok_channel, recommend_next_videos
+
+                cfg = load_runtime_config(AUTO_CONFIG_PATH)
+                cdp_url = str(data.get("cdp_url") or cfg.get("cdp_url") or "http://127.0.0.1:9222").strip()
+                handle = str(data.get("handle") or get_channel_branding(cfg)["tiktok_handle"]).strip()
+                insights = analyze_tiktok_channel(cdp_url=cdp_url, handle=handle)
+                recs = recommend_next_videos(insights=insights, limit=5)
+                self._send_json({"ok": True, "insights": insights, "recommendations": recs})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
         if parsed.path == "/api/youtube/exchange_code":
             data = self._read_json_body()
             try:
@@ -2909,6 +2946,21 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True})
             return
 
+        if parsed.path == "/api/tiktok/analyze":
+            data = self._read_json_body()
+            try:
+                from threads.channel_config import get_channel_branding
+                from threads.tiktok_analytics_agent import analyze_tiktok_channel, recommend_next_videos
+
+                cfg = load_runtime_config(AUTO_CONFIG_PATH)
+                cdp_url = str(data.get("cdp_url") or cfg.get("cdp_url") or "http://127.0.0.1:9222").strip()
+                handle = str(data.get("handle") or get_channel_branding(cfg)["tiktok_handle"]).strip()
+                insights = analyze_tiktok_channel(cdp_url=cdp_url, handle=handle)
+                recs = recommend_next_videos(insights=insights, limit=5)
+                self._send_json({"ok": True, "insights": insights, "recommendations": recs})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
         if parsed.path == "/api/youtube/exchange_code":
             data = self._read_json_body()
             try:

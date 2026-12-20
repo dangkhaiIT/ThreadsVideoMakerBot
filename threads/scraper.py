@@ -313,7 +313,7 @@ def _inject_card_styles(page: Page, mask_author: bool = True, card_theme: str = 
     mask_css = ""
     if mask_author:
         mask_css = """
-        div[data-pressable-container="true"] a[href^="/@"]:not(:has(img)):not(:has(video)) {
+        div[data-pressable-container="true"] a[href*="/@"]:not(:has(img)):not(:has(video)) {
             filter: blur(5.5px) !important;
             opacity: 0.88 !important;
             display: inline-block !important;
@@ -346,13 +346,40 @@ def _inject_card_styles(page: Page, mask_author: bool = True, card_theme: str = 
     }}
     {mask_css}
     """
+    text_color = "#111111" if is_light else "#f5f5f5"
     page.add_style_tag(content=css)
     _dismiss_popups(page)
     page.evaluate(
         f"""
-        (maskAuthor) => {{
+        ([maskAuthor, textColor]) => {{
             const cards = document.querySelectorAll('div[data-pressable-container="true"]');
             for (const card of cards) {{
+                // Reveal Threads spoiler overlays (sparkle canvas + transparent/hidden text spans) before screenshot
+                for (const cnv of card.querySelectorAll('canvas')) {{
+                    const trigger = cnv.closest('[role="button"], button, div') || cnv.parentElement || cnv;
+                    try {{ cnv.click(); }} catch (e) {{}}
+                    try {{ trigger.click(); }} catch (e) {{}}
+                    cnv.style.setProperty('display', 'none', 'important');
+                    const targets = [trigger, ...trigger.querySelectorAll('*')];
+                    for (const t of targets) {{
+                        if (t.tagName === 'CANVAS') continue;
+                        t.style.setProperty('opacity', '1', 'important');
+                        t.style.setProperty('visibility', 'visible', 'important');
+                        t.style.setProperty('filter', 'none', 'important');
+                        t.style.setProperty('color', textColor, 'important');
+                        t.style.setProperty('-webkit-text-fill-color', textColor, 'important');
+                    }}
+                }}
+                for (const el of card.querySelectorAll('span, div')) {{
+                    if (!el.innerText || !el.innerText.trim()) continue;
+                    const cs = window.getComputedStyle(el);
+                    if (cs.opacity === '0' || cs.color === 'rgba(0, 0, 0, 0)' || cs.color === 'transparent' || cs.webkitTextFillColor === 'rgba(0, 0, 0, 0)') {{
+                        el.style.setProperty('opacity', '1', 'important');
+                        el.style.setProperty('visibility', 'visible', 'important');
+                        el.style.setProperty('color', textColor, 'important');
+                        el.style.setProperty('-webkit-text-fill-color', textColor, 'important');
+                    }}
+                }}
                 // Hide "Dịch" / "Translate" triggers cleanly
                 for (const el of card.querySelectorAll('span, div, a, button, [role="button"]')) {{
                     if (el.children.length === 0) {{
@@ -396,7 +423,7 @@ def _inject_card_styles(page: Page, mask_author: bool = True, card_theme: str = 
                         img.style.visibility = 'visible';
                     }}
                 }}
-                for (const a of card.querySelectorAll('a[href^="/@"]')) {{
+                for (const a of card.querySelectorAll('a[href*="/@"]')) {{
                     if (!a.querySelector('img, video')) {{
                         a.style.filter = 'blur(5.5px)';
                         a.style.opacity = '0.88';
@@ -420,8 +447,9 @@ def _inject_card_styles(page: Page, mask_author: bool = True, card_theme: str = 
             }}
         }}
         """,
-        mask_author,
+        [mask_author, text_color],
     )
+    page.wait_for_timeout(200)
 
 
 def _round_card_corners(image_path: Path, radius: int = 24) -> None:
@@ -963,9 +991,51 @@ def extract_threads_post(
                 browser.close()
             raise RuntimeError("Failed to extract main post text from Threads page.")
 
-        # Filter replies (drop meaningless filler while keeping witty short zingers & deep stories)
-        valid_replies: List[Dict[str, Any]] = []
+        def _parse_thread_part(txt: str) -> Optional[tuple[int, int]]:
+            m = re.search(r"(?:^|[\s(])(\d{1,2})\s*/\s*(\d{1,2})(?:$|[\s).,!?:])", (txt or "").strip())
+            if not m:
+                return None
+            cur_n, tot_n = int(m.group(1)), int(m.group(2))
+            if 1 <= cur_n <= tot_n <= 20 and tot_n >= 2:
+                return (cur_n, tot_n)
+            return None
+
+        main_author_l = str(main_post.get("author") or author_handle or "").strip().lstrip("@").lower()
+        main_part = _parse_thread_part(main_post.get("text", ""))
+        author_chain_replies: List[Dict[str, Any]] = []
+        community_candidates: List[Dict[str, Any]] = []
+
         for reply in collected_by_id.values():
+            body = reply.get("text", "").strip()
+            if not body:
+                continue
+            r_author_l = str(reply.get("author") or "").strip().lstrip("@").lower()
+            r_part = _parse_thread_part(body)
+            is_author_continuation = bool(
+                main_author_l
+                and r_author_l == main_author_l
+                and (
+                    (r_part is not None and r_part[0] >= 2)
+                    or (main_part is not None and main_part[0] == 1 and reply.get("_orig_idx", 999) <= main_part[1] + 2)
+                )
+            )
+            if is_author_continuation:
+                reply["_part_num"] = r_part[0] if r_part else (100 + int(reply.get("_orig_idx", 0)))
+                reply["_is_author_chain"] = True
+                author_chain_replies.append(reply)
+            else:
+                community_candidates.append(reply)
+
+        author_chain_replies.sort(key=lambda c: (int(c.get("_part_num", 999)), int(c.get("_orig_idx", 0))))
+        if author_chain_replies:
+            print_substep(
+                f"Phát hiện chuỗi bài viết nối tiếp của tác giả ({len(author_chain_replies)} phần tiếp theo) — ưu tiên đọc & chụp đủ trước bình luận.",
+                style="cyan",
+            )
+
+        # Filter community replies (drop meaningless filler while keeping witty short zingers & deep stories)
+        valid_replies: List[Dict[str, Any]] = []
+        for reply in community_candidates:
             body = reply.get("text", "").strip()
             if not body:
                 continue
@@ -992,7 +1062,7 @@ def extract_threads_post(
             # For newer/smaller posts (<300 likes), keep Threads "Hàng đầu" relevance while floating rich/witty replies
             valid_replies.sort(key=lambda c: (0 if len(c.get("text", "")) >= 30 or _WIT_CUE_RE.search(c.get("text", "")) else 1, c["_orig_idx"]))
 
-        selected_replies = valid_replies[:max_comments]
+        selected_replies = author_chain_replies + valid_replies[:max_comments]
 
         # Style and screenshot main post + selected top comments
         _inject_card_styles(page, mask_author=mask_author, card_theme=theme)
@@ -1061,6 +1131,7 @@ def extract_threads_post(
                     "comment_author": reply["author"],
                     "comment_likes": reply["likes"],
                     "screenshot_path": str(comment_png),
+                    "is_story_part": bool(reply.get("_is_author_chain")),
                 }
             )
 

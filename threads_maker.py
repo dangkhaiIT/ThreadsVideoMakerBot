@@ -622,6 +622,53 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
         )
         return None
 
+    if cfg:
+        if args.bg_video is None and cfg.get("bg_video"):
+            args.bg_video = cfg["bg_video"]
+        if not args.bg_video_preset and cfg.get("bg_video_preset"):
+            args.bg_video_preset = cfg["bg_video_preset"]
+        if args.bg_audio is None and cfg.get("bg_audio"):
+            args.bg_audio = cfg["bg_audio"]
+        if "bg_audio_preset" in cfg and "--bg-audio-preset" not in (argv or []):
+            args.bg_audio_preset = cfg["bg_audio_preset"]
+        if "bg_volume" in cfg and "--bg-volume" not in (argv or []):
+            args.bg_volume = float(cfg["bg_volume"])
+        if "max_duration" in cfg and args.max_duration == 60.0:
+            args.max_duration = float(cfg["max_duration"])
+        if "max_comments" in cfg and args.max_comments == 8:
+            args.max_comments = int(cfg["max_comments"])
+        if cfg.get("tts") and "--tts" not in (argv or []):
+            args.tts = str(cfg["tts"])
+        if cfg.get("voice") and "--voice" not in (argv or []):
+            args.voice = str(cfg["voice"])
+        if cfg.get("comment_tts") is not None and "--comment-tts" not in (argv or []):
+            args.comment_tts = str(cfg["comment_tts"] or "")
+        if cfg.get("comment_voice") is not None and "--comment-voice" not in (argv or []):
+            args.comment_voice = str(cfg["comment_voice"] or "")
+        if "speed" in cfg and "--speed" not in (argv or []):
+            args.speed = float(cfg["speed"])
+        if cfg.get("ai_spellcheck_provider") and "--ai-spellcheck" not in (argv or []):
+            args.ai_spellcheck = str(cfg["ai_spellcheck_provider"])
+        if cfg.get("ai_spellcheck_api_key") and "--ai-api-key" not in (argv or []):
+            args.ai_api_key = str(cfg["ai_spellcheck_api_key"])
+        if cfg.get("ai_spellcheck_model") and "--ai-model" not in (argv or []):
+            args.ai_model = str(cfg["ai_spellcheck_model"])
+        if cfg.get("hide_author") and "--hide-author" not in (argv or []):
+            args.hide_author = True
+        if cfg.get("layout") and "--layout" not in (argv or []):
+            args.layout = str(cfg["layout"])
+        if cfg.get("card_theme") and "--card-theme" not in (argv or []):
+            args.card_theme = str(cfg["card_theme"])
+        if cfg.get("sort") and "--sort" not in (argv or []):
+            args.sort = str(cfg["sort"])
+        if cfg.get("no_grid") and "--no-grid" not in (argv or []):
+            args.no_grid = True
+        if "outro_text" in cfg and "--outro-text" not in (argv or []):
+            args.outro_text = str(cfg.get("outro_text") or "")
+        if args.cdp is None and cfg.get("cdp_url"):
+            args.cdp = str(cfg["cdp_url"])
+        args.vietnamese_only_comments = (not args.all_languages) and bool(cfg.get("vietnamese_only", True))
+
     if args.auto:
         keywords = (
             _split_csv(args.keywords)

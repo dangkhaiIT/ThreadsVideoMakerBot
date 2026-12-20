@@ -2074,12 +2074,30 @@ def _run_telegram_poll_loop(
                         "  Hoặc dán thẳng <b>link Reddit / Facebook / Threads</b> vào đây!\n"
                         "• <b>Quản lý kho video:</b>\n"
                         "  <code>/list</code> (hoặc <code>/kho</code>) — Báo cáo video <b>chưa đăng / đã đăng</b> (có <code>/list chuadang</code>, <code>/list dadang</code>)\n"
+                        "  <code>/phantichtiktok</code> — Phân tích TikTok Studio &amp; gợi ý video hợp tệp nhất\n"
                         "• <code>/sanbg mô tả [số clip]</code> — Săn thêm video nền sạch (vd: <code>/sanbg pha matcha 5</code>)\n"
                         "• <b>Trợ lý trả lời comment (an toàn 100%):</b>\n"
                         "  <code>/reply nội dung bình luận</code> — Gợi ý 3 kiểu trả lời giọng Mèo bấm-là-copy\n"
                         "  Hoặc <b>gửi thẳng ảnh chụp bình luận TikTok/YouTube</b> vào đây để AI đọc &amp; soạn sẵn!\n"
                         "• Hoặc dán trực tiếp link Threads để dựng video + nhận bộ copy TikTok/YouTube + Bình luận ghim!",
                     )
+                elif text.startswith("/phantichtiktok") or text.startswith("/phantich"):
+                    from threads.channel_config import get_channel_branding
+                    from threads.tiktok_analytics_agent import (
+                        analyze_tiktok_channel,
+                        format_tiktok_insights_telegram,
+                        recommend_next_videos,
+                    )
+
+                    client.send_message(sender_chat_id, "📊 Đang kết nối TikTok Studio / kênh để phân tích chỉ số và lọc video hợp tệp nhất...")
+                    cdp_url = str(cfg.get("cdp_url") or "http://127.0.0.1:9222").strip()
+                    tt_handle = get_channel_branding(cfg)["tiktok_handle"]
+                    try:
+                        insights = analyze_tiktok_channel(cdp_url=cdp_url, handle=tt_handle)
+                        recs = recommend_next_videos(insights=insights, limit=5)
+                        client.send_message(sender_chat_id, format_tiktok_insights_telegram(insights, recs))
+                    except Exception as exc:
+                        client.send_message(sender_chat_id, f"❌ Lỗi phân tích TikTok: <code>{html.escape(str(exc)[:220])}</code>")
                 elif text.startswith("/auto"):
                     parts = text.split(maxsplit=1)
                     per_ch = int(cfg.get("telegram_daily_per_channel", 1) or 1)
