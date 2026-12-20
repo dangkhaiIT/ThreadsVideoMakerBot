@@ -1452,12 +1452,8 @@ def create_preview_thread_card(
 
     w = 900
     pad = 42
-    try:
-        font_body = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial.ttf", 34)
-        font_hdr = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 30)
-    except Exception:
-        font_body = ImageFont.load_default()
-        font_hdr = ImageFont.load_default()
+    font_body = _load_vi_font(34, bold=False)
+    font_hdr = _load_vi_font(30, bold=True)
 
     wrapped = textwrap.wrap(title_text.strip(), width=38) or [""]
     line_h = 46
@@ -1676,12 +1672,17 @@ def resolve_outro_text_for_threads(
         return raw
 
     if raw_title:
+        from threads.channel_config import get_channel_branding
+
+        branding = get_channel_branding()
+        brand_name = branding["brand_name"]
+        outro_sig = branding["outro_signature"]
         ai_prompt = (
-            "Bạn là biên tập viên kênh TikTok & YouTube Shorts tiếng Việt của 'Tiệm Nhà Mèo'. "
+            f"Bạn là biên tập viên kênh TikTok & YouTube Shorts tiếng Việt của '{brand_name}'. "
             "Viết ĐÚNG 1 câu hỏi thảo luận ngắn để đặt ở cuối video, bám sát nội dung bài viết vừa đọc.\n"
             "Yêu cầu:\n"
             "- Tiếng Việt tự nhiên, gần gũi, dài 14-24 chữ (tối đa 120 ký tự).\n"
-            "- Kết thúc bằng 'Comment bên dưới cho Mèo biết nha 🐾' hoặc 'Comment chia sẻ cùng Mèo nha 🐾'.\n"
+            f"- Kết thúc tự nhiên bằng '{outro_sig}'.\n"
             "- Chỉ trả về đúng câu đó, KHÔNG ngoặc kép, KHÔNG gạch đầu dòng, KHÔNG bịa chi tiết ngoài bài."
         )
         comment_lines = "\n".join(f"- {c}" for c in raw_comments) if raw_comments else "(chưa có)"
@@ -1829,9 +1830,21 @@ def _load_vi_font(size: int, bold: bool = True) -> Any:
     from PIL import ImageFont
 
     candidates = (
-        [Path("fonts/Roboto-Black.ttf"), Path("fonts/Roboto-Bold.ttf"), Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf")]
+        [
+            Path("fonts/Roboto-Black.ttf"),
+            Path("fonts/Roboto-Bold.ttf"),
+            Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+            Path("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"),
+            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+        ]
         if bold
-        else [Path("fonts/Roboto-Medium.ttf"), Path("fonts/Roboto-Regular.ttf"), Path("/System/Library/Fonts/Supplemental/Arial.ttf")]
+        else [
+            Path("fonts/Roboto-Medium.ttf"),
+            Path("fonts/Roboto-Regular.ttf"),
+            Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
+            Path("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"),
+            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        ]
     )
     for fp in candidates:
         if fp.is_file():

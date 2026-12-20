@@ -127,6 +127,46 @@ def split_story_chunks(text: str, max_chars: int = 230, max_chunks: int = 7) -> 
     return chunks[:max_chunks]
 
 
+def _reddit_get_json(path_and_query: str) -> Any:
+    """Fetch JSON from Reddit, preferring official OAuth API if client_id/secret are configured."""
+    from threads.channel_config import load_runtime_config
+
+    cfg = load_runtime_config()
+    cid = str(cfg.get("reddit_client_id") or "").strip()
+    csec = str(cfg.get("reddit_client_secret") or "").strip()
+    ua = str(cfg.get("reddit_user_agent") or "ThreadsVideoMakerBot/1.0").strip()
+
+    if cid and csec:
+        tok_resp = requests.post(
+            "https://www.reddit.com/api/v1/access_token",
+            auth=(cid, csec),
+            data={"grant_type": "client_credentials"},
+            headers={"User-Agent": ua},
+            timeout=12,
+        )
+        if tok_resp.ok:
+            token = str((tok_resp.json() or {}).get("access_token") or "").strip()
+            if token:
+                oauth_url = f"https://oauth.reddit.com{path_and_query}"
+                resp = requests.get(
+                    oauth_url,
+                    headers={"Authorization": f"Bearer {token}", "User-Agent": ua},
+                    timeout=15,
+                )
+                resp.raise_for_status()
+                return resp.json()
+
+    public_url = f"https://www.reddit.com{path_and_query}"
+    resp = requests.get(public_url, headers=_REDDIT_HEADERS, timeout=15)
+    if resp.status_code == 403:
+        raise RuntimeError(
+            "Reddit trả về HTTP 403 (chặn truy cập tự động). "
+            "Hãy cấu hình reddit_client_id & reddit_client_secret để dùng API chính thức."
+        )
+    resp.raise_for_status()
+    return resp.json()
+
+
 def research_reddit_stories(
     preset_or_sub: str = "confession",
     limit: int = 6,
@@ -152,14 +192,9 @@ def research_reddit_stories(
     last_err: str = ""
 
     for sub in subs:
-        url = f"https://www.reddit.com/r/{sub}/top.json?t={timeframe}&limit=20&raw_json=1"
         try:
-            resp = requests.get(url, headers=_REDDIT_HEADERS, timeout=15)
-            if resp.status_code == 403:
-                last_err = "Reddit trả về HTTP 403 (chặn truy cập tự động hoặc giới hạn khu vực)."
-                continue
-            resp.raise_for_status()
-            children = ((resp.json() or {}).get("data") or {}).get("children") or []
+            payload = _reddit_get_json(f"/r/{sub}/top.json?t={timeframe}&limit=20&raw_json=1")
+            children = ((payload or {}).get("data") or {}).get("children") or []
         except Exception as exc:
             last_err = str(exc)
             continue
@@ -232,17 +267,14 @@ def extract_reddit_story_post(url: str, max_comments: int = 6) -> Dict[str, Any]
         resp_r = requests.get(clean_url, headers=_REDDIT_HEADERS, timeout=12, allow_redirects=True)
         clean_url = str(resp_r.url).split("?")[0].rstrip("/")
 
-    json_url = f"{clean_url}.json?limit=25&sort=top&raw_json=1"
+    parsed_u = urllib.parse.urlparse(clean_url)
+    path_part = parsed_u.path.rstrip("/")
     try:
-        resp = requests.get(json_url, headers=_REDDIT_HEADERS, timeout=15)
-        if resp.status_code == 403:
-            raise RuntimeError("Reddit trả về HTTP 403.")
-        resp.raise_for_status()
-        payload = resp.json()
+        payload = _reddit_get_json(f"{path_part}.json?limit=25&sort=top&raw_json=1")
     except Exception as exc:
         raise RuntimeError(
             f"Không tải được bài Reddit ({str(exc)[:110]}). "
-            "Nếu nhà mạng đang chặn reddit.com, bạn hãy copy nội dung bài viết dán trực tiếp vào `/story` nhé!"
+            "Nếu nhà mạng đang chặn reddit.com, bạn hãy cấu hình reddit_client_id/secret hoặc dán nội dung vào `/story` nhé!"
         ) from exc
     if not isinstance(payload, list) or len(payload) < 1:
         raise RuntimeError("Không đọc được JSON bài Reddit này.")

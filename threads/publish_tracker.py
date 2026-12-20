@@ -389,10 +389,16 @@ def format_publish_report_telegram(
         ),
     ]
 
+    from threads.channel_config import get_channel_branding
+
+    branding = get_channel_branding()
+    tt_handle = branding["tiktok_handle"]
+    yt_handle = branding["youtube_handle"]
+
     if mode in ("all", "unposted", "chuadang", "tiktok"):
         tt_queue = report.get("unposted_tiktok") or []
         lines.append("")
-        lines.append(f"📱 <b>CHƯA ĐĂNG — TikTok @tiemnhameo.rcm ({len(tt_queue)}):</b>")
+        lines.append(f"📱 <b>CHƯA ĐĂNG — TikTok {html.escape(tt_handle)} ({len(tt_queue)}):</b>")
         if not tt_queue:
             lines.append("<i>(Trống — đã đăng hết video gợi ý cho TikTok)</i>")
         else:
@@ -408,7 +414,7 @@ def format_publish_report_telegram(
     if mode in ("all", "unposted", "chuadang", "youtube", "ytb"):
         yt_queue = report.get("unposted_youtube") or []
         lines.append("")
-        lines.append(f"▶️ <b>CHƯA ĐĂNG — YouTube Shorts @nhameochill ({len(yt_queue)}):</b>")
+        lines.append(f"▶️ <b>CHƯA ĐĂNG — YouTube Shorts {html.escape(yt_handle)} ({len(yt_queue)}):</b>")
         if not yt_queue:
             lines.append("<i>(Trống — đã đẩy hết video gợi ý cho YouTube)</i>")
         else:
@@ -488,10 +494,13 @@ def format_video_visual_card_caption(v: Dict[str, Any], index: int) -> str:
     if v.get("youtube_posted"):
         badges.append(f"▶️ ĐÃ LÊN YT ({_fmt_ts(int(v.get('youtube_posted_at') or v['mtime']))})")
 
+    from threads.channel_config import get_channel_branding
+
+    branding = get_channel_branding()
     status_line = " • ".join(badges) if badges else (
-        "⏳ <b>CHƯA ĐĂNG</b> — 📱 TikTok @tiemnhameo.rcm"
+        f"⏳ <b>CHƯA ĐĂNG</b> — 📱 TikTok {html.escape(branding['tiktok_handle'])}"
         if v.get("channel_hint") == "tiktok"
-        else "⏳ <b>CHƯA ĐĂNG</b> — ▶️ YouTube Shorts @nhameochill"
+        else f"⏳ <b>CHƯA ĐĂNG</b> — ▶️ YouTube Shorts {html.escape(branding['youtube_handle'])}"
     )
     dt = _fmt_ts(int(v.get("mtime") or 0))
     title_clean = _short_title(str(v.get("title") or v.get("stem") or ""), 180)

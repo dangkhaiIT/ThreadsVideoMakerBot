@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import argparse
+import base64
+import hmac
 import json
 import mimetypes
+import os
 import subprocess
 import sys
 import threading
@@ -21,6 +25,7 @@ from threads.affiliate_agent import (
     research_affiliate_products,
 )
 from threads.bg_video_agent import hunt_background_videos
+from threads.channel_config import load_runtime_config, mask_secret
 from threads.music_agent import edit_background_music, research_track_for_plan
 from threads.publish_tracker import (
     build_publish_report_keyboard,
@@ -77,8 +82,14 @@ PREVIEW_AUDIO_PATH = ROOT_DIR / "assets" / "temp" / "_preview_voice.mp3"
 DIRECTOR_PREVIEW_AUDIO_PATH = ROOT_DIR / "assets" / "temp" / "_director_preview.mp3"
 DIRECTOR_PREVIEW_VIDEO_PATH = ROOT_DIR / "assets" / "temp" / "_director_preview.mp4"
 
-HOST = "127.0.0.1"
-PORT = 4500
+HOST = os.environ.get("THREADS_GUI_HOST", "127.0.0.1")
+PORT = int(os.environ.get("THREADS_GUI_PORT") or os.environ.get("PORT") or 4500)
+_SECRET_CONFIG_KEYS = (
+    "telegram_bot_token",
+    "ai_spellcheck_api_key",
+    "reddit_client_secret",
+    "gui_password",
+)
 
 
 class JobManager:
@@ -2389,8 +2400,43 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _require_auth(self) -> bool:
+        """Enforce optional HTTP Basic Auth / X-API-Key when gui_password is set."""
+        cfg = load_runtime_config(AUTO_CONFIG_PATH)
+        expected = str(cfg.get("gui_password") or "").strip()
+        if not expected:
+            return True
+
+        api_key = str(self.headers.get("X-API-Key") or "").strip()
+        if api_key and hmac.compare_digest(api_key, expected):
+            return True
+
+        auth_hdr = str(self.headers.get("Authorization") or "").strip()
+        if auth_hdr.lower().startswith("basic "):
+            try:
+                decoded = base64.b64decode(auth_hdr.split(" ", 1)[1]).decode("utf-8")
+                _, _, provided = decoded.partition(":")
+                if hmac.compare_digest(provided, expected):
+                    return True
+            except Exception:
+                pass
+
+        body = b"Authentication required"
+        self.send_response(HTTPStatus.UNAUTHORIZED)
+        self.send_header("WWW-Authenticate", 'Basic realm="ThreadsVideoMakerBot"')
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return False
+
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/health":
+            self._send_json({"ok": True, "busy": JOBS.running})
+            return
+        if not self._require_auth():
+            return
         if parsed.path == "/":
             body = HTML_PAGE.encode("utf-8")
             self.send_response(HTTPStatus.OK)
@@ -2400,7 +2446,21 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if parsed.path == "/api/config":
-            self._send_json(_read_auto_config())
+            cfg = load_runtime_config(AUTO_CONFIG_PATH)
+            if str(cfg.get("gui_password") or "").strip() or os.environ.get("THREADS_MASK_SECRETS") == "1":
+                cfg = dict(cfg)
+                for sk in _SECRET_CONFIG_KEYS:
+                    if cfg.get(sk):
+                        cfg[sk] = mask_secret(cfg[sk])
+            self._send_json(cfg)
+            return
+        if parsed.path == "/api/youtube/auth_url":
+            try:
+                from threads.youtube_uploader import build_youtube_auth_url
+
+                self._send_json({"ok": True, **build_youtube_auth_url()})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
         if parsed.path == "/api/voices":
             self._send_json(
@@ -2476,13 +2536,34 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
+        if not self._require_auth():
+            return
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/api/config":
             data = self._read_json_body()
+            existing = _read_auto_config()
+            for sk in _SECRET_CONFIG_KEYS:
+                incoming = str(data.get(sk) or "").strip()
+                if incoming and "***" in incoming and existing.get(sk):
+                    data[sk] = existing[sk]
             AUTO_CONFIG_PATH.write_text(
                 json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
             )
             self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/youtube/exchange_code":
+            data = self._read_json_body()
+            try:
+                from threads.youtube_uploader import exchange_youtube_auth_code
+
+                res = exchange_youtube_auth_code(
+                    str(data.get("code_or_url") or ""),
+                    redirect_uri=str(data.get("redirect_uri") or "http://localhost"),
+                )
+                self._send_json({"ok": True, **res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
 
         if parsed.path == "/api/run":
@@ -2594,6 +2675,20 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 )
                 return
             self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/youtube/exchange_code":
+            data = self._read_json_body()
+            try:
+                from threads.youtube_uploader import exchange_youtube_auth_code
+
+                res = exchange_youtube_auth_code(
+                    str(data.get("code_or_url") or ""),
+                    redirect_uri=str(data.get("redirect_uri") or "http://localhost"),
+                )
+                self._send_json({"ok": True, **res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
 
         if parsed.path == "/api/reddit/scan":
@@ -2814,6 +2909,20 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True})
             return
 
+        if parsed.path == "/api/youtube/exchange_code":
+            data = self._read_json_body()
+            try:
+                from threads.youtube_uploader import exchange_youtube_auth_code
+
+                res = exchange_youtube_auth_code(
+                    str(data.get("code_or_url") or ""),
+                    redirect_uri=str(data.get("redirect_uri") or "http://localhost"),
+                )
+                self._send_json({"ok": True, **res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
         if parsed.path == "/api/youtube/save-secret":
             data = self._read_json_body()
             try:
@@ -2976,18 +3085,31 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    cfg = _read_auto_config()
+    parser = argparse.ArgumentParser(description="Threads Video Maker Web GUI")
+    parser.add_argument("--host", default=HOST, help="Bind host (default: 127.0.0.1 or THREADS_GUI_HOST)")
+    parser.add_argument("--port", type=int, default=PORT, help="Bind port (default: 4500 or THREADS_GUI_PORT)")
+    parser.add_argument("--no-browser", action="store_true", help="Do not auto-open browser on startup")
+    cli_args, _ = parser.parse_known_args()
+
+    cfg = load_runtime_config(AUTO_CONFIG_PATH)
     if (
         str(cfg.get("telegram_bot_token", "")).strip()
         and str(cfg.get("telegram_chat_id", "")).strip()
         and cfg.get("telegram_auto_schedule")
     ):
         TG_BOT.start()
-    server = ThreadingHTTPServer((HOST, PORT), ThreadsGUIHandler)
-    url = f"http://{HOST}:{PORT}"
+    server = ThreadingHTTPServer((cli_args.host, cli_args.port), ThreadsGUIHandler)
+    url = f"http://{cli_args.host}:{cli_args.port}"
     print(f"Threads Video Maker GUI đang chạy tại: {url}")
+    if str(cfg.get("gui_password") or "").strip():
+        print("🔒 Đã bật xác thực Basic Auth (gui_password).")
     print("Nhấn Ctrl+C để tắt.")
-    threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    if (
+        cli_args.host in ("127.0.0.1", "localhost")
+        and not cli_args.no_browser
+        and os.environ.get("THREADS_NO_BROWSER", "").strip() != "1"
+    ):
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

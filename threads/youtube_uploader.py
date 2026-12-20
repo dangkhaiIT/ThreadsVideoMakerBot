@@ -39,6 +39,18 @@ _UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024  # 8 MiB (multiple of 256 KiB required by 
 
 
 def _load_json(path: Path) -> Dict[str, Any]:
+    env_map = {
+        DEFAULT_YT_CLIENT_FILE: "YOUTUBE_CLIENT_SECRET_JSON",
+        DEFAULT_YT_TOKEN_FILE: "YOUTUBE_TOKEN_JSON",
+    }
+    env_key = env_map.get(path)
+    if env_key and os.environ.get(env_key, "").strip():
+        try:
+            obj = json.loads(os.environ[env_key])
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
     if not path.is_file():
         return {}
     try:
@@ -295,6 +307,79 @@ def authenticate_youtube_oauth(
         _GOOGLE_TOKEN_URL,
         data={
             "code": auth_result["code"],
+            "client_id": cid,
+            "client_secret": csec,
+            "redirect_uri": redirect_uri,
+            "grant_type": "authorization_code",
+        },
+        timeout=25,
+    )
+    tok_data = resp.json() if resp.content else {}
+    if not resp.ok or not tok_data.get("access_token"):
+        err = tok_data.get("error_description") or tok_data.get("error") or resp.text[:200]
+        raise RuntimeError(f"Đổi OAuth code lấy token thất bại: {err}")
+
+    access_token = str(tok_data["access_token"])
+    saved_tok: Dict[str, Any] = {
+        "client_id": cid,
+        "client_secret": csec,
+        "access_token": access_token,
+        "refresh_token": str(tok_data.get("refresh_token") or ""),
+        "expires_at": time.time() + int(tok_data.get("expires_in") or 3600),
+        "scope": str(tok_data.get("scope") or _YT_SCOPES),
+    }
+    saved_tok.update(_fetch_channel_info(access_token))
+    _save_json(token_file, saved_tok)
+    return {
+        "authenticated": True,
+        "channel_title": saved_tok.get("channel_title", ""),
+        "channel_id": saved_tok.get("channel_id", ""),
+        "channel_handle": saved_tok.get("channel_handle", ""),
+    }
+
+
+def build_youtube_auth_url(
+    redirect_uri: str = "http://localhost",
+    client_file: Path = DEFAULT_YT_CLIENT_FILE,
+) -> Dict[str, str]:
+    """Build a Google OAuth2 authorization URL for headless/remote VPS users."""
+    cid, _, _ = load_youtube_client_credentials(client_file)
+    auth_url = f"{_GOOGLE_AUTH_URL}?" + urllib.parse.urlencode(
+        {
+            "client_id": cid,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": _YT_SCOPES,
+            "access_type": "offline",
+            "prompt": "consent select_account",
+        }
+    )
+    return {"auth_url": auth_url, "redirect_uri": redirect_uri}
+
+
+def exchange_youtube_auth_code(
+    code_or_url: str,
+    redirect_uri: str = "http://localhost",
+    client_file: Path = DEFAULT_YT_CLIENT_FILE,
+    token_file: Path = DEFAULT_YT_TOKEN_FILE,
+) -> Dict[str, Any]:
+    """Exchange a pasted OAuth code or full redirect URL for a persisted YouTube token."""
+    raw = str(code_or_url or "").strip()
+    if not raw:
+        raise ValueError("Thiếu mã OAuth code hoặc URL redirect.")
+    code = raw
+    if raw.startswith("http://") or raw.startswith("https://") or "code=" in raw:
+        parsed = urllib.parse.urlparse(raw if "://" in raw else f"http://localhost/?{raw}")
+        qs = urllib.parse.parse_qs(parsed.query)
+        code = str((qs.get("code") or [""])[0]).strip()
+    if not code:
+        raise ValueError("Không tìm thấy tham số ?code= trong URL bạn dán.")
+
+    cid, csec, _ = load_youtube_client_credentials(client_file)
+    resp = requests.post(
+        _GOOGLE_TOKEN_URL,
+        data={
+            "code": code,
             "client_id": cid,
             "client_secret": csec,
             "redirect_uri": redirect_uri,
