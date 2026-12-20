@@ -98,7 +98,7 @@ MUSIC_PROFILES: Dict[str, MusicPlan] = {
     "story_chill": MusicPlan(
         mood="story_chill",
         label="🌿 Nhạc kể chuyện thư giãn",
-        preset_key="chill-summer",
+        preset_key="story-chill",
         reason="Video kể chuyện dài -> chọn nhạc nền chill thư giãn, dễ nghe lâu",
         eq_filter="highpass=f=45,equalizer=f=2000:width_type=h:width=1500:g=-2.6,lowpass=f=7600",
         fade_in=1.2,
