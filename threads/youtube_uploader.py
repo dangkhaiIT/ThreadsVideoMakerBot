@@ -240,6 +240,11 @@ def authenticate_youtube_oauth(
         def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             qs = urllib.parse.parse_qs(parsed.query)
+            if not qs.get("code") and not qs.get("error"):
+                # Ignore browser background requests such as /favicon.ico.
+                self.send_response(HTTPStatus.NO_CONTENT)
+                self.end_headers()
+                return
             if qs.get("code"):
                 auth_result["code"] = qs["code"][0]
                 msg = (
@@ -522,6 +527,9 @@ def upload_video_to_youtube(
         "uploaded_at": int(time.time()),
         "note": fallback_reason,
     }
-    items_map[mp4.stem] = record
+    from threads.publish_tracker import extract_post_id_from_stem
+
+    post_id = extract_post_id_from_stem(mp4.stem)
+    items_map[post_id] = record
     _save_json(uploads_file, uploads_data)
     return record

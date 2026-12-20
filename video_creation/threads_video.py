@@ -27,10 +27,15 @@ from threads.music_agent import (
     master_voice_for_storytelling,
     research_track_for_plan,
 )
+from threads.publish_tracker import build_readable_video_stem, extract_post_id_from_stem
 from threads.video_editor_agent import _VISUAL_STYLES, build_video_edit_plan
 from utils.console import print_step, print_substep
 from utils.ffmpeg_utils import detect_h264_encoder
-from utils.vi_text import ai_correct_batch_for_tts, ai_correct_vietnamese_for_tts
+from utils.vi_text import (
+    ai_correct_batch_for_tts,
+    ai_correct_vietnamese_for_tts,
+    ai_generate_short_text,
+)
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
@@ -54,9 +59,9 @@ def _clean_raw_threads_text(text: str, remove_emojis: bool = True) -> str:
     cleaned = re.sub(r"@[A-Za-z0-9_.]+", " ", cleaned)
     cleaned = re.sub(r"\n+", ". ", cleaned)
     if remove_emojis:
-        # Remove common Unicode emoji/pictograph blocks while preserving Vietnamese diacritics
+        # Remove Unicode emojis, ZWJ (\u200d), variation selectors, and pictographs while preserving Vietnamese text
         cleaned = re.sub(
-            r"[\U0001F300-\U0001FAFF\U00002700-\U000027BF\U00002600-\U000026FF\uFE0F]",
+            r"[\u200b-\u200f\u202a-\u202e\uFE00-\uFE0F\U0001F000-\U0001FAFF\U00002600-\U000027BF]",
             " ",
             cleaned,
         )
@@ -290,6 +295,7 @@ def generate_threads_tts(
     director_prompt: str = "",
     outro_text: str = "",
     card_theme: str = "light",
+    layout: str = "overlay",
 ) -> Tuple[Path, List[Tuple[Path, float, float]], float]:
     """Generate TTS MP3 files for the main Threads post + top comments and concatenate them."""
     print_step("Generating Vietnamese voiceover (TTS)...")
@@ -401,7 +407,14 @@ def generate_threads_tts(
     if not concat_files:
         raise RuntimeError("No TTS audio clips were generated.")
 
-    clean_outro = (outro_text or "").strip()
+    clean_outro = resolve_outro_text_for_threads(
+        threads_obj=threads_obj,
+        outro_text=outro_text,
+        topic_hint=topic_hint,
+        ai_provider=ai_spellcheck_provider,
+        ai_api_key=ai_spellcheck_api_key,
+        ai_model=ai_spellcheck_model,
+    )
     if clean_outro:
         outro_spoken = prepare_tts_text(
             clean_outro,
@@ -412,7 +425,10 @@ def generate_threads_tts(
         )
         if outro_spoken:
             outro_png = png_dir / "outro.png"
-            create_outro_card_image(outro_png, clean_outro, theme=card_theme)
+            if (layout or "").strip().lower() in ("subtitle", "sub", "asmr"):
+                create_subtitle_card_image(outro_png, clean_outro, badge_text="BÀN LUẬN CHÚT NHA")
+            else:
+                create_outro_card_image(outro_png, clean_outro, theme=card_theme)
             outro_mp3 = mp3_dir / "outro.mp3"
             _synthesize_text(
                 outro_spoken,
@@ -638,9 +654,9 @@ def batch_research_background_videos(
 RECENT_BG_STATE_FILE = Path("video_creation/data/recent_bg_clips.json")
 
 _ROTATE_PRESET_POOLS: Dict[str, Tuple[str, ...]] = {
-    "all": ("auto-cafe", "auto-coloring", "auto-fruit", "auto-cooking", "auto-anime", "auto-black-gloves"),
-    "tiktok": ("auto-cafe", "auto-coloring", "auto-fruit", "auto-cooking", "auto-anime"),
-    "youtube": ("auto-anime", "auto-cafe", "auto-coloring"),
+    "all": ("auto-cafe", "auto-coloring", "auto-nature", "auto-fruit", "auto-cooking", "auto-anime", "auto-black-gloves"),
+    "tiktok": ("auto-cafe", "auto-coloring", "auto-nature", "auto-fruit", "auto-cooking", "auto-anime"),
+    "youtube": ("auto-anime", "auto-nature", "auto-cafe"),
 }
 
 
@@ -1091,7 +1107,7 @@ def render_threads_video(
     bg_audio_volume: float = 0.15,
     width: int = 1080,
     height: int = 1920,
-    layout: str = "split",
+    layout: str = "overlay",
     grid_bg: bool = True,
     topic_hint: str = "",
     director_prompt: str = "",
@@ -1108,7 +1124,11 @@ def render_threads_video(
 
     results_dir = Path("results/threads")
     results_dir.mkdir(parents=True, exist_ok=True)
-    final_path = output_path or (results_dir / f"{threads_obj['thread_id']}.mp4")
+    default_stem = build_readable_video_stem(
+        str(threads_obj.get("thread_title") or ""),
+        str(threads_obj["thread_id"]),
+    )
+    final_path = output_path or (results_dir / f"{default_stem}.mp4")
     final_path.parent.mkdir(parents=True, exist_ok=True)
 
     canvas_path = temp_dir / "canvas.png"
@@ -1244,6 +1264,9 @@ def render_threads_video(
             card_y = max(80, (upper_zone_bottom - scaled_h) // 2 + 40)
             if card_y + scaled_h > upper_zone_bottom:
                 card_y = max(40, upper_zone_bottom - scaled_h)
+        elif (layout or "").strip().lower() in ("subtitle", "sub", "asmr"):
+            # Anchor compact subtitle pill in lower-third safe zone above TikTok UI bar.
+            card_y = max(140, height - scaled_h - 330)
         else:
             card_y = (height - scaled_h) // 2
 
@@ -1361,21 +1384,29 @@ def render_threads_video(
             encoder,
         ]
     )
+    # Keep long 90-165s renders crisp at 1080p while fitting cleanly under Telegram's 50 MB bot limit
+    target_v_kbps = 5500
+    target_crf = 21
+    if total_duration > 65.0:
+        budget_kbps = int((42.0 * 8192.0) / max(1.0, total_duration)) - 160
+        target_v_kbps = max(1600, min(5500, budget_kbps))
+        target_crf = 23 if target_v_kbps < 3800 else 22
+
     if encoder == "h264_nvenc":
-        cmd.extend(["-b:v", "8M", "-pix_fmt", "yuv420p"])
+        cmd.extend(["-b:v", f"{target_v_kbps}k", "-maxrate", f"{target_v_kbps}k", "-bufsize", f"{target_v_kbps * 2}k", "-pix_fmt", "yuv420p"])
     else:
         cmd.extend([
             "-preset", "medium",
-            "-crf", "21",
-            "-maxrate", "5500k",
-            "-bufsize", "11000k",
+            "-crf", str(target_crf),
+            "-maxrate", f"{target_v_kbps}k",
+            "-bufsize", f"{target_v_kbps * 2}k",
             "-pix_fmt", "yuv420p",
             "-colorspace", "bt709",
             "-color_primaries", "bt709",
             "-color_trc", "bt709",
         ])
 
-    cmd.extend(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(final_path)])
+    cmd.extend(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(final_path)])
 
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0:
@@ -1443,6 +1474,290 @@ def create_preview_thread_card(
     for line in wrapped:
         draw.text((pad, y), line, fill=fg_color, font=font_body)
         y += line_h
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out_path, "PNG")
+    return out_path
+
+
+_LEGACY_OUTFIT_OUTRO_SNIPPET = "mấy bà thích mặc tối giản hay phối nhiều đồ"
+_DISABLE_OUTRO_VALUES = {"none", "off", "false", "0", "no"}
+_OUTFIT_OUTRO_KEYWORDS = (
+    "phối đồ",
+    "ăn mặc",
+    "tối giản",
+    "mặc đồ",
+    "outfit",
+    "mix đồ",
+    "chân váy",
+    "áo khoác",
+    "quần jeans",
+    "quần áo",
+    "váy ",
+)
+
+_OUTRO_RULES: Tuple[Tuple[Tuple[str, ...], str], ...] = (
+    (
+        _OUTFIT_OUTRO_KEYWORDS,
+        "Còn mấy bà thích mặc tối giản hay phối nhiều đồ? Comment bên dưới cho Mèo biết nha 🐾",
+    ),
+    (
+        (
+            "xin link",
+            "son ",
+            "kem ",
+            "chống nắng",
+            "sữa rửa mặt",
+            "skincare",
+            "makeup",
+            "shopee",
+            "tiktok shop",
+            "mua ở đâu",
+            "đồ gia dụng",
+            "rcm",
+            "recommend",
+            "review",
+            "món này",
+            "giá bao nhiêu",
+            "order",
+        ),
+        "Có bà nào dùng thử món này chưa cho Mèo xin review thật nhé? Comment bên dưới nha 🐾",
+    ),
+    (
+        (
+            "sa thải",
+            "layoff",
+            "thất nghiệp",
+            "nghỉ việc",
+            "chuyển nghề",
+            "bỏ việc",
+            "đuổi việc",
+            "tìm việc",
+            "mất việc",
+        ),
+        "Gặp cảnh này bạn chọn ráng tìm tiếp hay rẽ hướng mới luôn? Comment chia sẻ cùng Mèo nha 🐾",
+    ),
+    (
+        (
+            "tiết kiệm",
+            "chi tiêu",
+            "tài chính",
+            "thuê trọ",
+            "mua nhà",
+            "tiền nhà",
+            "ngân sách",
+            "trả góp",
+            "nợ ",
+            "để dành",
+            "15tr",
+            "lương ",
+        ),
+        "Tầm thu nhập này bạn chia tiền sao cho dư được chút đỉnh? Comment bí quyết cho Mèo biết nha 🐾",
+    ),
+    (
+        (
+            "chia tay",
+            "người yêu",
+            "nyc",
+            "crush",
+            "hẹn hò",
+            "first date",
+            "ở chung",
+            "tình yêu",
+            "red flag",
+            "ngoại tình",
+            "hợp đồng",
+            "yêu nhau",
+        ),
+        "Nếu là bạn trong chuyện này thì bạn xử lý sao? Kể Mèo nghe bên dưới nha 🐾",
+    ),
+    (
+        (
+            "đi làm",
+            "sếp",
+            "đồng nghiệp",
+            "công ty",
+            "văn phòng",
+            "hr",
+            "thực tập",
+            "deadline",
+            "kpi",
+            "phỏng vấn",
+            "tăng ca",
+        ),
+        "Đi làm gặp tình huống này bạn chọn nhịn cho êm hay nói thẳng? Comment cho Mèo biết nha 🐾",
+    ),
+    (
+        (
+            "bố mẹ",
+            "ba mẹ",
+            "mẹ chồng",
+            "gia đình",
+            "về quê",
+            "con cái",
+            "lấy chồng",
+            "lấy vợ",
+            "vợ chồng",
+        ),
+        "Chuyện gia đình đúng là khó xử nhỉ... Bạn thấy sao mới vẹn đôi đường? Comment nha 🐾",
+    ),
+    (
+        (
+            "áp lực",
+            "overthinking",
+            "ovtk",
+            "mệt mỏi",
+            "cô đơn",
+            "khóc",
+            "tâm sự",
+            "trầm cảm",
+            "thi cử",
+            "học hành",
+        ),
+        "Ai cũng từng có lúc nặng lòng như vậy nhỉ... Comment tâm sự cùng Mèo cho nhẹ bớt nha 🐾",
+    ),
+)
+
+_OUTRO_TOPIC_FALLBACKS: Dict[str, str] = {
+    "affiliate": "Có bà nào dùng thử món này chưa cho Mèo xin review thật nhé? Comment bên dưới nha 🐾",
+    "tai_chinh": "Tầm thu nhập này bạn chia tiền sao cho dư được chút đỉnh? Comment bí quyết cho Mèo biết nha 🐾",
+    "tinh_yeu": "Nếu là bạn trong chuyện này thì bạn xử lý sao? Kể Mèo nghe bên dưới nha 🐾",
+    "cong_so": "Đi làm gặp tình huống này bạn chọn nhịn cho êm hay nói thẳng? Comment cho Mèo biết nha 🐾",
+    "tam_su": "Ai cũng từng có lúc nặng lòng như vậy nhỉ... Comment tâm sự cùng Mèo cho nhẹ bớt nha 🐾",
+}
+
+
+def _build_smart_outro_fallback(
+    title: str,
+    comments: List[str],
+    topic_hint: str = "",
+) -> str:
+    """Pick a topic-matched discussion CTA from post title, top comments, and topic hint."""
+    title_l = f" {title.lower()} "
+    combined_l = f" {title.lower()} {' '.join(comments).lower()} "
+    for text_scope in (title_l, combined_l):
+        for keywords, outro in _OUTRO_RULES:
+            if any(kw in text_scope for kw in keywords):
+                return outro
+    t_key = (topic_hint or "").strip().lower()
+    if t_key in _OUTRO_TOPIC_FALLBACKS:
+        return _OUTRO_TOPIC_FALLBACKS[t_key]
+    return "Còn bạn thấy chuyện này thế nào, bạn sẽ xử lý sao? Comment bên dưới cho Mèo biết nha 🐾"
+
+
+def resolve_outro_text_for_threads(
+    threads_obj: Dict[str, Any],
+    outro_text: str = "",
+    topic_hint: str = "",
+    ai_provider: str = "none",
+    ai_api_key: Optional[str] = None,
+    ai_model: Optional[str] = None,
+) -> str:
+    """Resolve the end-of-video discussion CTA text, tailoring 'auto' (or mismatched legacy text) to the post."""
+    raw = (outro_text or "").strip()
+    if not raw or raw.lower() in _DISABLE_OUTRO_VALUES:
+        return ""
+
+    raw_title = _clean_raw_threads_text(str(threads_obj.get("thread_title") or ""), remove_emojis=True)
+    raw_comments = [
+        _clean_raw_threads_text(str(c.get("comment_body") or ""), remove_emojis=True)[:140]
+        for c in (threads_obj.get("comments") or [])[:3]
+        if c.get("comment_body")
+    ]
+    combined_lower = f" {raw_title.lower()} {' '.join(raw_comments).lower()} "
+
+    is_auto = raw.lower() == "auto"
+    if not is_auto and _LEGACY_OUTFIT_OUTRO_SNIPPET in raw.lower():
+        # Guard against stale outfit CTA saved in config when the actual post is unrelated.
+        if not any(kw in combined_lower for kw in _OUTFIT_OUTRO_KEYWORDS):
+            is_auto = True
+
+    if not is_auto:
+        return raw
+
+    if raw_title:
+        ai_prompt = (
+            "Bạn là biên tập viên kênh TikTok & YouTube Shorts tiếng Việt của 'Tiệm Nhà Mèo'. "
+            "Viết ĐÚNG 1 câu hỏi thảo luận ngắn để đặt ở cuối video, bám sát nội dung bài viết vừa đọc.\n"
+            "Yêu cầu:\n"
+            "- Tiếng Việt tự nhiên, gần gũi, dài 14-24 chữ (tối đa 120 ký tự).\n"
+            "- Kết thúc bằng 'Comment bên dưới cho Mèo biết nha 🐾' hoặc 'Comment chia sẻ cùng Mèo nha 🐾'.\n"
+            "- Chỉ trả về đúng câu đó, KHÔNG ngoặc kép, KHÔNG gạch đầu dòng, KHÔNG bịa chi tiết ngoài bài."
+        )
+        comment_lines = "\n".join(f"- {c}" for c in raw_comments) if raw_comments else "(chưa có)"
+        user_msg = f"Chủ đề: {topic_hint or 'chung'}\nBài viết: {raw_title[:360]}\nBình luận nổi bật:\n{comment_lines}"
+        ai_out = ai_generate_short_text(
+            system_prompt=ai_prompt,
+            user_content=user_msg,
+            provider=ai_provider,
+            api_key=ai_api_key,
+            model=ai_model,
+            timeout=12,
+            temperature=0.4,
+        )
+        if ai_out:
+            cleaned = re.sub(r'^["\'\-\•\s]+|["\'\s]+$', "", ai_out.splitlines()[0]).strip()
+            has_outfit_in_post = any(kw in combined_lower for kw in _OUTFIT_OUTRO_KEYWORDS)
+            if (
+                20 <= len(cleaned) <= 145
+                and (_LEGACY_OUTFIT_OUTRO_SNIPPET not in cleaned.lower() or has_outfit_in_post)
+            ):
+                return cleaned
+
+    return _build_smart_outro_fallback(raw_title, raw_comments, topic_hint=topic_hint)
+
+
+def create_subtitle_card_image(
+    out_path: Path,
+    text: str,
+    badge_text: str = "",
+) -> Path:
+    """Create a sleek translucent dark-pill subtitle overlay for ASMR storytelling mode."""
+    import textwrap
+
+    display_text = "".join(ch for ch in (text or "").strip() if ord(ch) <= 0xFFFF).strip()
+    display_text = re.sub(r"\s+", " ", display_text)
+    if not display_text:
+        display_text = "..."
+
+    w = 940
+    pad_x = 34
+    pad_y = 26
+    font_body = _load_vi_font(34, bold=True)
+    font_badge = _load_vi_font(22, bold=True)
+
+    wrapped = textwrap.wrap(display_text, width=36) or [""]
+    line_h = 48
+    badge_h = 36 if badge_text else 0
+    badge_gap = 14 if badge_text else 0
+    h = pad_y * 2 + badge_h + badge_gap + len(wrapped) * line_h
+
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle([(0, 0), (w - 1, h - 1)], radius=24, fill=(14, 16, 22, 205))
+
+    cur_y = pad_y
+    if badge_text:
+        bb = draw.textbbox((0, 0), badge_text, font=font_badge)
+        bw = (bb[2] - bb[0]) + 28
+        bx = (w - bw) // 2
+        draw.rounded_rectangle([(bx, cur_y), (bx + bw, cur_y + badge_h)], radius=16, fill=(250, 204, 21, 245))
+        draw.text((bx + 14, cur_y + 6), badge_text, fill=(18, 18, 22, 255), font=font_badge)
+        cur_y += badge_h + badge_gap
+
+    for line in wrapped:
+        lb = draw.textbbox((0, 0), line, font=font_body)
+        lw = lb[2] - lb[0]
+        lx = max(pad_x, (w - lw) // 2)
+        draw.text(
+            (lx, cur_y),
+            line,
+            fill=(255, 255, 255, 255),
+            font=font_body,
+            stroke_width=2,
+            stroke_fill=(0, 0, 0, 220),
+        )
+        cur_y += line_h
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path, "PNG")
@@ -1527,6 +1842,72 @@ def _load_vi_font(size: int, bold: bool = True) -> Any:
     return ImageFont.load_default()
 
 
+def _extract_poster_bullets(
+    raw_title: str,
+    comments: List[Dict[str, Any]],
+    likes: int = 0,
+) -> List[str]:
+    """Extract 3 concise, high-curiosity bullet pills for Mật-Vụ-style poster thumbnails."""
+    def _trim_pill(text: str, limit: int = 38) -> str:
+        t = re.sub(r",([^\s\d])", r", \1", (text or ""))
+        t = re.sub(r"\s+", " ", t.strip(" ,.;:-•"))
+        if len(t) <= limit:
+            return t
+        cut = t[: max(14, limit - 1)]
+        if " " in cut:
+            cut = cut.rsplit(" ", 1)[0]
+        return cut.rstrip(" ,.;:-") + "…"
+
+    clauses = [
+        c.strip()
+        for c in re.split(r"(?<=[.?!…])\s+|\n+|[,;]\s+", raw_title or "")
+        if len(c.strip()) >= 10
+    ]
+    # Skip the first clause if it's already used as the big headline, prefer high-signal clauses (numbers/conflict)
+    pool = clauses[1:] if len(clauses) > 1 else clauses
+    scored: List[Tuple[int, int, str]] = []
+    for idx, cl in enumerate(pool):
+        score = 0
+        if re.search(r"\d+(?:k|tr|trieu|triệu|%|năm|tháng|ngày|tỷ)?", cl, re.IGNORECASE):
+            score += 3
+        if any(w in cl.lower() for w in ("nhưng", "ai ngờ", "sợ", "tết", "lương", "sa thải", "chia tay", "áp lực", "hối hận")):
+            score += 2
+        if 14 <= len(cl) <= 55:
+            score += 1
+        scored.append((-score, idx, cl))
+    scored.sort()
+
+    bullets: List[str] = []
+    seen_prefixes: set[str] = set()
+    for _, _, cl in scored:
+        pill = _trim_pill(cl, 38)
+        prefix = pill[:14].lower()
+        if pill and prefix not in seen_prefixes:
+            seen_prefixes.add(prefix)
+            bullets.append(pill)
+        if len(bullets) >= 2:
+            break
+
+    # 3rd pill: pick top engaging comment snippet or traction stat
+    top_cmt = ""
+    for cm in comments or []:
+        if isinstance(cm, dict):
+            txt = _clean_raw_threads_text(str(cm.get("comment_body") or cm.get("text") or ""), remove_emojis=True)
+            if len(txt) >= 14:
+                top_cmt = _trim_pill(txt, 38)
+                break
+    if top_cmt and top_cmt[:14].lower() not in seen_prefixes and len(bullets) < 3:
+        bullets.append(top_cmt)
+
+    if len(bullets) < 3 and likes > 0:
+        likes_str = f"{likes / 1000:.1f}K" if likes >= 1000 else str(likes)
+        bullets.append(f"{likes_str} người tương tác • 2 phe tranh luận")
+    while len(bullets) < 3:
+        fallbacks = ["Nhiều góc nhìn trái chiều", "Cộng đồng mạng bình luận gắt", "Bạn đứng về phe nào?"]
+        bullets.append(fallbacks[len(bullets) % len(fallbacks)])
+    return bullets[:3]
+
+
 def generate_hook_thumbnail(
     threads_obj: Dict[str, Any],
     out_path: Path,
@@ -1536,8 +1917,9 @@ def generate_hook_thumbnail(
     director_prompt: str = "",
     width: int = 1080,
     height: int = 1920,
+    thumb_style: str = "auto",
 ) -> Path:
-    """Create a 9:16 curiosity-hook TikTok cover thumbnail safely inside the 3:4 center profile crop."""
+    """Create a 9:16 TikTok/Shorts cover thumbnail ('card' for image cards, 'poster' 3-bullet pills for text posts)."""
     import textwrap
     from PIL import ImageFilter
     from threads.affiliate_agent import research_affiliate_products
@@ -1563,7 +1945,7 @@ def generate_hook_thumbnail(
                 resized = src.resize((rw, rh), Image.Resampling.LANCZOS)
                 left = max(0, (rw - width) // 2)
                 top = max(0, (rh - height) // 2)
-                bg_img = resized.crop((left, top, left + width, top + height)).filter(ImageFilter.GaussianBlur(3))
+                bg_img = resized.crop((left, top, left + width, top + height)).filter(ImageFilter.GaussianBlur(4))
                 tmp_frame.unlink(missing_ok=True)
         except Exception:
             bg_img = None
@@ -1571,14 +1953,19 @@ def generate_hook_thumbnail(
     if bg_img is None:
         bg_img = Image.new("RGB", (width, height), (20, 24, 34))
 
+    has_photo_card = bool(card_png_path and card_png_path.is_file() and _card_has_attached_image(card_png_path))
+    mode = (thumb_style or "auto").strip().lower()
+    use_poster = (mode == "poster") or (mode == "auto" and not has_photo_card)
+
     canvas = bg_img.convert("RGBA")
-    # Dark scrim overlay so headline and card pop crisply
-    scrim = Image.new("RGBA", (width, height), (10, 12, 18, 125))
+    # Dark scrim overlay so headline and pills/card pop crisply
+    scrim = Image.new("RGBA", (width, height), (10, 12, 18, 160 if use_poster else 125))
     canvas = Image.alpha_composite(canvas, scrim)
     draw = ImageDraw.Draw(canvas)
 
     raw_title = _clean_raw_threads_text(str(threads_obj.get("thread_title") or ""), remove_emojis=True)
-    aff = research_affiliate_products(raw_title, threads_obj.get("comments", []))
+    comments = threads_obj.get("comments") if isinstance(threads_obj.get("comments"), list) else []
+    aff = research_affiliate_products(raw_title, comments)
     hint = (topic_hint or str(threads_obj.get("topic") or "")).strip().lower()
 
     if hint == "affiliate" or aff.get("has_product"):
@@ -1586,7 +1973,12 @@ def generate_hook_thumbnail(
         badge_bg = (250, 204, 21, 255)
         badge_fg = (18, 18, 22, 255)
         cta_text = "Xem mẫu thật & câu trả lời  >>"
-    elif hint in ("tam_su", "cong_so", "tai_chinh") or "tâm sự" in (director_prompt or "").lower():
+    elif hint in ("cong_so", "tai_chinh") or any(w in raw_title.lower() for w in ("sa thải", "lương", "15tr", "tiết kiệm", "chi tiêu")):
+        badge_text = "CÕI MẠNG DẬY SÓNG"
+        badge_bg = (239, 68, 68, 255)
+        badge_fg = (255, 255, 255, 255)
+        cta_text = "Bạn đứng về phe nào?  >>"
+    elif hint == "tam_su" or "tâm sự" in (director_prompt or "").lower():
         badge_text = "GÓC TÂM SỰ"
         badge_bg = (99, 102, 241, 255)
         badge_fg = (255, 255, 255, 255)
@@ -1597,8 +1989,8 @@ def generate_hook_thumbnail(
         badge_fg = (255, 255, 255, 255)
         cta_text = "Xem bình luận cực cuốn  >>"
 
-    # TikTok 3:4 grid safe zone is y=260..1660 -> anchor cleanly from y=340
-    cur_y = 330
+    # TikTok 3:4 grid safe zone is y=260..1660 -> anchor cleanly from y=330
+    cur_y = 330 if not use_poster else 355
     font_badge = _load_vi_font(34, bold=True)
     bbox = draw.textbbox((0, 0), badge_text, font=font_badge)
     bw = (bbox[2] - bbox[0]) + 54
@@ -1606,37 +1998,67 @@ def generate_hook_thumbnail(
     bx = (width - bw) // 2
     draw.rounded_rectangle([(bx, cur_y), (bx + bw, cur_y + bh)], radius=24, fill=badge_bg)
     draw.text((bx + 27, cur_y + 11), badge_text, fill=badge_fg, font=font_badge)
-    cur_y += bh + 34
+    cur_y += bh + (40 if use_poster else 34)
 
-    # Punchy hook headline (max 3 lines, crisp dark stroke)
-    hook = raw_title[:68].strip()
-    if len(raw_title) > 68:
-        hook = hook.rsplit(" ", 1)[0].rstrip(",;:") + "...?"
-    if hook:
-        hook = hook[0].upper() + hook[1:]
+    # Punchy hook headline (max 3 clean lines without dangling half-words)
+    wrap_width = 21 if use_poster else 24
+    hook_source = raw_title.strip()
+    if hook_source:
+        hook_source = hook_source[0].upper() + hook_source[1:]
     else:
-        hook = "Câu chuyện đang gây bão trên Threads..."
-
-    font_hook = _load_vi_font(58, bold=True)
-    hook_lines = textwrap.wrap(hook, width=24)[:3]
+        hook_source = "Câu chuyện đang gây bão trên Threads..."
+    wrapped_all = textwrap.wrap(hook_source, width=wrap_width)
+    hook_lines = wrapped_all[:3]
+    if len(wrapped_all) > 3 and hook_lines:
+        last = hook_lines[-1].rstrip(" ,.;:-?!")
+        words = last.split()
+        while len(words) > 2 and (len(" ".join(words)) + 4 > wrap_width or words[-1].lower().rstrip(".?!") in ("ai", "nó", "mà", "và", "nhưng", "vì", "khi", "để", "thì", "là", "điều", "cái", "bạn")):
+            words.pop()
+        hook_lines[-1] = " ".join(words).rstrip(" ,.;:-") + "...?"
+    font_hook = _load_vi_font(64 if use_poster else 58, bold=True)
     for l_idx, line in enumerate(hook_lines):
         lb = draw.textbbox((0, 0), line, font=font_hook)
         lw = lb[2] - lb[0]
         lx = (width - lw) // 2
-        fill_col = (254, 240, 138, 255) if l_idx == 0 else (255, 255, 255, 255)
+        fill_col = (254, 240, 138, 255) if (l_idx == 0 or (use_poster and l_idx == len(hook_lines) - 1)) else (255, 255, 255, 255)
         draw.text(
             (lx, cur_y),
             line,
             fill=fill_col,
             font=font_hook,
-            stroke_width=6,
-            stroke_fill=(12, 14, 20, 255),
+            stroke_width=7 if use_poster else 6,
+            stroke_fill=(10, 12, 18, 255),
         )
-        cur_y += 74
+        cur_y += 84 if use_poster else 74
 
-    cur_y += 22
-    # Mini card preview with drop shadow
-    if card_png_path and card_png_path.is_file():
+    cur_y += 28 if use_poster else 22
+    likes = int(threads_obj.get("thread_likes") or 0)
+
+    if use_poster:
+        # 3 dark bullet pills (Mật Vụ Threads poster style) - crisp & readable on phone profile grid
+        bullets = _extract_poster_bullets(raw_title, comments, likes=likes)
+        font_pill = _load_vi_font(38, bold=True)
+        pill_w = 840
+        pill_h = 92
+        pill_x = (width - pill_w) // 2
+        for b_text in bullets:
+            bullet_str = f"•  {b_text}"
+            draw.rounded_rectangle(
+                [(pill_x, cur_y), (pill_x + pill_w, cur_y + pill_h)],
+                radius=22,
+                fill=(15, 20, 32, 232),
+                outline=(255, 255, 255, 55),
+                width=2,
+            )
+            bb = draw.textbbox((0, 0), bullet_str, font=font_pill)
+            tw = bb[2] - bb[0]
+            th = bb[3] - bb[1]
+            tx = pill_x + max(32, (pill_w - tw) // 2)
+            ty = cur_y + (pill_h - th) // 2 - 4
+            draw.text((tx, ty), bullet_str, fill=(248, 250, 252, 255), font=font_pill)
+            cur_y += pill_h + 24
+        cur_y += 18
+    elif card_png_path and card_png_path.is_file():
         try:
             with Image.open(card_png_path) as cim:
                 card = cim.convert("RGBA")
@@ -1659,35 +2081,37 @@ def generate_hook_thumbnail(
             cur_y += 40
 
     # Bottom CTA pill inside safe zone
-    likes = int(threads_obj.get("thread_likes") or 0)
-    if likes > 0:
+    if likes > 0 and not use_poster:
         likes_str = f"{likes / 1000:.1f}K" if likes >= 1000 else str(likes)
         cta_text = f"{likes_str} TIM  •  {cta_text}"
-    font_cta = _load_vi_font(32, bold=True)
+    font_cta = _load_vi_font(34 if use_poster else 32, bold=True)
     cb = draw.textbbox((0, 0), cta_text, font=font_cta)
     cw_p = (cb[2] - cb[0]) + 56
     ch_p = (cb[3] - cb[1]) + 28
     cx_p = (width - cw_p) // 2
     cy_p = min(cur_y, 1540)
-    draw.rounded_rectangle([(cx_p, cy_p), (cx_p + cw_p, cy_p + ch_p)], radius=24, fill=(17, 24, 39, 230), outline=(255, 255, 255, 90), width=2)
-    draw.text((cx_p + 28, cy_p + 11), cta_text, fill=(255, 255, 255, 255), font=font_cta)
+    cta_bg = (250, 204, 21, 245) if use_poster else (17, 24, 39, 230)
+    cta_fg = (18, 18, 22, 255) if use_poster else (255, 255, 255, 255)
+    draw.rounded_rectangle([(cx_p, cy_p), (cx_p + cw_p, cy_p + ch_p)], radius=24, fill=cta_bg, outline=(255, 255, 255, 90), width=2)
+    draw.text((cx_p + 28, cy_p + 11), cta_text, fill=cta_fg, font=font_cta)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.convert("RGB").save(out_path, "JPEG", quality=92)
-    print_substep(f"🖼️ Đã tạo Thumbnail TikTok 9:16: {out_path.name}", style="green")
+    print_substep(f"🖼️ Đã tạo Thumbnail TikTok 9:16 ({'Poster 3 ý' if use_poster else 'Card'}): {out_path.name}", style="green")
     return out_path
 
 
-def create_thumbnail_for_existing_video(video_path: Path) -> Path:
+def create_thumbnail_for_existing_video(video_path: Path, thumb_style: str = "auto") -> Path:
     """Generate/refresh a 9:16 hook thumbnail for an already-rendered video in results/threads/."""
     if not video_path.is_file():
         raise FileNotFoundError(f"Không tìm thấy video: {video_path}")
-    temp_dir = Path("assets/temp") / video_path.stem
+    post_id = extract_post_id_from_stem(video_path.stem)
+    temp_dir = Path("assets/temp") / post_id
     data_file = temp_dir / "threads_data.json"
     threads_obj: Dict[str, Any] = (
         json.loads(data_file.read_text(encoding="utf-8"))
         if data_file.is_file()
-        else {"thread_id": video_path.stem, "thread_title": f"Video {video_path.stem}", "comments": []}
+        else {"thread_id": post_id, "thread_title": f"Video {post_id}", "comments": []}
     )
     png_dir = temp_dir / "png"
     best_card: Optional[Path] = None
@@ -1696,12 +2120,16 @@ def create_thumbnail_for_existing_video(video_path: Path) -> Path:
         best_card = next((p for p in pngs if p.is_file() and _card_has_attached_image(p)), None)
         if not best_card:
             best_card = next((p for p in pngs if p.is_file()), None)
+    bg_dir = Path("assets/backgrounds/video")
+    clean_bgs = [f for f in bg_dir.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXTS] if bg_dir.is_dir() else []
+    chosen_bg = _choose_preferred_video(clean_bgs) if clean_bgs else video_path
     thumb_out = video_path.with_name(f"{video_path.stem}_thumb.jpg")
     return generate_hook_thumbnail(
         threads_obj=threads_obj,
         out_path=thumb_out,
-        bg_video_path=video_path,
+        bg_video_path=chosen_bg,
         card_png_path=best_card,
+        thumb_style=thumb_style,
     )
 
 
@@ -1725,7 +2153,8 @@ def remix_rendered_video(
     if not ffmpeg_bin:
         raise RuntimeError("ffmpeg not found in PATH.")
 
-    temp_dir = Path("assets/temp") / video_path.stem
+    post_id = extract_post_id_from_stem(video_path.stem)
+    temp_dir = Path("assets/temp") / post_id
     voice_all = temp_dir / "voice_all.mp3"
     if not voice_all.is_file():
         raise RuntimeError(
@@ -1736,7 +2165,7 @@ def remix_rendered_video(
     threads_obj: Dict[str, Any] = (
         json.loads(data_file.read_text(encoding="utf-8"))
         if data_file.is_file()
-        else {"thread_id": video_path.stem, "thread_title": director_prompt, "comments": []}
+        else {"thread_id": post_id, "thread_title": director_prompt, "comments": []}
     )
     total_duration = probe_duration(voice_all)
     if total_duration <= 0.5:

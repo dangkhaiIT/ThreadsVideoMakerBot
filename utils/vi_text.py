@@ -330,6 +330,113 @@ def _extract_json_object(raw_text: str) -> Dict[str, str]:
     return {str(k): str(v) for k, v in obj.items() if v is not None}
 
 
+def _call_ai_chat(
+    system_prompt: str,
+    user_content: str,
+    provider: str = "none",
+    api_key: Optional[str] = None,
+    model: Optional[str] = None,
+    timeout: int = 18,
+    temperature: float = 0.1,
+    json_mode: bool = False,
+) -> Optional[str]:
+    """Send a prompt to the configured AI provider and return raw text, or None if disabled."""
+    prov = (provider or "none").strip().lower()
+    if prov in ("", "none", "off", "false", "0"):
+        return None
+
+    resolved_key = (api_key or "").strip() or os.environ.get(_AI_ENV_KEYS.get(prov, ""), "").strip()
+    if prov in ("gemini", "groq", "openai") and not resolved_key:
+        return None
+
+    chosen_model = (model or "").strip() or AI_SPELLCHECK_DEFAULTS.get(prov, "")
+    if prov == "gemini":
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{chosen_model}:generateContent?key={resolved_key}"
+        gen_cfg: Dict[str, Any] = {"temperature": temperature}
+        if json_mode:
+            gen_cfg["responseMimeType"] = "application/json"
+        body = {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [{"text": f"{system_prompt}\n\n{user_content}"}],
+                }
+            ],
+            "generationConfig": gen_cfg,
+        }
+        resp = requests.post(url, json=body, timeout=timeout)
+        resp.raise_for_status()
+        data = resp.json()
+        return str(data["candidates"][0]["content"]["parts"][0]["text"])
+
+    if prov in ("groq", "openai"):
+        url = (
+            "https://api.groq.com/openai/v1/chat/completions"
+            if prov == "groq"
+            else "https://api.openai.com/v1/chat/completions"
+        )
+        body = {
+            "model": chosen_model,
+            "temperature": temperature,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ],
+        }
+        resp = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {resolved_key}"},
+            json=body,
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        return str(resp.json()["choices"][0]["message"]["content"])
+
+    if prov == "ollama":
+        url = "http://127.0.0.1:11434/api/chat"
+        body = {
+            "model": chosen_model,
+            "stream": False,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ],
+        }
+        if json_mode:
+            body["format"] = "json"
+        resp = requests.post(url, json=body, timeout=timeout)
+        resp.raise_for_status()
+        return str(resp.json()["message"]["content"])
+
+    return None
+
+
+def ai_generate_short_text(
+    system_prompt: str,
+    user_content: str,
+    provider: str = "none",
+    api_key: Optional[str] = None,
+    model: Optional[str] = None,
+    timeout: int = 12,
+    temperature: float = 0.45,
+) -> Optional[str]:
+    """Generate a short piece of text via configured AI provider; returns None on error/disabled."""
+    try:
+        out = _call_ai_chat(
+            system_prompt=system_prompt,
+            user_content=user_content,
+            provider=provider,
+            api_key=api_key,
+            model=model,
+            timeout=timeout,
+            temperature=temperature,
+            json_mode=False,
+        )
+        return out.strip() if out else None
+    except Exception:
+        return None
+
+
 def ai_correct_batch_for_tts(
     texts: List[str],
     provider: str = "none",
@@ -341,75 +448,22 @@ def ai_correct_batch_for_tts(
     if not texts:
         return []
 
-    prov = (provider or "none").strip().lower()
     fallback_results = [normalize_vietnamese_for_tts(t) for t in texts]
-    if prov in ("", "none", "off", "false", "0"):
-        return fallback_results
-
-    resolved_key = (api_key or "").strip() or os.environ.get(_AI_ENV_KEYS.get(prov, ""), "").strip()
-    if prov in ("gemini", "groq", "openai") and not resolved_key:
-        return fallback_results
-
-    chosen_model = (model or "").strip() or AI_SPELLCHECK_DEFAULTS.get(prov, "")
     payload_obj = {str(i): t for i, t in enumerate(texts)}
-    user_content = json.dumps(payload_obj, ensure_ascii=False)
+    user_content = f"Input JSON:\n{json.dumps(payload_obj, ensure_ascii=False)}"
 
     try:
-        if prov == "gemini":
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{chosen_model}:generateContent?key={resolved_key}"
-            body = {
-                "contents": [
-                    {
-                        "role": "user",
-                        "parts": [{"text": f"{_AI_SPELL_PROMPT}\n\nInput JSON:\n{user_content}"}],
-                    }
-                ],
-                "generationConfig": {
-                    "temperature": 0.1,
-                    "responseMimeType": "application/json",
-                },
-            }
-            resp = requests.post(url, json=body, timeout=timeout)
-            resp.raise_for_status()
-            data = resp.json()
-            raw_out = data["candidates"][0]["content"]["parts"][0]["text"]
-        elif prov in ("groq", "openai"):
-            url = (
-                "https://api.groq.com/openai/v1/chat/completions"
-                if prov == "groq"
-                else "https://api.openai.com/v1/chat/completions"
-            )
-            body = {
-                "model": chosen_model,
-                "temperature": 0.1,
-                "messages": [
-                    {"role": "system", "content": _AI_SPELL_PROMPT},
-                    {"role": "user", "content": user_content},
-                ],
-            }
-            resp = requests.post(
-                url,
-                headers={"Authorization": f"Bearer {resolved_key}"},
-                json=body,
-                timeout=timeout,
-            )
-            resp.raise_for_status()
-            raw_out = resp.json()["choices"][0]["message"]["content"]
-        elif prov == "ollama":
-            url = "http://127.0.0.1:11434/api/chat"
-            body = {
-                "model": chosen_model,
-                "stream": False,
-                "format": "json",
-                "messages": [
-                    {"role": "system", "content": _AI_SPELL_PROMPT},
-                    {"role": "user", "content": user_content},
-                ],
-            }
-            resp = requests.post(url, json=body, timeout=timeout)
-            resp.raise_for_status()
-            raw_out = resp.json()["message"]["content"]
-        else:
+        raw_out = _call_ai_chat(
+            system_prompt=_AI_SPELL_PROMPT,
+            user_content=user_content,
+            provider=provider,
+            api_key=api_key,
+            model=model,
+            timeout=timeout,
+            temperature=0.1,
+            json_mode=True,
+        )
+        if not raw_out:
             return fallback_results
 
         parsed = _extract_json_object(raw_out)

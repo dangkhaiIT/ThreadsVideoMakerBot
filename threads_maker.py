@@ -14,7 +14,14 @@ from threads.discovery import (
     mark_thread_done,
 )
 from threads.scraper import extract_threads_post, parse_threads_url, save_threads_login_state
-from threads.telegram_bot import build_social_post_kit, push_trends_to_telegram, run_daily_channel_autobuild, run_telegram_bot_loop
+from threads.story_sources import _rebuild_story_pngs
+from threads.telegram_bot import (
+    build_social_post_kit,
+    push_trends_to_telegram,
+    render_story_from_config,
+    run_daily_channel_autobuild,
+    run_telegram_bot_loop,
+)
 from threads.trend_agent import DEFAULT_TRENDS_FILE, research_threads_trends
 from threads.youtube_uploader import authenticate_youtube_oauth, upload_video_to_youtube
 from utils.console import print_step, print_substep
@@ -177,9 +184,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--sort",
-        choices=["likes", "top"],
-        default="likes",
-        help="Comment ordering: 'likes' (highest likes first) or 'top' (Threads 'Hàng đầu' order). Default: likes.",
+        choices=["auto", "likes", "top"],
+        default="auto",
+        help="Comment ordering: 'auto' (likes for viral posts, 'top' for <300 likes), 'likes', or 'top'. Default: auto.",
     )
     parser.add_argument(
         "--hide-author",
@@ -279,8 +286,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--outro-text",
-        default="",
-        help="Optional discussion/CTA card text appended at the end of the video.",
+        default="auto",
+        help="Discussion/CTA card text at end of video ('auto' tailors to post topic, 'none'/'' disables).",
     )
     parser.add_argument(
         "--hunt-bg",
@@ -305,10 +312,21 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Background music volume relative to voice (default: 0.28).",
     )
     parser.add_argument(
+        "--story",
+        default=None,
+        help="Multi-source storytelling mode: Reddit URL, public Facebook URL, Threads URL, or pasted confession text/file.",
+    )
+    parser.add_argument(
+        "--story-channel",
+        choices=["youtube", "tiktok"],
+        default="youtube",
+        help="Target channel when running --story (default: youtube).",
+    )
+    parser.add_argument(
         "--layout",
-        choices=["split", "overlay"],
+        choices=["split", "overlay", "subtitle"],
         default="overlay",
-        help="Video layout: 'overlay' (full 9:16 background video + centered card) or 'split' (Reel top card + bottom 16:9 clip). Default: overlay.",
+        help="Video layout: 'overlay' (centered card), 'split' (top card + bottom clip), or 'subtitle' (bottom ASMR pill captions). Default: overlay.",
     )
     parser.add_argument(
         "--card-theme",
@@ -391,6 +409,15 @@ def _process_single_thread(
         output_dir=temp_dir,
     )
 
+    if str(getattr(args, "layout", "overlay")).strip().lower() == "subtitle":
+        _rebuild_story_pngs(
+            threads_obj,
+            temp_dir=temp_dir,
+            style="subtitle",
+            card_theme=str(getattr(args, "card_theme", "light")),
+            mask_author=bool(args.hide_author),
+        )
+
     voice_path, segments, total_duration = generate_threads_tts(
         threads_obj=threads_obj,
         temp_dir=temp_dir,
@@ -409,6 +436,7 @@ def _process_single_thread(
         director_prompt=getattr(args, "director_prompt", "") or "",
         outro_text=getattr(args, "outro_text", "") or "",
         card_theme=str(getattr(args, "card_theme", "light")),
+        layout=str(getattr(args, "layout", "overlay")),
     )
 
     bg_video_path = resolve_background_video(
@@ -463,8 +491,11 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
             return None
 
     if args.yt_upload:
+        from threads.publish_tracker import extract_post_id_from_stem
+
         mp4_p = Path(args.yt_upload)
-        data_file = Path("assets/temp") / mp4_p.stem / "threads_data.json"
+        post_id = extract_post_id_from_stem(mp4_p.stem)
+        data_file = Path("assets/temp") / post_id / "threads_data.json"
         tdata = json.loads(data_file.read_text(encoding="utf-8")) if data_file.is_file() else {}
         cmts = [{"text": str(c.get("comment_body") or "")} for c in (tdata.get("comments") or []) if isinstance(c, dict)]
         kit = build_social_post_kit(title=str(tdata.get("thread_title") or mp4_p.stem), top_comments=cmts)
@@ -479,6 +510,26 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
         )
         print_step(f"✅ Đã upload {mp4_p.name} lên YouTube: {rec.get('studio_url')} ({rec.get('publish_at') or rec.get('privacy_status')})")
         return None
+
+    if getattr(args, "story", None):
+        raw_story_arg = str(args.story).strip()
+        p_maybe = Path(raw_story_arg)
+        if p_maybe.is_file():
+            raw_story_arg = p_maybe.read_text(encoding="utf-8")
+        st_layout = "subtitle" if str(getattr(args, "layout", "overlay")).strip().lower() == "subtitle" else "cards"
+        st_topic = getattr(args, "topic", "") or "tam_su"
+        _, out_path = render_story_from_config(
+            source_input=raw_story_arg,
+            config_path=Path(args.config) if args.config else Path("threads_auto.json"),
+            done_file=Path(args.done_file),
+            headless=not args.headed,
+            style=st_layout,
+            topic=st_topic,
+            explicit_channel=str(getattr(args, "story_channel", "youtube") or "youtube"),
+            bg_video_preset_override=str(getattr(args, "bg_video_preset", "") or ""),
+            bg_audio_preset_override=str(getattr(args, "bg_audio_preset", "") or ""),
+        )
+        return out_path
 
     if args.hunt_bg is not None:
         style_query = str(args.hunt_bg).strip() or str(cfg.get("bg_video_preset", "") or "auto-cafe")
@@ -633,8 +684,8 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
             args.sort = str(cfg["sort"])
         if cfg.get("no_grid") and "--no-grid" not in (argv or []):
             args.no_grid = True
-        if cfg.get("outro_text") and "--outro-text" not in (argv or []):
-            args.outro_text = str(cfg["outro_text"])
+        if "outro_text" in cfg and "--outro-text" not in (argv or []):
+            args.outro_text = str(cfg.get("outro_text") or "")
         if args.cdp is None and cfg.get("cdp_url"):
             args.cdp = str(cfg["cdp_url"])
         vietnamese_only = (not args.all_languages) and bool(cfg.get("vietnamese_only", True))

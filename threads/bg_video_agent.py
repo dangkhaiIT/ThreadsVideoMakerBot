@@ -144,6 +144,17 @@ BG_STYLE_SPECS: Dict[str, BgStyleSpec] = {
         ),
         pexels_queries=("anime scenery", "rainy night neon window", "sunset train sky aesthetic", "cherry blossom street"),
     ),
+    "auto-nature": BgStyleSpec(
+        preset_key="auto-nature",
+        file_prefix="auto_nature",
+        label="🌿 Thiên nhiên / Hoa lá / Mây trời chill (kiểu @matvu.threads)",
+        yt_queries=(
+            "aesthetic flowers nature sky loop no talking #shorts",
+            "cherry blossom petals blue sky aesthetic chill #shorts",
+            "calm river mountains nature relaxing vertical #shorts",
+        ),
+        pexels_queries=("flowers wind blue sky", "calm lake mountains nature", "sunlight green forest leaves", "pink cherry blossom petals"),
+    ),
 }
 
 _PROMPT_STYLE_RULES: Tuple[Tuple[str, re.Pattern[str]], ...] = (

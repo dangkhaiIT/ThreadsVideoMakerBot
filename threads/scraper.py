@@ -18,6 +18,64 @@ if TYPE_CHECKING:
 
 THREADS_POST_RE = re.compile(r"/@([^/]+)/post/([A-Za-z0-9_-]+)")
 
+_JUNK_FILLER_RE = re.compile(
+    r"(?i)^(?:hóng+|chấm+|xin\s*vía+|tui\s*cũng\s*(?:vậy|thế)|t\s*cũng\s*(?:vậy|thế)|"
+    r"giống\s*tui+|đồng\s*cảm+|chia\s*buồn+|tội\s*quá+|thật\s*(?:luôn|à|hả)|"
+    r"vậy\s*[àá]|oke+|ok+|chuẩn+|đúng\s*(?:r|rồi)|real+|same+|cứu+|tag\b.*)$"
+)
+_WIT_CUE_RE = re.compile(
+    r"(?i)(?:=\)+|:\)+|:\)\)+|=\)\)+|ủa\b|khum\b|chứ\s*bộ|tưởng\b|ai\s*ngờ|cười|"
+    r"[😂🤣💀😭🤡🥹👀]|(?<!\w)\d+(?:k|tr|trieu|triệu|%|năm|tháng|ngày)\b|\?)"
+)
+
+
+def is_junk_comment(text: str) -> bool:
+    """Return True for empty/filler replies while preserving short witty zingers."""
+    body = re.sub(r"\s+", " ", (text or "").strip())
+    if not body:
+        return True
+    alpha_tokens = re.findall(r"[a-zA-ZÀ-ỹ0-9]+", body)
+    if len(alpha_tokens) < 2:
+        return True
+    cleaned_no_punct = re.sub(r"[.!?,~…\s]+$", "", body).strip()
+    if len(cleaned_no_punct) < 28 and _JUNK_FILLER_RE.match(cleaned_no_punct):
+        return True
+    # Very short (< 12 chars) comments without wit/laughter cues or numbers are usually low-value noise
+    if len(body) < 12 and not _WIT_CUE_RE.search(body):
+        return True
+    return False
+
+
+def score_comment_smart(text: str, likes: int = 0) -> float:
+    """Score a comment balancing likes, storytelling depth, and short witty punchlines."""
+    import math
+
+    body = re.sub(r"\s+", " ", (text or "").strip())
+    length = len(body)
+    safe_likes = max(0, int(likes or 0))
+    if is_junk_comment(body):
+        return -50.0
+
+    # Narrative/insight depth reward (40-420 chars reads great in longer videos)
+    depth_bonus = min(length, 320) * 0.24
+    if 40 <= length <= 420:
+        depth_bonus += 26.0
+
+    # Preserve short-to-medium funny zingers so comedy/satire replies aren't buried
+    wit_bonus = 22.0 if (12 <= length <= 90 and _WIT_CUE_RE.search(body)) else 0.0
+    punct_bonus = 8.0 if any(p in body for p in (".", ",", "?", "!")) else 0.0
+    link_penalty = -45.0 if ("http://" in body.lower() or "https://" in body.lower()) else 0.0
+
+    return round(
+        safe_likes * 1.25
+        + math.log1p(safe_likes) * 14.0
+        + depth_bonus
+        + wit_bonus
+        + punct_bonus
+        + link_penalty,
+        2,
+    )
+
 
 def parse_threads_url(url: str) -> Tuple[str, str]:
     """Extract `(author_handle, shortcode)` from a Threads post URL."""
@@ -905,7 +963,7 @@ def extract_threads_post(
                 browser.close()
             raise RuntimeError("Failed to extract main post text from Threads page.")
 
-        # Filter replies
+        # Filter replies (drop meaningless filler while keeping witty short zingers & deep stories)
         valid_replies: List[Dict[str, Any]] = []
         for reply in collected_by_id.values():
             body = reply.get("text", "").strip()
@@ -913,17 +971,26 @@ def extract_threads_post(
                 continue
             if len(body) < min_comment_length or len(body) > max_comment_length:
                 continue
+            if is_junk_comment(body):
+                continue
             body_lower = body.lower()
             if blocked and any(w in body_lower for w in blocked):
                 continue
             if vietnamese_only_comments and len(body) >= 25 and not is_vietnamese_text(body):
                 continue
+            reply["_smart_score"] = score_comment_smart(body, reply.get("likes", 0))
             valid_replies.append(reply)
 
-        if sort_mode == "likes":
-            valid_replies.sort(key=lambda c: (-c["likes"], c["_orig_idx"]))
+        main_likes = int(main_post.get("likes") or 0)
+        resolved_sort = sort_mode
+        if sort_mode == "auto":
+            resolved_sort = "likes" if main_likes >= 300 else "top"
+
+        if resolved_sort == "likes":
+            valid_replies.sort(key=lambda c: (-c.get("_smart_score", 0.0), -c["likes"], c["_orig_idx"]))
         else:
-            valid_replies.sort(key=lambda c: c["_orig_idx"])
+            # For newer/smaller posts (<300 likes), keep Threads "Hàng đầu" relevance while floating rich/witty replies
+            valid_replies.sort(key=lambda c: (0 if len(c.get("text", "")) >= 30 or _WIT_CUE_RE.search(c.get("text", "")) else 1, c["_orig_idx"]))
 
         selected_replies = valid_replies[:max_comments]
 

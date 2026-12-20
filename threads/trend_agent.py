@@ -19,8 +19,10 @@ from threads.scraper import (
     _EXTRACT_CARDS_JS,
     _dismiss_popups,
     _ensure_top_sort,
+    is_junk_comment,
     open_threads_page,
     parse_count,
+    score_comment_smart,
 )
 from utils.console import print_step, print_substep
 from utils.vi_text import is_vietnamese_text
@@ -98,23 +100,10 @@ def resolve_topic_keywords(
 
 
 def score_comment_for_video(comment: Dict[str, Any]) -> float:
-    """Score a Vietnamese comment by engagement and storytelling/insight depth."""
+    """Score a Vietnamese comment by engagement, wit, and storytelling/insight depth."""
     text = (comment.get("text") or "").strip()
     likes = int(comment.get("likes") or 0)
-    length = len(text)
-    if length < 12:
-        return float(likes) * 0.4
-
-    # Reward well-formed comments (40-400 chars) that work well as voiceover narration
-    depth_bonus = min(length, 320) * 0.25
-    if 40 <= length <= 420:
-        depth_bonus += 25.0
-    if any(p in text for p in (".", ",", "?", "!")):
-        depth_bonus += 8.0
-    if "http://" in text.lower() or "https://" in text.lower():
-        depth_bonus -= 40.0
-
-    return round(likes * 1.3 + depth_bonus + math.log1p(max(0, likes)) * 12.0, 2)
+    return score_comment_smart(text, likes)
 
 
 def _extract_hot_terms(posts: List[Dict[str, Any]], top_n: int = 8) -> List[str]:
@@ -151,7 +140,7 @@ def evaluate_post_with_comments(
         if not pid or pid in seen_ids or not body or reply.get("has_topic_tag"):
             continue
         seen_ids.add(pid)
-        if len(body) < 10 or len(body) > 800:
+        if len(body) > 800 or is_junk_comment(body):
             continue
         if blocked and any(w in body.lower() for w in blocked):
             continue
@@ -187,15 +176,24 @@ def evaluate_post_with_comments(
     )
     comment_bonus = sum(c["comment_score"] for c in top_comments[:3]) * 0.6
 
-    # Combine viral traction, discussion intensity, and quality Vietnamese comment depth
+    # Reward deeper storytelling posts (longer OP + >=4 deep replies) for 1.5-2.5m story topics
     has_affiliate_intent = bool(_AFFILIATE_INTENT_RE.search(candidate.get("text", "")))
     affiliate_bonus = 38.0 if (topic_key == "affiliate" and has_affiliate_intent) else 0.0
+    story_topic = topic_key in ("tam_su", "tinh_yeu", "cong_so", "tai_chinh", "goc_nhin")
+    op_len = len(candidate.get("text") or "")
+    story_depth_bonus = 0.0
+    if story_topic:
+        if op_len >= 120:
+            story_depth_bonus += 22.0
+        if quality_count >= 4:
+            story_depth_bonus += 28.0
     trend_score = round(
         math.log1p(likes) * 18.0
         + math.log1p(replies) * 26.0
         + quality_count * 12.0
         + min(comment_bonus, 300.0)
-        + affiliate_bonus,
+        + affiliate_bonus
+        + story_depth_bonus,
         1,
     )
 

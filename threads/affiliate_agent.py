@@ -331,7 +331,10 @@ def create_affiliate_report_for_video(
     if not video_path.is_file():
         raise FileNotFoundError(f"Không tìm thấy video: {video_path}")
 
-    temp_dir = Path("assets/temp") / video_path.stem
+    from threads.publish_tracker import extract_post_id_from_stem
+
+    post_id = extract_post_id_from_stem(video_path.stem)
+    temp_dir = Path("assets/temp") / post_id
     data_file = temp_dir / "threads_data.json"
     if threads_obj is None:
         if data_file.is_file():
@@ -340,7 +343,7 @@ def create_affiliate_report_for_video(
             except Exception:
                 threads_obj = None
         if threads_obj is None:
-            threads_obj = {"thread_id": video_path.stem, "thread_title": "", "comments": []}
+            threads_obj = {"thread_id": post_id, "thread_title": "", "comments": []}
 
     raw_title = str(threads_obj.get("thread_title") or "")
     comments = threads_obj.get("comments") if isinstance(threads_obj.get("comments"), list) else []
