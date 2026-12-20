@@ -226,18 +226,7 @@ def analyze_music_brief(
             search_queries=(f"{prompt_clean} instrumental background music no copyright",),
         )
 
-    obj = threads_obj or {}
-    comments_list = obj.get("comments") or []
-    is_long_story = bool(obj.get("is_story")) or any(
-        isinstance(c, dict) and c.get("is_story_part") for c in comments_list
-    ) or (len(comments_list) >= 5 and len(str(obj.get("thread_title") or "")) >= 220)
-    if is_long_story:
-        base = MUSIC_PROFILES["story_chill"]
-        return MusicPlan(
-            **{**base.__dict__, "reason": "Video kể chuyện dài -> tự chọn nhạc nền chill thư giãn"}
-        )
-
-    mood_key, detail = classify_threads_mood(obj, topic_hint=topic_hint)
+    mood_key, detail = classify_threads_mood(threads_obj or {}, topic_hint=topic_hint)
     if mood_key == "deep":
         base = MUSIC_PROFILES["sad_piano"]
         return MusicPlan(
