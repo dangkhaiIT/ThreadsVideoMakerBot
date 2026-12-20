@@ -95,6 +95,22 @@ MUSIC_PROFILES: Dict[str, MusicPlan] = {
             "aesthetic coffee lofi hip hop instrumental no talking",
         ),
     ),
+    "story_chill": MusicPlan(
+        mood="story_chill",
+        label="🌿 Nhạc kể chuyện thư giãn",
+        preset_key="chill-summer",
+        reason="Video kể chuyện dài -> chọn nhạc nền chill thư giãn, dễ nghe lâu",
+        eq_filter="highpass=f=45,equalizer=f=2000:width_type=h:width=1500:g=-2.6,lowpass=f=7600",
+        fade_in=1.2,
+        fade_out=2.0,
+        min_skip_sec=12.0,
+        duck_threshold=0.042,
+        duck_ratio=1.9,
+        search_queries=(
+            "mellow vibes chill ambient instrumental no copyright background music",
+            "relaxing storytelling background music soft lofi acoustic no talking",
+        ),
+    ),
     "dramatic_ambient": MusicPlan(
         mood="dramatic_ambient",
         label="🎻 Nhạc nền drama / kịch tính",
@@ -210,7 +226,18 @@ def analyze_music_brief(
             search_queries=(f"{prompt_clean} instrumental background music no copyright",),
         )
 
-    mood_key, detail = classify_threads_mood(threads_obj or {}, topic_hint=topic_hint)
+    obj = threads_obj or {}
+    comments_list = obj.get("comments") or []
+    is_long_story = bool(obj.get("is_story")) or any(
+        isinstance(c, dict) and c.get("is_story_part") for c in comments_list
+    ) or (len(comments_list) >= 5 and len(str(obj.get("thread_title") or "")) >= 220)
+    if is_long_story:
+        base = MUSIC_PROFILES["story_chill"]
+        return MusicPlan(
+            **{**base.__dict__, "reason": "Video kể chuyện dài -> tự chọn nhạc nền chill thư giãn"}
+        )
+
+    mood_key, detail = classify_threads_mood(obj, topic_hint=topic_hint)
     if mood_key == "deep":
         base = MUSIC_PROFILES["sad_piano"]
         return MusicPlan(
