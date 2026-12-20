@@ -12,6 +12,28 @@ from threads.publish_tracker import build_publish_report_summary
 
 DEFAULT_INSIGHTS_PATH = Path("video_creation/data/tiktok_studio_insights.json")
 
+REFERENCE_CHANNELS: Dict[str, Dict[str, Any]] = {
+    "lamdepdi06": {
+        "handle": "@lamdepdi06",
+        "label": "Làm Đẹp Đi? (Nữ 18-34 • Thời trang basic, Skincare, Chăm sóc cơ thể)",
+        "focus_topics": ("affiliate", "gen_z"),
+        "winning_keywords": (
+            "áo thun", "áo phông", "áo dài tay", "quần nỉ", "form rộng", "localbrand",
+            "đồ lót", "nước giặt", "skincare", "niacinamide", "dưỡng da", "son",
+            "dưỡng môi", "tẩy tế bào", "mùa đông", "phối đồ", "mặc gì", "tiktokshop",
+        ),
+    },
+    "canbo8888": {
+        "handle": "@canbo8888",
+        "label": "Threads mỗi ngày (Tình yêu, Đi Date, Drama 2 chiều)",
+        "focus_topics": ("tinh_yeu", "tam_su"),
+        "winning_keywords": (
+            "first date", "ny", "người yêu", "crush", "tỏ tình", "chia tay",
+            "ra mắt", "bạn trai", "bạn gái", "vợ chồng",
+        ),
+    },
+}
+
 _TOPIC_KEYWORDS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "tinh_yeu": (
         "Tình yêu / Hẹn hò / Cặp đôi",
@@ -21,11 +43,12 @@ _TOPIC_KEYWORDS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
         ),
     ),
     "affiliate": (
-        "Thời trang / Đồ dùng / So sánh giá",
+        "Thời trang / Làm đẹp / Đồ dùng Nữ 18-34",
         (
             "áo", "quần", "váy", "giày", "túi", "đồ", "mặc", "phối đồ",
             "tiktokshop", "shopee", "localbrand", "rẻ", "đắt", "mua", "matcha",
-            "dưỡng môi", "máy đọc sách", "săn đồ",
+            "dưỡng môi", "máy đọc sách", "săn đồ", "skincare", "dưỡng da", "son",
+            "nước giặt", "đồ lót", "đồ ngủ", "sữa rửa mặt", "làm đẹp",
         ),
     ),
     "gen_z": (
@@ -305,6 +328,13 @@ def recommend_next_videos(
             base_w *= 0.35
         if 8.0 <= float(v.get("size_mb") or 0) <= 32.0:
             base_w += 0.15
+        matched_refs = [
+            ref["handle"]
+            for ref in REFERENCE_CHANNELS.values()
+            if any(kw in low for kw in ref["winning_keywords"])
+        ]
+        if matched_refs:
+            base_w += 0.25 * len(matched_refs)
         scored.append(
             {
                 "name": name,
@@ -313,6 +343,7 @@ def recommend_next_videos(
                 "topic_label": _TOPIC_KEYWORDS.get(topic, (topic, ()))[0],
                 "fit_score": round(base_w, 2),
                 "size_mb": v.get("size_mb", 0),
+                "ref_match": matched_refs,
             }
         )
 
