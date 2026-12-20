@@ -286,7 +286,7 @@ def generate_threads_tts(
     lang: str = "vi",
     max_duration: float = 60.0,
     silence_duration: float = 0.32,
-    min_image_card_duration: float = 3.2,
+    min_image_card_duration: float = 4.8,
     speed: float = 1.0,
     ai_spellcheck_provider: str = "none",
     ai_spellcheck_api_key: Optional[str] = None,
@@ -388,7 +388,7 @@ def generate_threads_tts(
         )
         dur = probe_duration(clip_path)
         has_img = _card_has_attached_image(png_path)
-        hold_dur = max(0.0, min_image_card_duration - dur) if has_img else 0.0
+        hold_dur = max(1.6, min_image_card_duration - dur) if has_img else 0.0
         effective_dur = dur + hold_dur
 
         # Never truncate author's chained story parts (1/N..N/N); for chained stories, allow 60s+ for community replies after the story
@@ -2282,7 +2282,7 @@ def remix_rendered_video(
             remix_concat.append(silence_mp3)
             cur_t += silence_dur
         d = probe_duration(clip_mp3)
-        hold_dur = max(0.0, 3.2 - d) if _card_has_attached_image(clip_png) else 0.0
+        hold_dur = max(1.6, 4.8 - d) if _card_has_attached_image(clip_png) else 0.0
         remix_concat.append(clip_mp3)
         if hold_dur >= 0.2:
             hold_mp3 = mp3_dir / f"hold_{clip_mp3.stem}.mp3"
