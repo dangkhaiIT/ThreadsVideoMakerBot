@@ -669,9 +669,9 @@ def batch_research_background_videos(
 RECENT_BG_STATE_FILE = Path("video_creation/data/recent_bg_clips.json")
 
 _ROTATE_PRESET_POOLS: Dict[str, Tuple[str, ...]] = {
-    "all": ("auto-cafe", "auto-coloring", "auto-nature", "auto-fruit", "auto-cooking", "auto-anime", "auto-black-gloves"),
-    "tiktok": ("auto-cafe", "auto-coloring", "auto-nature", "auto-fruit", "auto-cooking", "auto-anime"),
-    "youtube": ("auto-anime", "auto-nature", "auto-cafe"),
+    "all": ("auto-cafe", "auto-coloring", "auto-nature", "auto-fruit", "auto-cooking", "auto-black-gloves"),
+    "tiktok": ("auto-cafe", "auto-coloring", "auto-nature", "auto-fruit", "auto-cooking"),
+    "youtube": ("auto-nature", "auto-cafe", "auto-cooking"),
 }
 
 
