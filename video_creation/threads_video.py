@@ -1127,6 +1127,7 @@ def render_threads_video(
     topic_hint: str = "",
     director_prompt: str = "",
     auto_director: bool = True,
+    thumb_output_path: Optional[Path] = None,
 ) -> Path:
     """Render the vertical 9:16 Threads Reel video with FFmpeg."""
     ffmpeg_bin = shutil.which("ffmpeg")
@@ -1150,9 +1151,14 @@ def render_threads_video(
     create_canvas_image(canvas_path, width, height, grid_bg=grid_bg)
 
     embedded_thumb_path: Optional[Path] = None
-    if final_path.stem != "_director_preview" and not final_path.name.startswith("."):
+    if final_path.stem != "_director_preview":
         try:
-            thumb_out = final_path.with_name(f"{final_path.stem}_thumb.jpg")
+            if thumb_output_path is not None:
+                thumb_out = Path(thumb_output_path)
+            elif final_path.name.startswith("."):
+                thumb_out = temp_dir / "embedded_thumb.jpg"
+            else:
+                thumb_out = final_path.with_name(f"{final_path.stem}_thumb.jpg")
             best_card = next(
                 (p for p, _, _ in segments if _card_has_attached_image(p)),
                 segments[0][0] if segments else None,
@@ -2274,6 +2280,8 @@ def remix_rendered_video(
         if c_png.is_file():
             candidates.append((mp3_dir / f"comment_{idx}.mp3", c_png))
         idx += 1
+    if (mp3_dir / "outro.mp3").is_file() and (png_dir / "outro.png").is_file():
+        candidates.append((mp3_dir / "outro.mp3", png_dir / "outro.png"))
 
     for clip_idx, (clip_mp3, clip_png) in enumerate(candidates):
         if not clip_mp3.is_file() or not clip_png.is_file():
@@ -2311,6 +2319,7 @@ def remix_rendered_video(
         director_prompt=director_prompt,
     )
     tmp_out = video_path.with_name(f".remix_{video_path.name}")
+    target_thumb = video_path.with_name(f"{video_path.stem}_thumb.jpg")
     render_threads_video(
         threads_obj=threads_obj,
         segments=segments,
@@ -2323,6 +2332,7 @@ def remix_rendered_video(
         bg_audio_volume=bg_volume,
         layout=layout,
         director_prompt=director_prompt,
+        thumb_output_path=target_thumb,
     )
     if tmp_out.is_file():
         tmp_out.replace(video_path)

@@ -617,6 +617,8 @@ def build_telegram_post_kit_message(
             pub_info = yt_upload_result.get("publish_at") or yt_upload_result.get("privacy_status") or "private"
             lines.append("")
             lines.append(f"▶️ <b>Đã tự đẩy lên YouTube Studio</b> (<code>{html.escape(str(pub_info))}</code>)")
+            if yt_upload_result.get("thumbnail_uploaded"):
+                lines.append("• 🖼️ Đã tự gắn ảnh bìa Thumbnail")
             if yt_upload_result.get("studio_url"):
                 lines.append(f"• <a href=\"{html.escape(str(yt_upload_result['studio_url']))}\">Mở chỉnh sửa / Lên lịch trong Studio</a>")
             if yt_upload_result.get("note"):
@@ -2540,6 +2542,8 @@ def _run_telegram_poll_loop(
                             f"✅ <b>Đã upload {html.escape(mp4_path.name)} lên YouTube Studio!</b>",
                             f"• Trạng thái / Lịch: <code>{html.escape(str(pub_info))}</code>",
                         ]
+                        if yt_res.get("thumbnail_uploaded"):
+                            msg_lines.append("• 🖼️ Đã tự gắn ảnh bìa Thumbnail")
                         if yt_res.get("studio_url"):
                             msg_lines.append(f"• <a href=\"{html.escape(str(yt_res['studio_url']))}\">Mở ngay trong YouTube Studio</a>")
                         if yt_res.get("note"):

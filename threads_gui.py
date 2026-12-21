@@ -1681,7 +1681,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         return;
       }
       const r = res.upload || {};
-      alert('✅ Đã upload lên YouTube Studio!\nTrạng thái/Lịch: ' + (r.publish_at || r.privacy_status || 'private') + (r.note ? ('\n' + r.note) : ''));
+      alert('✅ Đã upload lên YouTube Studio!\nTrạng thái/Lịch: ' + (r.publish_at || r.privacy_status || 'private') + (r.thumbnail_uploaded ? '\n🖼️ Đã tự gắn ảnh bìa Thumbnail!' : '') + (r.note ? ('\n' + r.note) : ''));
       await loadVideos();
     } finally {
       btnEl.disabled = false;

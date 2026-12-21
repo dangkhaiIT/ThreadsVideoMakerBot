@@ -25,7 +25,9 @@ DEFAULT_YT_UPLOADS_FILE = Path("video_creation/data/youtube_uploads.json")
 _GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 _YT_CHANNELS_URL = "https://www.googleapis.com/youtube/v3/channels"
+_YT_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
 _YT_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
+_YT_THUMBNAIL_URL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
 
 _YT_SCOPES = " ".join(
     [
@@ -522,6 +524,154 @@ def _perform_resumable_upload(
     return final_resp.json()
 
 
+def resolve_video_thumbnail(
+    mp4_path: Path,
+    thumb_path: Optional[Path] = None,
+) -> Optional[Path]:
+    """Locate the matching thumbnail image (`*_thumb.jpg/png`) for a rendered video."""
+    if thumb_path is not None:
+        candidate = Path(thumb_path)
+        if candidate.is_file():
+            return candidate
+    mp4 = Path(mp4_path)
+    for ext in (".jpg", ".jpeg", ".png"):
+        cand = mp4.with_name(f"{mp4.stem}_thumb{ext}")
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _wait_for_video_processing(
+    video_id: str,
+    access_token: str,
+    max_wait_seconds: float = 90.0,
+    poll_interval: float = 4.0,
+) -> str:
+    """Poll YouTube Data API until `processingDetails.processingStatus` reaches `succeeded`."""
+    deadline = time.monotonic() + max(0.0, float(max_wait_seconds))
+    last_status = "processing"
+    while True:
+        try:
+            resp = requests.get(
+                _YT_VIDEOS_URL,
+                params={"part": "processingDetails", "id": video_id},
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=15,
+            )
+            if resp.ok:
+                items = (resp.json() or {}).get("items") or []
+                if items:
+                    proc = items[0].get("processingDetails") or {}
+                    status = str(proc.get("processingStatus") or "").strip().lower()
+                    if status:
+                        last_status = status
+                    if status in ("succeeded", "failed", "terminated"):
+                        return status
+        except Exception:
+            pass
+        if time.monotonic() >= deadline:
+            return "timeout" if last_status == "processing" else last_status
+        time.sleep(min(poll_interval, max(0.5, deadline - time.monotonic())))
+
+
+def _prepare_thumbnail_payload(thumb_path: Path, max_bytes: int = 2 * 1024 * 1024) -> Tuple[bytes, str]:
+    """Read thumbnail bytes and compress JPEG via Pillow only if exceeding YouTube's 2 MiB limit."""
+    suffix = thumb_path.suffix.lower()
+    mime_type = "image/png" if suffix == ".png" else "image/jpeg"
+    data = thumb_path.read_bytes()
+    if len(data) <= max_bytes:
+        return data, mime_type
+    try:
+        from io import BytesIO
+        from PIL import Image
+
+        with Image.open(thumb_path) as im:
+            rgb = im.convert("RGB")
+            for quality in (88, 78, 68, 55):
+                buf = BytesIO()
+                rgb.save(buf, format="JPEG", quality=quality, optimize=True)
+                raw = buf.getvalue()
+                if len(raw) <= max_bytes:
+                    return raw, "image/jpeg"
+    except Exception:
+        pass
+    raise ValueError(f"Ảnh thumbnail vượt quá giới hạn 2MB của YouTube ({len(data) / (1024 * 1024):.2f}MB).")
+
+
+def upload_youtube_thumbnail(
+    video_id: str,
+    thumb_path: Path,
+    access_token: Optional[str] = None,
+    wait_processing: bool = True,
+    max_wait_seconds: float = 90.0,
+    client_file: Path = DEFAULT_YT_CLIENT_FILE,
+    token_file: Path = DEFAULT_YT_TOKEN_FILE,
+    cfg: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Upload a custom thumbnail image via `thumbnails.set` after video processing completes."""
+    vid = str(video_id or "").strip()
+    thumb = Path(thumb_path)
+    if not vid:
+        return {"ok": False, "note": "Thiếu video_id để gắn thumbnail."}
+    if not thumb.is_file():
+        return {"ok": False, "note": f"Không tìm thấy ảnh thumbnail: {thumb.name}"}
+
+    token = access_token or get_valid_access_token(client_file=client_file, token_file=token_file, cfg=cfg)
+    proc_status = "skipped"
+    if wait_processing:
+        proc_status = _wait_for_video_processing(vid, token, max_wait_seconds=max_wait_seconds)
+        if proc_status in ("failed", "terminated"):
+            return {
+                "ok": False,
+                "processing_status": proc_status,
+                "note": f"YouTube xử lý video chưa thành công ({proc_status}), bỏ qua gắn thumbnail.",
+            }
+
+    payload, mime_type = _prepare_thumbnail_payload(thumb)
+    resp = requests.post(
+        _YT_THUMBNAIL_URL,
+        params={"videoId": vid, "uploadType": "media"},
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": mime_type,
+            "Content-Length": str(len(payload)),
+        },
+        data=payload,
+        timeout=45,
+    )
+    if resp.ok:
+        body = resp.json() if resp.content else {}
+        return {
+            "ok": True,
+            "processing_status": proc_status,
+            "thumb_file": thumb.name,
+            "items": body.get("items") or [],
+        }
+
+    err_msg = ""
+    try:
+        err_json = resp.json() or {}
+        err_obj = err_json.get("error") or {}
+        err_msg = str(err_obj.get("message") or resp.text[:220])
+    except Exception:
+        err_msg = resp.text[:220]
+
+    low = err_msg.lower()
+    if resp.status_code == 403 and ("thumbnail" in low or "forbidden" in low or "permission" in low or "verify" in low):
+        note = (
+            "Video đã lên thành công nhưng API chưa gắn được thumbnail "
+            "(kênh YouTube cần xác minh SĐT 'Tính năng trung cấp' trong Studio)."
+        )
+    else:
+        note = f"Video đã lên thành công nhưng gắn thumbnail lỗi (HTTP {resp.status_code}): {err_msg}"
+    return {
+        "ok": False,
+        "status_code": resp.status_code,
+        "processing_status": proc_status,
+        "note": note,
+    }
+
+
 def upload_video_to_youtube(
     mp4_path: Path,
     title: str,
@@ -529,12 +679,15 @@ def upload_video_to_youtube(
     tags: Optional[List[str]] = None,
     privacy_mode: str = "schedule",
     schedule_hhmm: str = "20:00",
+    thumb_path: Optional[Path] = None,
+    upload_thumbnail: bool = True,
+    wait_thumbnail_processing: bool = True,
     client_file: Path = DEFAULT_YT_CLIENT_FILE,
     token_file: Path = DEFAULT_YT_TOKEN_FILE,
     uploads_file: Path = DEFAULT_YT_UPLOADS_FILE,
     cfg: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Upload an MP4 file to the authenticated YouTube channel with title/description & optional publishAt."""
+    """Upload an MP4 file to the authenticated YouTube channel with title/description, optional publishAt & thumbnail."""
     mp4 = Path(mp4_path)
     if not mp4.is_file():
         raise FileNotFoundError(f"Không tìm thấy file video để upload: {mp4}")
@@ -599,6 +752,30 @@ def upload_video_to_youtube(
     actual_privacy = str(res_status.get("privacyStatus") or "private")
     actual_publish_at = str(res_status.get("publishAt") or target_publish_at or "")
 
+    thumb_uploaded = False
+    thumb_file_name = ""
+    thumb_note = ""
+    if upload_thumbnail and video_id:
+        resolved_thumb = resolve_video_thumbnail(mp4, thumb_path=thumb_path)
+        if resolved_thumb:
+            try:
+                t_res = upload_youtube_thumbnail(
+                    video_id=video_id,
+                    thumb_path=resolved_thumb,
+                    access_token=access_token,
+                    wait_processing=wait_thumbnail_processing,
+                    client_file=client_file,
+                    token_file=token_file,
+                    cfg=cfg,
+                )
+                thumb_uploaded = bool(t_res.get("ok"))
+                thumb_file_name = resolved_thumb.name if thumb_uploaded else ""
+                thumb_note = str(t_res.get("note") or "")
+            except Exception as exc:
+                thumb_note = f"Video đã lên nhưng gắn thumbnail lỗi: {exc}"
+
+    combined_note = " ".join(p for p in (fallback_reason, thumb_note) if p).strip()
+
     uploads_data = _load_json(uploads_file)
     items_map = uploads_data.setdefault("items", {})
     record = {
@@ -607,10 +784,12 @@ def upload_video_to_youtube(
         "title": safe_title,
         "privacy_status": actual_privacy,
         "publish_at": actual_publish_at,
+        "thumbnail_uploaded": thumb_uploaded,
+        "thumbnail_file": thumb_file_name,
         "studio_url": f"https://studio.youtube.com/video/{video_id}/edit" if video_id else "",
         "watch_url": f"https://www.youtube.com/shorts/{video_id}" if video_id else "",
         "uploaded_at": int(time.time()),
-        "note": fallback_reason,
+        "note": combined_note,
     }
     from threads.publish_tracker import extract_post_id_from_stem
 
