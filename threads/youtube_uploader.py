@@ -343,7 +343,7 @@ def build_youtube_auth_url(
     client_file: Path = DEFAULT_YT_CLIENT_FILE,
 ) -> Dict[str, str]:
     """Build a Google OAuth2 authorization URL for headless/remote VPS users."""
-    cid, _, _ = load_youtube_client_credentials(client_file)
+    cid, _ = load_youtube_client_config(client_file)
     auth_url = f"{_GOOGLE_AUTH_URL}?" + urllib.parse.urlencode(
         {
             "client_id": cid,
@@ -375,7 +375,7 @@ def exchange_youtube_auth_code(
     if not code:
         raise ValueError("Không tìm thấy tham số ?code= trong URL bạn dán.")
 
-    cid, csec, _ = load_youtube_client_credentials(client_file)
+    cid, csec = load_youtube_client_config(client_file)
     resp = requests.post(
         _GOOGLE_TOKEN_URL,
         data={
