@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -221,6 +222,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Optional separate voice for comments (e.g. clone:nho-ngot-ngao).",
     )
     parser.add_argument(
+        "--alternate-voices",
+        action="store_true",
+        help="Alternate primary and comment voices card-by-card (2-speaker dialogue style).",
+    )
+    parser.add_argument(
         "--ai-spellcheck",
         choices=["none", "gemini", "groq", "openai", "ollama"],
         default="none",
@@ -437,6 +443,7 @@ def _process_single_thread(
         outro_text=getattr(args, "outro_text", "") or "",
         card_theme=str(getattr(args, "card_theme", "light")),
         layout=str(getattr(args, "layout", "overlay")),
+        alternate_voices=bool(getattr(args, "alternate_voices", False)),
     )
 
     bg_video_path = resolve_background_video(
@@ -475,6 +482,8 @@ def _process_single_thread(
 
 
 def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
+    if argv is None:
+        argv = sys.argv[1:]
     parser = build_arg_parser()
     args = parser.parse_args(argv)
     cfg = _load_auto_config(args.config)
@@ -645,6 +654,8 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
             args.comment_tts = str(cfg["comment_tts"] or "")
         if cfg.get("comment_voice") is not None and "--comment-voice" not in (argv or []):
             args.comment_voice = str(cfg["comment_voice"] or "")
+        if "alternate_voices" in cfg and "--alternate-voices" not in (argv or []):
+            args.alternate_voices = bool(cfg.get("alternate_voices"))
         if "speed" in cfg and "--speed" not in (argv or []):
             args.speed = float(cfg["speed"])
         if cfg.get("ai_spellcheck_provider") and "--ai-spellcheck" not in (argv or []):

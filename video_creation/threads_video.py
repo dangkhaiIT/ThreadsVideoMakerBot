@@ -296,6 +296,7 @@ def generate_threads_tts(
     outro_text: str = "",
     card_theme: str = "light",
     layout: str = "overlay",
+    alternate_voices: bool = False,
 ) -> Tuple[Path, List[Tuple[Path, float, float]], float]:
     """Generate TTS MP3 files for the main Threads post + top comments and concatenate them."""
     print_step("Generating Vietnamese voiceover (TTS)...")
@@ -339,6 +340,8 @@ def generate_threads_tts(
     current_t = 0.0
     secondary_provider = (comment_tts_provider or "").strip()
     secondary_voice = (comment_voice or "").strip()
+    if secondary_voice and not secondary_provider:
+        secondary_provider = tts_provider
 
     resolved_primary_provider = tts_provider
     resolved_primary_voice = voice
@@ -365,7 +368,10 @@ def generate_threads_tts(
             continue
         is_story_item = story_part_by_clip.get(clip_name, False)
         clip_path = mp3_dir / f"{clip_name}.mp3"
-        if item_idx == 0 or not secondary_provider:
+        use_primary_voice = (
+            (item_idx % 2 == 0) if (alternate_voices and secondary_provider) else (item_idx == 0)
+        )
+        if use_primary_voice or not secondary_provider:
             active_provider = resolved_primary_provider
             active_voice = resolved_primary_voice
         else:

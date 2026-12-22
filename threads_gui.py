@@ -249,6 +249,7 @@ def _read_auto_config() -> Dict[str, Any]:
         "voice": "auto",
         "comment_tts": "",
         "comment_voice": "",
+        "alternate_voices": False,
         "ai_spellcheck_provider": "none",
         "ai_spellcheck_api_key": "",
         "ai_spellcheck_model": "",
@@ -1023,6 +1024,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div id="v_comment_voice_preview_wrap" style="display:none; margin-top:8px;">
         <audio id="v_comment_voice_player" controls style="width:100%; height:34px;"></audio>
       </div>
+      <div class="checkbox-row" style="margin-top:8px;">
+        <input id="v_alternate_voices" type="checkbox" />
+        <label for="v_alternate_voices" style="margin:0; font-size:13px;">🎙️ Luân phiên 2 giọng kể qua kể về (Nam ↔ Nữ từng thẻ, kiểu @taphoathreads)</label>
+      </div>
 
       <div class="row">
         <div>
@@ -1440,6 +1445,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       voice: document.getElementById('v_voice').value,
       comment_tts: document.getElementById('v_comment_tts').value,
       comment_voice: document.getElementById('v_comment_voice').value,
+      alternate_voices: document.getElementById('v_alternate_voices').checked,
       ai_spellcheck_provider: document.getElementById('v_ai_provider').value,
       ai_spellcheck_api_key: document.getElementById('v_ai_key').value.trim(),
       ai_spellcheck_model: document.getElementById('v_ai_model').value.trim(),
@@ -1530,6 +1536,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
       document.getElementById('yt_schedule_time').value = cfg.youtube_schedule_time || '20:00';
     }
     if (cfg.telegram_topic) document.getElementById('t_topic').value = cfg.telegram_topic;
+    if (document.getElementById('v_alternate_voices')) {
+      document.getElementById('v_alternate_voices').checked = Boolean(cfg.alternate_voices);
+    }
     syncVoiceOptions(cfg.voice || null, cfg.comment_voice || null);
     syncAiSpellcheckUi();
     syncAudioChoiceOptions(cfg.bg_audio || '', cfg.bg_audio_preset ?? 'auto');
@@ -2670,6 +2679,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     args.extend(["--comment-tts", str(data["comment_tts"])])
                 if data.get("comment_voice"):
                     args.extend(["--comment-voice", str(data["comment_voice"])])
+                if data.get("alternate_voices"):
+                    args.append("--alternate-voices")
                 if data.get("ai_spellcheck_provider") and data.get("ai_spellcheck_provider") != "none":
                     args.extend(["--ai-spellcheck", str(data["ai_spellcheck_provider"])])
                 if data.get("ai_spellcheck_api_key"):
