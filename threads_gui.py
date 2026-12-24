@@ -284,6 +284,9 @@ def _read_auto_config() -> Dict[str, Any]:
         "youtube_auto_upload": False,
         "youtube_privacy_mode": "schedule",
         "youtube_schedule_time": "20:00",
+        "tiktok_auto_upload": False,
+        "tiktok_privacy_mode": "draft",
+        "tiktok_schedule_time": "20:00",
     }
     if not AUTO_CONFIG_PATH.exists():
         return defaults
@@ -347,6 +350,8 @@ def _list_videos() -> List[Dict[str, Any]]:
     yt_map = _load_youtube_uploads_map()
     tracked_map = {t["name"]: t for t in list_tracked_videos(results_dir=RESULTS_DIR)}
     videos: List[Dict[str, Any]] = []
+    from threads.tiktok_uploader import load_tiktok_uploads_map
+    tt_map = load_tiktok_uploads_map()
     for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True):
         if p.name.startswith(".") or p.stem.startswith("_"):
             continue
@@ -369,6 +374,8 @@ def _list_videos() -> List[Dict[str, Any]]:
                 "affiliate": aff_report,
                 "post_kit": _build_post_kit_for_video(p, aff_report),
                 "yt_upload": yt_map.get(post_id) or yt_map.get(p.stem),
+                "tt_upload": tt_map.get(post_id) or tt_map.get(p.stem),
+                "is_ad_video": bool(tr.get("is_ad_video", False)),
                 "title": tr.get("title") or p.stem,
                 "channel_hint": tr.get("channel_hint") or "youtube",
                 "tiktok_posted": bool(tr.get("tiktok_posted", False)),
@@ -727,6 +734,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
               <option value="gen_z">⚡ Trend Gen Z &amp; Hỏi đáp</option>
               <option value="goc_nhin">🗣️ Góc nhìn &amp; Tranh luận</option>
               <option value="affiliate">🛒 Săn Đồ / Xin Link Affiliate</option>
+              <option value="tiem_nha_meo">🐱 Đúng gu kênh @tiemnhameo (Phối đồ / Làm đẹp / Tình yêu)</option>
             </select>
           </div>
           <div>
@@ -847,6 +855,31 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <div class="actions" style="margin-top:10px;">
             <button type="button" class="btn btn-secondary" onclick="saveYouTubeClientSecret()">💾 Lưu Client Secret</button>
             <button id="btnYtConnect" type="button" class="btn btn-primary" onclick="connectYouTubeOAuth()">🔑 Kết nối Google / YouTube</button>
+          </div>
+
+          <div style="margin-top:14px; padding-top:12px; border-top:1px dashed var(--border);">
+            <div style="font-size:13px; font-weight:600; margin-bottom:6px;">🎵 Tự động Upload lên TikTok Studio (Playwright • An toàn qua phiên đăng nhập)</div>
+            <div class="row">
+              <div>
+                <label>Chế độ khi đẩy lên TikTok Studio</label>
+                <select id="tt_privacy_mode">
+                  <option value="draft">📝 Lưu Bản nháp (Draft — khuyên dùng, tự kiểm tra &amp; gắn nhạc/giỏ)</option>
+                  <option value="self_only">🔒 Chỉ mình tôi / Only me</option>
+                  <option value="schedule">📅 Tự động lên lịch giờ vàng</option>
+                  <option value="public">🌍 Đăng Công khai ngay</option>
+                </select>
+              </div>
+              <div>
+                <label>Giờ hẹn đăng TikTok mỗi ngày (HH:MM)</label>
+                <input id="tt_schedule_time" type="text" value="20:00" placeholder="20:00" />
+              </div>
+            </div>
+            <div class="checks">
+              <label><input id="tt_auto_upload" type="checkbox" /> 📱 Tự động upload video TikTok lên TikTok Studio sau khi dựng xong</label>
+            </div>
+            <div class="actions" style="margin-top:8px;">
+              <button id="btnTtConnect" type="button" class="btn btn-primary" onclick="connectTikTokStudio()">📱 Kết nối TikTok (Quét QR)</button>
+            </div>
           </div>
         </div>
       </div>
@@ -982,6 +1015,58 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <label>💬 Câu kết thảo luận cuối video (gõ <code>auto</code> = tự viết sát nội dung từng bài • bỏ trống = tắt)</label>
       <input id="v_outro_text" type="text" placeholder="auto (tự viết câu kết theo từng bài, hoặc tự gõ câu cố định)" />
 
+      <label>🎯 Chọn luồng tạo video (2 mục riêng biệt)</label>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+        <button id="btnGoalView" type="button" class="btn btn-primary" style="flex:1; min-width:210px;" onclick="selectVideoGoal('view')">🔥 Mục 1: Làm Video Viral (Flow cũ)</button>
+        <button id="btnGoalQc" type="button" class="btn btn-secondary" style="flex:1; min-width:210px; border-color:#ea580c; color:#fdba74;" onclick="selectVideoGoal('affiliate_reviews')">📢 Mục 2: Làm Video Q/C (Bán hàng)</button>
+      </div>
+      <select id="v_video_goal" onchange="toggleAffiliateFields()">
+        <option value="view">1) 🔥 Kéo View &amp; Tương tác (thuần nội dung, không gắn giỏ)</option>
+        <option value="affiliate_reviews">2) ⭐ Review Tích Cực Threads + Đánh giá 5 Sao TikTok/Shopee + Quảng cáo SP</option>
+      </select>
+
+      <div id="v_affiliate_box" style="display:none; margin-top:10px; padding:12px; border-radius:10px; border:1px solid #2b3a4f; background:#0f1724;">
+        <div class="row">
+          <div>
+            <label>🔗 Link sản phẩm TikTok Shop (để đối chiếu giỏ hàng)</label>
+            <input id="v_product_url" type="text" placeholder="Dán link sản phẩm TikTok Shop / Shopee..." />
+          </div>
+          <div>
+            <label>🖼️ Link ảnh sản phẩm (khớp đúng ảnh trong giỏ hàng)</label>
+            <input id="v_product_image" type="text" placeholder="Dán link ảnh https://... (để hiện rõ SP cuối video)" />
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <label>🏷️ Tên ngắn sản phẩm</label>
+            <input id="v_product_title" type="text" placeholder="VD: Áo sơ mi KATHOLIC form rộng" />
+          </div>
+          <div>
+            <label>🎙️ Đoạn văn quảng cáo SP cuối video (bỏ trống = AI tự viết đoạn PR 2 câu)</label>
+            <input id="v_product_pitch" type="text" placeholder="Bỏ trống để AI tự viết đoạn quảng cáo theo tên SP..." />
+          </div>
+        </div>
+        <div id="v_reviews_box" style="display:none; margin-top:10px; padding-top:10px; border-top:1px dashed #2b3a4f;">
+          <label>⭐ 4 thẻ đánh giá 5 sao thực tế từ TikTok / Shopee (ưu tiên đánh giá có ảnh — tự bỏ qua mọi comment nhắc Shopee/link trên Threads)</label>
+          <div class="row">
+            <div><input id="v_rev1_text" type="text" placeholder="Đánh giá 5 sao #1 (VD: Vừa vặn như mong đợi, thấm nhanh...)" /></div>
+            <div><input id="v_rev1_img" type="text" placeholder="Link ảnh feedback 5 sao #1 (ưu tiên có ảnh)" /></div>
+          </div>
+          <div class="row" style="margin-top:6px;">
+            <div><input id="v_rev2_text" type="text" placeholder="Đánh giá 5 sao #2 (tuỳ chọn)" /></div>
+            <div><input id="v_rev2_img" type="text" placeholder="Link ảnh feedback 5 sao #2 (tuỳ chọn)" /></div>
+          </div>
+          <div class="row" style="margin-top:6px;">
+            <div><input id="v_rev3_text" type="text" placeholder="Đánh giá 5 sao #3 (tuỳ chọn)" /></div>
+            <div><input id="v_rev3_img" type="text" placeholder="Link ảnh feedback 5 sao #3 (tuỳ chọn)" /></div>
+          </div>
+          <div class="row" style="margin-top:6px;">
+            <div><input id="v_rev4_text" type="text" placeholder="Đánh giá 5 sao #4 (tuỳ chọn)" /></div>
+            <div><input id="v_rev4_img" type="text" placeholder="Link ảnh feedback 5 sao #4 (tuỳ chọn)" /></div>
+          </div>
+        </div>
+      </div>
+
       <div class="row">
         <div>
           <label>Giọng 1 - Bài chính (TTS)</label>
@@ -1101,10 +1186,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
         </div>
       </div>
       <div class="chips" style="margin-top:8px;">
-        <button id="vf_unposted" type="button" class="chip" onclick="setVideoFilter('unposted')">⏳ Chưa đăng (<span id="cntUnposted">0</span>)</button>
-        <button id="vf_posted" type="button" class="chip" onclick="setVideoFilter('posted')">✅ Đã đăng (<span id="cntPosted">0</span>)</button>
-        <button id="vf_tiktok" type="button" class="chip" onclick="setVideoFilter('tiktok')">📱 Đã đăng TT (<span id="cntTT">0</span>)</button>
-        <button id="vf_youtube" type="button" class="chip" onclick="setVideoFilter('youtube')">▶️ Đã lên YT (<span id="cntYT">0</span>)</button>
+        <button id="vf_viral" type="button" class="chip" onclick="setVideoFilter('viral')">🔥 Video Viral (<span id="cntViral">0</span>)</button>
+        <button id="vf_qc" type="button" class="chip" onclick="setVideoFilter('qc')">📢 Video Quảng cáo (<span id="cntQC">0</span>)</button>
         <button id="vf_all" type="button" class="chip" onclick="setVideoFilter('all')">📋 Tất cả (<span id="cntAll">0</span>)</button>
       </div>
       <div id="videoList" class="video-list"></div>
@@ -1457,6 +1540,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
       bg_volume: Number(document.getElementById('v_bg_volume').value || 0.28),
       director_prompt: document.getElementById('v_director_prompt').value.trim(),
       outro_text: document.getElementById('v_outro_text').value.trim(),
+      video_goal: document.getElementById('v_video_goal')?.value || 'view',
+      product_image: (document.getElementById('v_video_goal')?.value || 'view') !== 'view' ? (document.getElementById('v_product_image')?.value || '').trim() : '',
+      product_title: (document.getElementById('v_video_goal')?.value || 'view') !== 'view' ? (document.getElementById('v_product_title')?.value || '').trim() : '',
+      product_pitch: (document.getElementById('v_video_goal')?.value || 'view') !== 'view' ? (document.getElementById('v_product_pitch')?.value || '').trim() : '',
+      product_url: (document.getElementById('v_video_goal')?.value || 'view') !== 'view' ? (document.getElementById('v_product_url')?.value || '').trim() : '',
+      extra_reviews: (document.getElementById('v_video_goal')?.value || 'view') === 'affiliate_reviews' ? [
+        { text: (document.getElementById('v_rev1_text')?.value || '').trim(), image: (document.getElementById('v_rev1_img')?.value || '').trim() },
+        { text: (document.getElementById('v_rev2_text')?.value || '').trim(), image: (document.getElementById('v_rev2_img')?.value || '').trim() },
+        { text: (document.getElementById('v_rev3_text')?.value || '').trim(), image: (document.getElementById('v_rev3_img')?.value || '').trim() },
+        { text: (document.getElementById('v_rev4_text')?.value || '').trim(), image: (document.getElementById('v_rev4_img')?.value || '').trim() }
+      ].filter(r => r.text || r.image) : [],
       pixabay_api_key: (document.getElementById('v_pixabay_api_key')?.value || '').trim(),
       bg_hunt_portrait_only: Boolean(document.getElementById('v_bg_portrait_only')?.checked),
       hide_author: document.getElementById('v_hide_author').checked,
@@ -1475,6 +1569,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
       youtube_auto_upload: Boolean(document.getElementById('yt_auto_upload')?.checked),
       youtube_privacy_mode: document.getElementById('yt_privacy_mode')?.value || 'schedule',
       youtube_schedule_time: (document.getElementById('yt_schedule_time')?.value || '20:00').trim(),
+      tiktok_auto_upload: Boolean(document.getElementById('tt_auto_upload')?.checked),
+      tiktok_privacy_mode: document.getElementById('tt_privacy_mode')?.value || 'draft',
+      tiktok_schedule_time: (document.getElementById('tt_schedule_time')?.value || '20:00').trim(),
     };
   }
 
@@ -1535,6 +1632,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
       document.getElementById('yt_privacy_mode').value = cfg.youtube_privacy_mode || 'schedule';
       document.getElementById('yt_schedule_time').value = cfg.youtube_schedule_time || '20:00';
     }
+    if (document.getElementById('tt_auto_upload')) {
+      document.getElementById('tt_auto_upload').checked = Boolean(cfg.tiktok_auto_upload);
+      document.getElementById('tt_privacy_mode').value = cfg.tiktok_privacy_mode || 'draft';
+      document.getElementById('tt_schedule_time').value = cfg.tiktok_schedule_time || '20:00';
+    }
     if (cfg.telegram_topic) document.getElementById('t_topic').value = cfg.telegram_topic;
     if (document.getElementById('v_alternate_voices')) {
       document.getElementById('v_alternate_voices').checked = Boolean(cfg.alternate_voices);
@@ -1542,6 +1644,26 @@ HTML_PAGE = r"""<!DOCTYPE html>
     syncVoiceOptions(cfg.voice || null, cfg.comment_voice || null);
     syncAiSpellcheckUi();
     syncAudioChoiceOptions(cfg.bg_audio || '', cfg.bg_audio_preset ?? 'auto');
+  }
+
+  function selectVideoGoal(goal) {
+    const sel = document.getElementById('v_video_goal');
+    if (sel) sel.value = goal;
+    toggleAffiliateFields();
+  }
+
+  function toggleAffiliateFields() {
+    const goal = document.getElementById('v_video_goal')?.value || 'view';
+    const box = document.getElementById('v_affiliate_box');
+    const revBox = document.getElementById('v_reviews_box');
+    const bView = document.getElementById('btnGoalView');
+    const bQc = document.getElementById('btnGoalQc');
+    if (box) box.style.display = (goal !== 'view') ? 'block' : 'none';
+    if (revBox) revBox.style.display = (goal === 'affiliate_reviews') ? 'block' : 'none';
+    if (bView && bQc) {
+      bView.className = (goal === 'view') ? 'btn btn-primary' : 'btn btn-secondary';
+      bQc.className = (goal !== 'view') ? 'btn btn-primary' : 'btn btn-secondary';
+    }
   }
 
   async function saveAutoConfig() {
@@ -1678,6 +1800,45 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
   }
 
+  async function connectTikTokStudio() {
+    const btn = document.getElementById('btnTtConnect');
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang mở trình duyệt quét QR TikTok...';
+    try {
+      await api('/api/config', 'POST', collectSharedConfig());
+      const res = await api('/api/tiktok/auth', 'POST', {});
+      if (!res.ok) {
+        alert(res.error || 'Kết nối TikTok Studio thất bại');
+        return;
+      }
+      alert('✅ Đã lưu phiên đăng nhập TikTok Studio thành công!');
+      refreshStatus();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '📱 Kết nối TikTok (Quét QR)';
+    }
+  }
+
+  async function uploadVideoTikTok(videoName, btnEl) {
+    const old = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Đang up TikTok...';
+    try {
+      await api('/api/config', 'POST', collectSharedConfig());
+      const res = await api('/api/videos/tiktok-upload', 'POST', { name: videoName });
+      if (!res.ok) {
+        alert(res.error || 'Upload TikTok Studio thất bại');
+        return;
+      }
+      const r = res.upload || {};
+      alert('✅ Đã đẩy lên TikTok Studio!\nChế độ: ' + (r.privacy_mode || 'draft') + (r.note ? ('\n' + r.note) : ''));
+      await loadVideos();
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = old;
+    }
+  }
+
   async function uploadVideoYouTube(videoName, btnEl) {
     const old = btnEl.textContent;
     btnEl.disabled = true;
@@ -1754,6 +1915,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
   async function createVideoFromTrend(url) {
     const shared = collectSharedConfig();
+    shared.video_goal = 'view';
+    shared.product_image = '';
+    shared.product_title = '';
+    shared.product_pitch = '';
+    shared.product_url = '';
+    shared.extra_reviews = [];
     await api('/api/config', 'POST', shared);
     const res = await api('/api/run', 'POST', { mode: 'single', url, ...shared });
     if (!res.ok) {
@@ -1762,6 +1929,18 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     document.getElementById('s_url').value = url;
     refreshStatus();
+  }
+
+  function prepareQcFromTrend(url, productHint) {
+    if (document.getElementById('s_url')) document.getElementById('s_url').value = url;
+    if (document.getElementById('v_product_title') && productHint) {
+      document.getElementById('v_product_title').value = productHint;
+    }
+    selectVideoGoal('affiliate_reviews');
+    const box = document.getElementById('v_affiliate_box');
+    if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const pUrl = document.getElementById('v_product_url');
+    if (pUrl) setTimeout(() => pUrl.focus(), 350);
   }
 
   async function loadTrends() {
@@ -1810,6 +1989,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
             ${aff.tiktok_search_url ? `<a class="dl" href="${escHtml(aff.tiktok_search_url)}" target="_blank">🎵 Tìm TikTok</a>` : ''}
           </div>
         </div>` : '';
+      const cTags = item.channel_tags;
+      const cTagBox = (cTags && cTags.category_label) ? `
+        <div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap; align-items:center; font-size:12px;">
+          <span style="padding:2px 8px; border-radius:6px; background:#1c2536; color:#93c5fd;">${escHtml(cTags.category_label)}</span>
+          <span style="padding:2px 8px; border-radius:6px; background:#1f2937; color:#fcd34d;">${escHtml(cTags.affiliate_fit || '')}</span>
+          ${(cTags.recommended_tags || []).length ? `<code style="font-size:11px;">${escHtml(cTags.recommended_tags.join(' '))}</code>` : ''}
+        </div>` : '';
       return `
         <div class="trend-card">
           <div class="trend-head">
@@ -1817,11 +2003,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <span class="trend-score">Điểm Trend: ${item.trend_score}</span>
           </div>
           <div class="trend-reason">✨ ${escHtml(item.reason)}</div>
+          ${cTagBox}
           <div class="trend-body">${escHtml(item.text)}</div>
           ${cmts ? `<div class="trend-cmts">${cmts}</div>` : ''}
           ${affBox}
           <div class="actions" style="margin-top:10px;">
-            <button type="button" class="btn btn-primary" style="padding:8px 13px;font-size:13px;" onclick='createVideoFromTrend(${JSON.stringify(item.url)})'>🎬 Tạo Video Bài Này</button>
+            <button type="button" class="btn btn-primary" style="padding:8px 13px;font-size:13px;" onclick='createVideoFromTrend(${JSON.stringify(item.url)})'>🎬 Tạo Video Viral (Flow cũ)</button>
+            <button type="button" class="btn btn-secondary" style="padding:8px 13px;font-size:13px; border-color:#ea580c; color:#fdba74;" onclick='prepareQcFromTrend(${JSON.stringify(item.url)}, ${JSON.stringify((aff && (aff.vision_product_name || aff.primary_keyword)) || "")})'>📢 Làm Video Q/C (Bán hàng)</button>
             <a class="btn btn-secondary" style="padding:8px 13px;font-size:13px;text-decoration:none;" href="${escHtml(item.url)}" target="_blank">🔗 Mở trên Threads</a>
           </div>
         </div>
@@ -2214,9 +2402,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
       </div>`;
   }
 
-  let currentVideoFilter = 'unposted';
+  let currentVideoFilter = 'viral';
   function setVideoFilter(mode) {
-    currentVideoFilter = mode || 'unposted';
+    currentVideoFilter = mode || 'viral';
     loadVideos();
   }
 
@@ -2254,12 +2442,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
     const list = document.getElementById('videoList');
     document.getElementById('vidCount').textContent = allVideos.length;
     document.getElementById('cntAll').textContent = allVideos.length;
-    document.getElementById('cntUnposted').textContent = allVideos.filter(v => !v.any_posted).length;
-    document.getElementById('cntPosted').textContent = allVideos.filter(v => v.any_posted).length;
-    document.getElementById('cntTT').textContent = allVideos.filter(v => v.tiktok_posted).length;
-    document.getElementById('cntYT').textContent = allVideos.filter(v => v.youtube_posted).length;
+    document.getElementById('cntViral').textContent = allVideos.filter(v => !v.is_ad_video).length;
+    document.getElementById('cntQC').textContent = allVideos.filter(v => Boolean(v.is_ad_video)).length;
 
-    ['unposted', 'posted', 'tiktok', 'youtube', 'all'].forEach(k => {
+    ['viral', 'qc', 'all'].forEach(k => {
       const btn = document.getElementById('vf_' + k);
       if (btn) {
         btn.style.borderColor = (k === currentVideoFilter) ? '#60a5fa' : '';
@@ -2269,10 +2455,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     });
 
     const filtered = allVideos.filter(v => {
-      if (currentVideoFilter === 'unposted') return !v.any_posted;
-      if (currentVideoFilter === 'posted') return v.any_posted;
-      if (currentVideoFilter === 'tiktok') return v.tiktok_posted;
-      if (currentVideoFilter === 'youtube') return v.youtube_posted;
+      if (currentVideoFilter === 'viral') return !v.is_ad_video;
+      if (currentVideoFilter === 'qc') return Boolean(v.is_ad_video);
       return true;
     });
     if (!filtered.length) {
@@ -2282,11 +2466,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
     const bust = Date.now();
     list.innerHTML = filtered.map((v, idx) => {
       const sid = 'v_' + idx;
-      const hintBadge = v.channel_hint === 'tiktok' ? '📱 Gợi ý TikTok' : '▶️ Gợi ý YouTube';
-      const pubBadges = [
-        v.tiktok_posted ? '<span style="color:#4ade80;font-weight:600;">✅ Đã đăng TT</span>' : '',
-        v.youtube_posted ? '<span style="color:#60a5fa;font-weight:600;">▶️ Đã lên YT</span>' : '',
-      ].filter(Boolean).join(' • ') || `<span style="color:#fbbf24;">⏳ Chưa đăng</span> <span style="color:var(--muted);">(${hintBadge})</span>`;
+      const qcBadge = v.is_ad_video
+        ? '<span style="display:inline-block; padding:1px 7px; border-radius:6px; background:#7c2d12; color:#fdba74; font-size:11px; font-weight:700; margin-right:6px;">📢 Video Quảng cáo</span>'
+        : '<span style="display:inline-block; padding:1px 7px; border-radius:6px; background:#1e3a8a; color:#93c5fd; font-size:11px; font-weight:700; margin-right:6px;">🔥 Video Viral</span>';
+      const statusHtml = v.any_posted
+        ? '<span style="color:#4ade80;font-weight:600;">✅ Đã đăng</span>'
+        : '<span style="color:#fbbf24;">⏳ Chưa đăng</span>';
+      const pubBadges = qcBadge + statusHtml;
       const cardBorder = v.any_posted ? 'border-color:#16a34a;' : '';
       const thumbImg = v.has_thumb
         ? `<img src="${v.thumb_url}?t=${bust}" alt="thumb" style="width:68px; height:120px; object-fit:cover; border-radius:8px; border:1px solid var(--border); flex:0 0 auto;" />`
@@ -2301,10 +2487,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
               <span style="font-size:11.5px;color:var(--muted);"><code>${escHtml(v.name)}</code> (${v.size_mb} MB) — ${pubBadges}</span>
             </div>
             <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-            <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px; ${v.tiktok_posted ? 'border-color:#22c55e;color:#4ade80;' : ''}" onclick="toggleVideoPublished('${escHtml(v.name)}', 'tiktok')">${v.tiktok_posted ? '☑️ Đã đăng TT' : '✅ Đánh dấu TT'}</button>
-            <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px; ${v.youtube_posted ? 'border-color:#3b82f6;color:#60a5fa;' : ''}" onclick="toggleVideoPublished('${escHtml(v.name)}', 'youtube')">${v.youtube_posted ? '☑️ Đã đăng YT' : '▶️ Đánh dấu YT'}</button>
+            <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px; ${v.any_posted ? 'border-color:#22c55e;color:#4ade80;' : ''}" onclick="toggleVideoPublished('${escHtml(v.name)}', 'tiktok')">${v.any_posted ? '☑️ Đã đăng' : '✅ Đánh dấu đã đăng'}</button>
             ${v.post_kit ? `<button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="togglePostKitBox('${sid}')">📋 Bộ Copy &amp; BL Ghim</button>` : ''}
-            ${v.yt_upload && v.yt_upload.studio_url ? `<a class="dl" href="${escHtml(v.yt_upload.studio_url)}" target="_blank">✅ Studio YTB</a>` : `<button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="uploadVideoYouTube('${escHtml(v.name)}', this)">▶️ Up YouTube</button>`}
+            ${v.tt_upload && v.tt_upload.studio_url ? `<a class="dl" href="${escHtml(v.tt_upload.studio_url)}" target="_blank">${v.tt_upload.privacy_mode === 'draft' ? '📝 Nháp TT' : '✅ Studio TT'}</a> <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="uploadVideoTikTok('${escHtml(v.name)}', this)">🔄 Up lại TT</button>` : `<button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="uploadVideoTikTok('${escHtml(v.name)}', this)">📱 Up TikTok</button>`}
             <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="researchVideoAffiliate('${escHtml(v.name)}', this, false)">🔍 Research SP</button>
             ${v.has_thumb ? `<a class="dl" href="${v.thumb_url}?t=${bust}" download="${escHtml(v.name.replace('.mp4', '_thumb.jpg'))}">🖼️ Tải Thumb</a>` : ''}
             <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="makeThumb('${escHtml(v.name)}', this)">${v.has_thumb ? '🔄 Tạo lại Thumb' : '🖼️ Tạo Thumb'}</button>
@@ -2675,6 +2860,18 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     args.extend(["--director-prompt", str(data["director_prompt"])])
                 outro_val = str(data.get("outro_text") or "").strip()
                 args.extend(["--outro-text", outro_val if outro_val else "none"])
+                if data.get("video_goal"):
+                    args.extend(["--video-goal", str(data["video_goal"])])
+                if data.get("product_image"):
+                    args.extend(["--product-image", str(data["product_image"])])
+                if data.get("product_title"):
+                    args.extend(["--product-title", str(data["product_title"])])
+                if data.get("product_pitch"):
+                    args.extend(["--product-pitch", str(data["product_pitch"])])
+                if data.get("product_url"):
+                    args.extend(["--product-url", str(data["product_url"])])
+                if data.get("extra_reviews"):
+                    args.extend(["--extra-reviews-json", json.dumps(data["extra_reviews"], ensure_ascii=False)])
                 if data.get("comment_tts"):
                     args.extend(["--comment-tts", str(data["comment_tts"])])
                 if data.get("comment_voice"):
@@ -2991,6 +3188,46 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             try:
                 res = save_youtube_client_secret(str(data.get("raw") or ""), str(data.get("secret") or ""))
                 self._send_json({"ok": True, **res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/tiktok/auth":
+            try:
+                from threads.tiktok_uploader import save_tiktok_login_state
+
+                cfg_now = _read_auto_config()
+                info = save_tiktok_login_state(cdp_url=str(cfg_now.get("cdp_url") or "").strip() or None)
+                self._send_json({"ok": True, **info})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/videos/tiktok-upload":
+            data = self._read_json_body()
+            video_name = Path(str(data.get("name", ""))).name
+            target_mp4 = (RESULTS_DIR / video_name).resolve()
+            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+                self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
+                return
+            try:
+                from threads.tiktok_uploader import upload_tiktok_video
+
+                cfg_now = _read_auto_config()
+                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4)) or {
+                    "tiktok_caption": f"{target_mp4.stem}",
+                    "hashtags": ["threads", "xuhuong"],
+                }
+                rec = upload_tiktok_video(
+                    video_path=target_mp4,
+                    caption=kit["tiktok_caption"],
+                    tags=kit.get("hashtags"),
+                    privacy_mode=str(cfg_now.get("tiktok_privacy_mode", "draft") or "draft"),
+                    schedule_hhmm=str(cfg_now.get("tiktok_schedule_time", "20:00") or "20:00"),
+                    headless=True,
+                    cfg=cfg_now,
+                )
+                self._send_json({"ok": True, "upload": rec})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return

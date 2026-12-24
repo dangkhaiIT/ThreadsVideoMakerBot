@@ -29,10 +29,30 @@ _WIT_CUE_RE = re.compile(
 )
 
 
+_ECOM_SEEDING_RE = re.compile(
+    r"(?i)(?:s\.shopee\.vn|shopee\.vn|shp\.ee|lazada\.vn|tiki\.vn|sendo\.vn|"
+    r"(?:https?://\S*(?:shopee|lazada|tiki|sendo))|"
+    r"(?:\bshopee\b|\bshoppe\b|\bsọp\s*pe\b).{0,40}(?:link|mua|sốp|shop|ở\s*đây))"
+)
+_OFFTOPIC_NOTICE_RE = re.compile(
+    r"(?i)(?:cảnh\s*báo\s*lừa\s*đảo|sử\s*dụng\s*ảnh\s*của\s*mình\s*để\s*giả\s*mạo|"
+    r"tài\s*khoản\s*không\s*chính\s*chủ|tuyệt\s*đối\s*không\s*chuyển\s*tiền|"
+    r"nhận\s*pr\b|liên\s*hệ\s*booking|tuyển\s*ctv)"
+)
+
+
+def is_affiliate_seeding_comment(text: str) -> bool:
+    """Return True for affiliate link-spam / seeding or off-topic account-warning replies."""
+    t = text or ""
+    return bool(_ECOM_SEEDING_RE.search(t) or _OFFTOPIC_NOTICE_RE.search(t))
+
+
 def is_junk_comment(text: str) -> bool:
-    """Return True for empty/filler replies while preserving short witty zingers."""
+    """Return True for empty/filler or affiliate-link seeding replies while preserving short witty zingers."""
     body = re.sub(r"\s+", " ", (text or "").strip())
     if not body:
+        return True
+    if is_affiliate_seeding_comment(body):
         return True
     alpha_tokens = re.findall(r"[a-zA-ZÀ-ỹ0-9]+", body)
     if len(alpha_tokens) < 2:
@@ -407,6 +427,45 @@ def _inject_card_styles(page: Page, mask_author: bool = True, card_theme: str = 
                             row.style.display = 'none';
                         }}
                     }}
+                }}
+                // Always blur external e-commerce links (Shopee, Lazada, Tiki...) & their link-preview cards/logos
+                const _ecomRe = /(?:s\\.shopee\\.vn|shopee\\.vn|shp\\.ee|lazada\\.vn|tiki\\.vn|sendo\\.vn|shopee|shoppe)/i;
+                for (const a of card.querySelectorAll('a[href]')) {{
+                    const href = a.getAttribute('href') || '';
+                    const aTxt = a.innerText || '';
+                    if (href.startsWith('/@') || href.includes('/post/')) continue;
+                    if (_ecomRe.test(href) || _ecomRe.test(aTxt) || href.includes('l.threads.')) {{
+                        const hasPreviewImg = Boolean(a.querySelector('img'));
+                        a.style.filter = hasPreviewImg ? 'blur(10px)' : 'blur(6px)';
+                        a.style.opacity = '0.75';
+                        if (!hasPreviewImg) a.style.display = 'inline-block';
+                    }}
+                }}
+                const _walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT, null);
+                const _textNodes = [];
+                while (_walker.nextNode()) _textNodes.push(_walker.currentNode);
+                const _inlineEcomRe = /((?:https?:\\/\\/)?(?:s\\.shopee\\.vn|shopee\\.vn|shp\\.ee|lazada\\.vn|tiki\\.vn|sendo\\.vn)\\S*|\\bshoppe\\b|\\bshopee\\b)/gi;
+                for (const tn of _textNodes) {{
+                    const parentEl = tn.parentElement;
+                    if (!parentEl || parentEl.closest('a[href]')) continue;
+                    const val = tn.nodeValue || '';
+                    if (!_inlineEcomRe.test(val)) continue;
+                    _inlineEcomRe.lastIndex = 0;
+                    const frag = document.createDocumentFragment();
+                    let lastIdx = 0;
+                    let m;
+                    while ((m = _inlineEcomRe.exec(val)) !== null) {{
+                        if (m.index > lastIdx) frag.appendChild(document.createTextNode(val.slice(lastIdx, m.index)));
+                        const sp = document.createElement('span');
+                        sp.textContent = m[0];
+                        sp.style.filter = 'blur(6px)';
+                        sp.style.display = 'inline-block';
+                        sp.style.opacity = '0.75';
+                        frag.appendChild(sp);
+                        lastIdx = m.index + m[0].length;
+                    }}
+                    if (lastIdx < val.length) frag.appendChild(document.createTextNode(val.slice(lastIdx)));
+                    parentEl.replaceChild(frag, tn);
                 }}
                 if (!maskAuthor) continue;
                 for (const img of card.querySelectorAll('img')) {{
@@ -1008,6 +1067,8 @@ def extract_threads_post(
         for reply in collected_by_id.values():
             body = reply.get("text", "").strip()
             if not body:
+                continue
+            if is_affiliate_seeding_comment(body):
                 continue
             r_author_l = str(reply.get("author") or "").strip().lstrip("@").lower()
             r_part = _parse_thread_part(body)

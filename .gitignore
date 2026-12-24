@@ -249,6 +249,7 @@ config.toml
 
 # Threads maker local secrets, session cookies, runtime state & sample media
 threads_auth.json
+threads_tiktok_auth.json
 threads_auto.json
 sample_voice.mp4
 assets/voices/*.onnx
@@ -256,6 +257,7 @@ video_creation/data/telegram_*.json
 video_creation/data/telegram_bot.log
 video_creation/data/threads_*.json
 video_creation/data/youtube_*.json
+video_creation/data/tiktok_uploads.json
 video_creation/data/recent_bg_clips.json
 video_creation/data/bg_video_library.json
 video_creation/data/outfit_trends.json

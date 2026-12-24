@@ -62,7 +62,51 @@ TREND_TOPICS: Dict[str, Dict[str, Any]] = {
         "label": "🛒 Săn Đồ / Xin Link Affiliate",
         "keywords": ["mấy mom rcm", "xin link", "áo thun", "son dưỡng", "đồ gia dụng", "mua ở đâu"],
     },
+    "tiem_nha_meo": {
+        "label": "🐱 Đúng gu kênh @tiemnhameo (Phối đồ / Làm đẹp / Tình yêu)",
+        "keywords": ["phối đồ", "xin link", "áo thun", "son dưỡng", "first date", "skincare"],
+    },
 }
+
+
+def _auto_tag_for_channel(
+    text: str,
+    top_comments: List[Dict[str, Any]],
+    aff: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Classify post into channel topic and suggest non-spammy TikTok hashtags."""
+    combined = f"{text}\n" + "\n".join(c.get("text", "") for c in top_comments[:4])
+    low = combined.lower()
+
+    if any(w in low for w in ("áo", "quần", "váy", "phối đồ", "outfit", "giày", "túi", "mặc", "form", "local brand")):
+        return {
+            "category_label": "👗 Phối đồ / Thời trang",
+            "recommended_tags": ["#phoido", "#thoitrang", "#outfit", "#xuhuong", "#tiemnhameo"],
+            "affiliate_fit": "🛒 Hợp gắn giỏ (nhớ chèn ảnh/clip SP cuối video)",
+        }
+    if any(w in low for w in ("son", "kem", "dưỡng", "skincare", "makeup", "sữa rửa mặt", "da ", "tẩy tế bào", "mỹ phẩm", "spa")):
+        return {
+            "category_label": "💄 Làm đẹp / Skincare",
+            "recommended_tags": ["#lamdep", "#skincare", "#review", "#tips", "#tiemnhameo"],
+            "affiliate_fit": "🛒 Hợp gắn giỏ (nhớ chèn ảnh/clip SP cuối video)",
+        }
+    if any(w in low for w in ("người yêu", "first date", "chia tay", "crush", "con trai", "con gái", "tỏ tình", "red flag", "hẹn hò")):
+        return {
+            "category_label": "💔 Tình yêu / First Date",
+            "recommended_tags": ["#tinhyeu", "#firstdate", "#henho", "#xuhuong", "#tiemnhameo"],
+            "affiliate_fit": "🔥 Hợp kéo view / follow",
+        }
+    if aff and aff.get("has_product"):
+        return {
+            "category_label": "🛒 Săn đồ / Gia dụng",
+            "recommended_tags": ["#gocsando", "#review", "#decor", "#xuhuong", "#tiemnhameo"],
+            "affiliate_fit": "🛒 Hợp gắn giỏ (nhớ chèn ảnh/clip SP cuối video)",
+        }
+    return {
+        "category_label": "💬 Tâm sự / Đời sống",
+        "recommended_tags": ["#tamsu", "#doisong", "#threads", "#xuhuong", "#tiemnhameo"],
+        "affiliate_fit": "🔥 Hợp kéo view / follow",
+    }
 
 _AFFILIATE_INTENT_RE = re.compile(
     r"(?i)(?:\b(?:rcm|recommend|xin link|gắn link|mua ở đâu|hãng nào|loại nào|son|kem|dưỡng|"
@@ -210,6 +254,7 @@ def evaluate_post_with_comments(
         reasons.append("Chưa nhiều cmt dài")
 
     aff = research_affiliate_products(candidate.get("text", ""), top_comments)
+    channel_tags = _auto_tag_for_channel(candidate.get("text", ""), top_comments, aff)
     return {
         "post_id": main_id,
         "url": candidate["url"],
@@ -222,7 +267,8 @@ def evaluate_post_with_comments(
         "quality_comment_count": quality_count,
         "reason": " • ".join(reasons),
         "top_comments": top_comments,
-        "affiliate_research": aff if (aff.get("has_product") or topic_key == "affiliate") else None,
+        "channel_tags": channel_tags,
+        "affiliate_research": aff if (aff.get("has_product") or topic_key in ("affiliate", "tiem_nha_meo")) else None,
     }
 
 
@@ -264,7 +310,28 @@ def research_threads_trends(
         else TREND_TOPICS[topic_key]["label"]
     )
     targets = build_discovery_targets(keywords=keywords, users=[], use_feed=use_feed)
-    done_ids = get_done_thread_ids(done_file)
+    done_ids = set(get_done_thread_ids(done_file))
+    try:
+        from threads.publish_tracker import list_tracked_videos, load_publish_status
+
+        for v in list_tracked_videos():
+            if v.get("post_id"):
+                done_ids.add(str(v["post_id"]))
+        pub_items = load_publish_status().get("items") or {}
+        if isinstance(pub_items, dict):
+            done_ids.update(str(k) for k in pub_items.keys())
+    except Exception:
+        pass
+    suggested_ids: set[str] = set()
+    try:
+        pend_p = Path("video_creation/data/telegram_pending.json")
+        if pend_p.is_file():
+            pend_data = json.loads(pend_p.read_text(encoding="utf-8"))
+            if isinstance(pend_data, dict):
+                suggested_ids.update(str(k) for k in pend_data.keys())
+    except Exception:
+        pass
+    done_ids.update(suggested_ids)
 
     print_step(f"Trend Agent researching [{topic_label}] across {len(targets)} source(s)...")
 

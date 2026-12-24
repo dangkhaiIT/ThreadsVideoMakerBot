@@ -24,6 +24,7 @@ from threads.music_agent import (
     analyze_music_brief,
     classify_threads_mood,
     edit_background_music,
+    is_youtube_safe_audio,
     master_voice_for_storytelling,
     research_track_for_plan,
 )
@@ -55,7 +56,14 @@ def _clean_raw_threads_text(text: str, remove_emojis: bool = True) -> str:
     )
     cleaned = re.sub(r"\n+(?:Dịch|Translate)\s*$", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"(?:\s*\n+\s*\d+\s*\n*\s*/\s*\n*\s*\d+|\s+\d+/\d+)\s*$", "", cleaned)
-    cleaned = re.sub(r"https?://\S+", " ", cleaned)
+    cleaned = re.sub(r"https?://\S+|www\.\S+", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\b(?:[a-z0-9-]+\.)*(?:shopee\.vn|tiktok\.com|lazada\.vn|tiki\.vn|threads\.com|threads\.net|instagram\.com|facebook\.com|fb\.com|youtube\.com|youtu\.be|bit\.ly|tinyurl\.com|shp\.ee)(?:/\S*|\?\S*)?",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\b[a-z0-9-]+\.(?:vn|com|net|org|io|co|ly|me)/\S+", " ", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"@[A-Za-z0-9_.]+", " ", cleaned)
     cleaned = re.sub(r"\n+", ". ", cleaned)
     if remove_emojis:
@@ -297,6 +305,13 @@ def generate_threads_tts(
     card_theme: str = "light",
     layout: str = "overlay",
     alternate_voices: bool = False,
+    product_image: str = "",
+    product_title: str = "",
+    product_pitch: str = "",
+    product_url: str = "",
+    product_duration: float = 3.5,
+    video_goal: str = "view",
+    extra_reviews_json: str = "",
 ) -> Tuple[Path, List[Tuple[Path, float, float]], float]:
     """Generate TTS MP3 files for the main Threads post + top comments and concatenate them."""
     print_step("Generating Vietnamese voiceover (TTS)...")
@@ -311,9 +326,33 @@ def generate_threads_tts(
     items: List[Tuple[str, str, Path]] = [
         ("title", threads_obj["thread_title"], png_dir / "title.png")
     ]
-    for idx, c in enumerate(threads_obj.get("comments", [])):
-        c_png = Path(c.get("screenshot_path") or (png_dir / f"comment_{idx}.png"))
-        items.append((f"comment_{idx}", c["comment_body"], c_png))
+    raw_comments = list(enumerate(threads_obj.get("comments", [])))
+    goal_norm = (video_goal or "view").strip().lower()
+    if goal_norm in ("affiliate_ad", "affiliate_reviews") and raw_comments:
+        _comp_link_re = re.compile(
+            r"(?i)(?:shopee|shoppe|shoppee|sọp\s*pe|s\.shopee\.vn|shp\.ee|lazada|tiki|sendo|"
+            r"https?://|www\.|vt\.tiktok\.com|bit\.ly|tinyurl\.com|"
+            r"lượt bình chọn|cuộc thăm dò|đắt hơn chai kia|đừng kêu ship)"
+        )
+        raw_comments = [
+            (orig_i, c) for orig_i, c in raw_comments
+            if not _comp_link_re.search(str(c.get("comment_body") or ""))
+        ]
+    if goal_norm == "affiliate_reviews" and raw_comments:
+        _pos_re = re.compile(
+            r"(?i)(?:đẹp|xịn|tốt|ổn|mềm|mát|thích|ưng|ngon|chuẩn|đỉnh|trắng|sáng|mịn|nhả nắng|lên tone|lên tông|nên mua|must try|recommend|rcm|okla|5 sao|5\*|rẻ|thấm|mùi)"
+        )
+        _neg_re = re.compile(r"(?i)(?:chả ra gì|rác|lừa đảo|dị ứng|nổi mụn|tệ|bỏ đi|xấu vãi|phí tiền)")
+        pos_filtered = [
+            (orig_i, c) for orig_i, c in raw_comments
+            if not _neg_re.search(str(c.get("comment_body") or ""))
+            and (_pos_re.search(str(c.get("comment_body") or "")) or int(c.get("likes") or 0) >= 5)
+        ]
+        if pos_filtered:
+            raw_comments = pos_filtered
+    for orig_idx, c in raw_comments:
+        c_png = Path(c.get("screenshot_path") or (png_dir / f"comment_{orig_idx}.png"))
+        items.append((f"comment_{orig_idx}", c["comment_body"], c_png))
 
     cleaned_items: List[Tuple[str, str, Path]] = []
     for clip_name, raw_text, png_path in items:
@@ -404,7 +443,7 @@ def generate_threads_tts(
                     community_budget_end = max(max_duration, current_t + 65.0)
                 limit_dur = community_budget_end if community_budget_end is not None else max_duration
             else:
-                limit_dur = max_duration
+                limit_dur = max(max_duration, 110.0) if goal_norm == "affiliate_reviews" else max_duration
             if item_idx >= 2 and (current_t + effective_dur) > limit_dur:
                 clip_path.unlink(missing_ok=True)
                 break
@@ -428,7 +467,72 @@ def generate_threads_tts(
     if not concat_files:
         raise RuntimeError("No TTS audio clips were generated.")
 
-    clean_outro = resolve_outro_text_for_threads(
+    # Option 3 (affiliate_reviews): append user-supplied 5-star TikTok Shop / Shopee buyer reviews
+    if goal_norm == "affiliate_reviews" and (extra_reviews_json or "").strip():
+        try:
+            extra_list = json.loads(extra_reviews_json)
+            if isinstance(extra_list, list):
+                # Prioritize reviews that include buyer photos
+                sorted_extra = sorted(
+                    [r for r in extra_list if isinstance(r, dict)],
+                    key=lambda r: (0 if str(r.get("image") or "").strip() else 1),
+                )
+                for r_idx, rev in enumerate(sorted_extra[:5]):
+                    r_text = str(rev.get("text") or "").strip()
+                    r_img = str(rev.get("image") or "").strip()
+                    r_var = str(rev.get("variant") or "").strip()
+                    r_name = str(rev.get("author") or "Khách đã mua").strip()
+                    if not r_text and not r_img:
+                        continue
+                    rev_png = png_dir / f"buyer_review_{r_idx}.png"
+                    create_five_star_review_card(
+                        rev_png,
+                        review_text=r_text or "Đánh giá 5 sao từ người mua thực tế!",
+                        review_image=r_img,
+                        reviewer_name=r_name,
+                        variant=r_var,
+                        theme=card_theme,
+                    )
+                    rev_spoken = prepare_tts_text(
+                        r_text or "Đánh giá 5 sao cực kỳ ưng ý từ khách đã mua hàng.",
+                        remove_emojis=True,
+                        ai_provider=ai_spellcheck_provider,
+                        ai_api_key=ai_spellcheck_api_key,
+                        ai_model=ai_spellcheck_model,
+                    )
+                    if rev_spoken and rev_png.is_file():
+                        rev_mp3 = mp3_dir / f"buyer_review_{r_idx}.mp3"
+                        _synthesize_text(
+                            rev_spoken,
+                            rev_mp3,
+                            tts_provider=resolved_primary_provider,
+                            voice=resolved_primary_voice,
+                            lang=lang,
+                            speed=speed,
+                        )
+                        rev_dur = probe_duration(rev_mp3)
+                        hold_r = max(1.6, min_image_card_duration - rev_dur) if r_img else 0.0
+                        if silence_duration > 0:
+                            concat_files.append(silence_path)
+                            current_t += silence_duration
+                        st_r = current_t
+                        concat_files.append(rev_mp3)
+                        if hold_r >= 0.2:
+                            hm_r = mp3_dir / f"hold_buyer_{r_idx}.mp3"
+                            create_silence_mp3(hm_r, hold_r)
+                            concat_files.append(hm_r)
+                        end_r = st_r + rev_dur + (hold_r if hold_r >= 0.2 else 0.0)
+                        segments.append((rev_png, st_r, end_r))
+                        current_t = end_r
+                        print_substep(f"  ⭐ buyer_review_{r_idx}: {rev_dur:.2f}s -> {rev_spoken[:80]}", style="cyan")
+        except Exception:
+            pass
+
+    has_product_ad = bool(
+        goal_norm in ("affiliate_ad", "affiliate_reviews")
+        and ((product_image or "").strip() or (product_url or "").strip() or (product_title or "").strip())
+    )
+    clean_outro = "" if has_product_ad else resolve_outro_text_for_threads(
         threads_obj=threads_obj,
         outro_text=outro_text,
         topic_hint=topic_hint,
@@ -470,6 +574,74 @@ def generate_threads_tts(
             current_t = end_t
             print_substep(
                 f"  outro: {outro_dur:.2f}s ({resolved_primary_provider}:{resolved_primary_voice or 'default'}) -> {outro_spoken}"
+            )
+
+    clean_prod_img = (product_image or "").strip()
+    clean_prod_url = (product_url or "").strip()
+    if not clean_prod_img and clean_prod_url:
+        clean_prod_img = _resolve_og_image_from_url(clean_prod_url)
+    clean_prod_title = (product_title or "").strip()
+    clean_prod_pitch = (product_pitch or "").strip()
+
+    if clean_prod_img:
+        prod_png = png_dir / "product_showcase.png"
+        created_prod = create_product_showcase_card(
+            prod_png,
+            product_image=clean_prod_img,
+            product_title=clean_prod_title,
+            theme=card_theme,
+        )
+        if created_prod and created_prod.is_file():
+            pitch_raw = clean_prod_pitch
+            if not pitch_raw:
+                pitch_raw = _generate_ad_pitch_with_gemini(
+                    product_title=clean_prod_title,
+                    post_title=str(threads_obj.get("thread_title") or ""),
+                    api_key=ai_spellcheck_api_key or "",
+                    model=ai_spellcheck_model or "",
+                )
+            pitch_spoken = prepare_tts_text(
+                pitch_raw,
+                remove_emojis=True,
+                ai_provider=ai_spellcheck_provider,
+                ai_api_key=ai_spellcheck_api_key,
+                ai_model=ai_spellcheck_model,
+            )
+            prod_mp3 = mp3_dir / "product_intro.mp3"
+            prod_dur = 0.0
+            if pitch_spoken:
+                _synthesize_text(
+                    pitch_spoken,
+                    prod_mp3,
+                    tts_provider=resolved_primary_provider,
+                    voice=resolved_primary_voice,
+                    lang=lang,
+                    speed=speed,
+                )
+                prod_dur = probe_duration(prod_mp3)
+            min_hold = max(2.5, min(12.0, float(product_duration or 3.5)))
+            if silence_duration > 0:
+                concat_files.append(silence_path)
+                current_t += silence_duration
+            start_t = current_t
+            if prod_dur > 0 and prod_mp3.is_file():
+                concat_files.append(prod_mp3)
+                extra_hold = max(0.0, min_hold - prod_dur)
+                if extra_hold >= 0.25:
+                    hold_mp3 = mp3_dir / "product_hold.mp3"
+                    create_silence_mp3(hold_mp3, extra_hold)
+                    concat_files.append(hold_mp3)
+                end_t = current_t + prod_dur + (extra_hold if extra_hold >= 0.25 else 0.0)
+            else:
+                prod_hold_mp3 = mp3_dir / "product_hold.mp3"
+                create_silence_mp3(prod_hold_mp3, min_hold)
+                concat_files.append(prod_hold_mp3)
+                end_t = current_t + min_hold
+            segments.append((created_prod, start_t, end_t))
+            current_t = end_t
+            print_substep(
+                f"  🛒 product ad end-card: {end_t - start_t:.2f}s -> {pitch_spoken or clean_prod_img[:60]}",
+                style="cyan",
             )
 
     voice_all = temp_dir / "voice_all.mp3"
@@ -984,28 +1156,51 @@ def resolve_background_audio(
     threads_obj: Optional[Dict[str, Any]] = None,
     topic_hint: str = "",
     director_prompt: str = "",
+    youtube_safe: bool = False,
 ) -> Optional[Path]:
     """Locate a local background music file or download a preset via yt-dlp if requested."""
     local = _pick_local_media(bg_audio, AUDIO_EXTS)
     if local:
-        return local
+        if youtube_safe and not is_youtube_safe_audio(local):
+            print_substep(f"⚠️ Bỏ qua nhạc bản quyền cho YouTube: {local.name}", style="yellow")
+        else:
+            return local
 
     bg_dir = Path("assets/backgrounds/audio")
     resolved_preset = (preset or "").strip()
+    if youtube_safe and resolved_preset and not is_youtube_safe_audio(resolved_preset):
+        print_substep(
+            f"⚠️ Preset nhạc '{resolved_preset}' có bản quyền trên YouTube -> chuyển sang 'lofi'.",
+            style="yellow",
+        )
+        resolved_preset = "lofi"
+
     if resolved_preset.lower() == "auto" or director_prompt.strip():
         music_plan = analyze_music_brief(
             threads_obj=threads_obj,
             topic_hint=topic_hint,
             music_prompt=director_prompt,
+            youtube_safe=youtube_safe,
         )
         resolved_preset = music_plan.preset_key
         print_substep(f"🎶 {music_plan.reason} (preset: {resolved_preset})", style="cyan")
         if director_prompt.strip() and music_plan.mood in ("dramatic_ambient", "acoustic_warm"):
-            found = research_track_for_plan(music_plan, bg_dir=bg_dir, allow_download=True)
+            found = research_track_for_plan(
+                music_plan,
+                bg_dir=bg_dir,
+                allow_download=True,
+                youtube_safe=youtube_safe,
+            )
             if found:
                 return found
 
     if not resolved_preset:
+        if youtube_safe and bg_dir.is_dir():
+            safe_candidates = [
+                p for p in sorted(bg_dir.iterdir())
+                if p.is_file() and p.suffix.lower() in AUDIO_EXTS and is_youtube_safe_audio(p)
+            ]
+            return random.choice(safe_candidates) if safe_candidates else None
         existing = _pick_local_media(str(bg_dir), AUDIO_EXTS)
         if existing:
             return existing
@@ -1022,6 +1217,9 @@ def resolve_background_audio(
     uri, filename, credit = options[resolved_preset]
     bg_dir.mkdir(parents=True, exist_ok=True)
     target = bg_dir / f"{credit}-{filename}"
+    if youtube_safe and (not is_youtube_safe_audio(resolved_preset) or not is_youtube_safe_audio(target)):
+        print_substep(f"⚠️ Bỏ qua nhạc bản quyền cho YouTube: {target.name}", style="yellow")
+        return None
     if target.is_file():
         return target
 
@@ -1134,6 +1332,7 @@ def render_threads_video(
     director_prompt: str = "",
     auto_director: bool = True,
     thumb_output_path: Optional[Path] = None,
+    youtube_safe: bool = False,
 ) -> Path:
     """Render the vertical 9:16 Threads Reel video with FFmpeg."""
     ffmpeg_bin = shutil.which("ffmpeg")
@@ -1350,6 +1549,13 @@ def render_threads_video(
     input_idx += 1
 
     # Optional background music input (mastered via Music Agent when available)
+    if youtube_safe and bg_audio_path and not is_youtube_safe_audio(bg_audio_path):
+        print_substep(
+            f"⚠️ Không ghép nhạc bản quyền vào video YouTube: {bg_audio_path.name}",
+            style="yellow",
+        )
+        bg_audio_path = None
+
     if bg_audio_path and bg_audio_path.is_file() and bg_audio_volume > 0:
         mastered_bgm: Optional[Path] = None
         if edit_plan:
@@ -1500,6 +1706,142 @@ def create_preview_thread_card(
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path, "PNG")
+    return out_path
+
+
+def _resolve_og_image_from_url(page_url: str) -> str:
+    """Best-effort fetch of product image from a TikTok Shop link (og_info) or standard og:image meta tag."""
+    import urllib.parse
+    import urllib.request
+
+    url = (page_url or "").strip()
+    if not url.lower().startswith(("http://", "https://")):
+        return ""
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            final_url = resp.geturl()
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(final_url).query)
+            og_raw = (qs.get("og_info") or [""])[0]
+            if og_raw:
+                try:
+                    og_obj = json.loads(og_raw)
+                    og_img = str(og_obj.get("image") or "").strip()
+                    if og_img:
+                        return og_img.replace("resize-webp:260:260.webp", "resize-webp:800:800.webp")
+                except Exception:
+                    pass
+            raw_html = resp.read(250_000).decode("utf-8", errors="ignore")
+        m = re.search(
+            r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
+            raw_html,
+            flags=re.IGNORECASE,
+        ) or re.search(
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']',
+            raw_html,
+            flags=re.IGNORECASE,
+        )
+        return m.group(1).strip() if m else ""
+    except Exception:
+        return ""
+
+
+def create_product_showcase_card(
+    out_path: Path,
+    product_image: str,
+    product_title: str = "",
+    theme: str = "light",
+) -> Optional[Path]:
+    """Render a clean end-card displaying the affiliate product photo from a URL or local path."""
+    import io
+    import textwrap
+    import urllib.request
+    from PIL import ImageOps
+
+    src = (product_image or "").strip()
+    if not src:
+        return None
+
+    try:
+        if src.lower().startswith(("http://", "https://")):
+            req = urllib.request.Request(
+                src,
+                headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                raw_bytes = resp.read()
+            prod_im = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+        else:
+            local_p = Path(src).expanduser()
+            if not local_p.is_file():
+                print_substep(f"⚠️ Không tìm thấy ảnh sản phẩm: {src}", style="yellow")
+                return None
+            prod_im = Image.open(local_p).convert("RGBA")
+    except Exception as exc:
+        print_substep(f"⚠️ Không tải được ảnh sản phẩm ({exc})", style="yellow")
+        return None
+
+    is_dark = (theme or "").strip().lower() == "dark"
+    bg_color = (24, 24, 27, 252) if is_dark else (255, 255, 255, 252)
+    fg_color = (244, 244, 245, 255) if is_dark else (18, 18, 22, 255)
+    muted_color = (161, 161, 170, 255) if is_dark else (105, 112, 122, 255)
+    badge_bg = (250, 204, 21, 255)
+    badge_fg = (18, 18, 22, 255)
+
+    w = 940
+    pad_x = 44
+    pad_y = 40
+    badge_h = 46
+    font_badge = _load_vi_font(25, bold=True)
+    font_title = _load_vi_font(34, bold=True)
+    font_sub = _load_vi_font(25, bold=False)
+
+    max_img_w = w - pad_x * 2
+    max_img_h = 740
+    prod_fit = ImageOps.contain(prod_im, (max_img_w, max_img_h))
+
+    clean_title = re.sub(r"\s+", " ", "".join(ch for ch in (product_title or "").strip() if ord(ch) <= 0xFFFF)).strip()
+    wrapped = textwrap.wrap(clean_title, width=36)[:2] if clean_title else []
+    title_h = (len(wrapped) * 44 + 18) if wrapped else 0
+    footer_h = 38
+
+    h = pad_y * 2 + badge_h + 26 + prod_fit.height + 24 + title_h + footer_h
+    card = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(card)
+    draw.rounded_rectangle([(0, 0), (w - 1, h - 1)], radius=32, fill=bg_color)
+
+    badge_label = "SẢN PHẨM TRONG VIDEO"
+    bb = draw.textbbox((0, 0), badge_label, font=font_badge)
+    bw = (bb[2] - bb[0]) + 40
+    bx = (w - bw) // 2
+    draw.rounded_rectangle([(bx, pad_y), (bx + bw, pad_y + badge_h)], radius=20, fill=badge_bg)
+    draw.text((bx + 20, pad_y + 9), badge_label, fill=badge_fg, font=font_badge)
+
+    cur_y = pad_y + badge_h + 26
+    ix = (w - prod_fit.width) // 2
+    mask = Image.new("L", prod_fit.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle([(0, 0), (prod_fit.width - 1, prod_fit.height - 1)], radius=22, fill=255)
+    card.paste(prod_fit, (ix, cur_y), mask)
+    cur_y += prod_fit.height + 24
+
+    for line in wrapped:
+        lb = draw.textbbox((0, 0), line, font=font_title)
+        lw = lb[2] - lb[0]
+        draw.text(((w - lw) // 2, cur_y), line, fill=fg_color, font=font_title)
+        cur_y += 44
+    if wrapped:
+        cur_y += 12
+
+    sub_label = "Tham khảo ngay ở giỏ hàng góc trái bên dưới nhé"
+    sb = draw.textbbox((0, 0), sub_label, font=font_sub)
+    sw = sb[2] - sb[0]
+    draw.text(((w - sw) // 2, cur_y), sub_label, fill=muted_color, font=font_sub)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    card.save(out_path, "PNG")
     return out_path
 
 
@@ -1706,14 +2048,19 @@ def resolve_outro_text_for_threads(
         outro_sig = branding["outro_signature"]
         ai_prompt = (
             f"Bạn là biên tập viên kênh TikTok & YouTube Shorts tiếng Việt của '{brand_name}'. "
-            "Viết ĐÚNG 1 câu hỏi thảo luận ngắn để đặt ở cuối video, bám sát nội dung bài viết vừa đọc.\n"
-            "Yêu cầu:\n"
-            "- Tiếng Việt tự nhiên, gần gũi, dài 14-24 chữ (tối đa 120 ký tự).\n"
+            "Hãy đọc kỹ BÀI VIẾT CHÍNH (nội dung gốc của chủ thớt) để viết ĐÚNG 1 câu hỏi thảo luận cuối video.\n"
+            "Yêu cầu bắt buộc:\n"
+            "- Câu hỏi phải bám sát CHỦ ĐỀ CHÍNH của bài viết gốc (tuyệt đối KHÔNG lấy riêng lẻ 1 chi tiết của 1 bình luận phụ để hỏi như thể đó là nội dung chính).\n"
+            "- Tiếng Việt tự nhiên, gần gũi, hoàn chỉnh ngữ pháp, dài 14-24 chữ (tối đa 120 ký tự).\n"
             f"- Kết thúc tự nhiên bằng '{outro_sig}'.\n"
             "- Chỉ trả về đúng câu đó, KHÔNG ngoặc kép, KHÔNG gạch đầu dòng, KHÔNG bịa chi tiết ngoài bài."
         )
         comment_lines = "\n".join(f"- {c}" for c in raw_comments) if raw_comments else "(chưa có)"
-        user_msg = f"Chủ đề: {topic_hint or 'chung'}\nBài viết: {raw_title[:360]}\nBình luận nổi bật:\n{comment_lines}"
+        user_msg = (
+            f"Chủ đề: {topic_hint or 'chung'}\n"
+            f"BÀI VIẾT CHÍNH (ưu tiên bám sát 100%): {raw_title[:420]}\n"
+            f"Một vài bình luận tham khảo thêm (chỉ để hiểu không khí):\n{comment_lines}"
+        )
         ai_out = ai_generate_short_text(
             system_prompt=ai_prompt,
             user_content=user_msg,
@@ -1724,15 +2071,160 @@ def resolve_outro_text_for_threads(
             temperature=0.4,
         )
         if ai_out:
-            cleaned = re.sub(r'^["\'\-\•\s]+|["\'\s]+$', "", ai_out.splitlines()[0]).strip()
+            joined = re.sub(r"\s+", " ", ai_out).strip()
+            cleaned = re.sub(r'^["\'\-\•\s]+|["\'\s]+$', "", joined).strip()
             has_outfit_in_post = any(kw in combined_lower for kw in _OUTFIT_OUTRO_KEYWORDS)
+            last_word = (cleaned.rstrip(".!?🐾 ").split() or [""])[-1].lower()
+            is_truncated = last_word in {
+                "mà", "và", "nhưng", "của", "để", "khi", "nếu", "vì", "thì", "là", "với", "cho", "r", "như", "từ",
+            } or (len(last_word) == 1 and last_word.isalpha())
+            has_proper_ending = bool(re.search(r"(?:[.!?🐾]|nha|nhé|ạ|không|sao|nào|đâu)\s*$", cleaned, re.IGNORECASE))
             if (
-                20 <= len(cleaned) <= 145
+                32 <= len(cleaned) <= 155
+                and not is_truncated
+                and has_proper_ending
                 and (_LEGACY_OUTFIT_OUTRO_SNIPPET not in cleaned.lower() or has_outfit_in_post)
             ):
                 return cleaned
 
     return _build_smart_outro_fallback(raw_title, raw_comments, topic_hint=topic_hint)
+
+
+def _generate_ad_pitch_with_gemini(
+    product_title: str = "",
+    post_title: str = "",
+    api_key: str = "",
+    model: str = "",
+) -> str:
+    """Generate a natural 2-sentence Vietnamese TikTok Affiliate sales pitch for the final seconds."""
+    prod = (product_title or "").strip()
+    fallback = (
+        f"Hiện tại {prod} đang có ưu đãi giá rất hời trên giỏ hàng góc trái bên dưới. "
+        f"Mấy bà nào đang cần tìm mua thì bấm vào giỏ hàng xem chi tiết và chốt đơn sớm nha!"
+        if prod
+        else "Món này hiện đang có giá rất hời trên giỏ hàng góc trái bên dưới. Mấy bà nào ưng thì bấm vào giỏ hàng tham khảo ngay nha!"
+    )
+    resolved_key = (api_key or "").strip()
+    if not resolved_key:
+        try:
+            from threads.channel_config import load_runtime_config
+            resolved_key = str(load_runtime_config().get("ai_spellcheck_api_key") or "").strip()
+        except Exception:
+            resolved_key = ""
+    if not resolved_key:
+        return fallback
+    try:
+        prompt = (
+            "Viết 1 đoạn văn quảng cáo ngắn gọn (2 câu, 35-55 từ) bằng tiếng Việt tự nhiên để đọc ở 8 giây cuối video TikTok.\n"
+            "- Giới thiệu tổng quan công dụng/điểm nổi bật của sản phẩm và kêu gọi mấy bà bấm giỏ hàng góc trái.\n"
+            "- KHÔNG viết câu hỏi thảo luận, KHÔNG emoji, KHÔNG gạch đầu dòng, KHÔNG ngoặc kép."
+        )
+        user_msg = f"Sản phẩm cần quảng cáo: {prod or '(theo bài viết)'}\nNgữ cảnh bài: {(post_title or '')[:240]}"
+        out = ai_generate_short_text(
+            system_prompt=prompt,
+            user_content=user_msg,
+            provider="gemini",
+            api_key=resolved_key,
+            model=model or None,
+            timeout=12,
+            temperature=0.5,
+        )
+        cleaned = re.sub(r'^["\'\-\•\s]+|["\'\s]+$', "", (out or "").strip())
+        if 25 <= len(cleaned) <= 320:
+            return cleaned
+    except Exception:
+        pass
+    return fallback
+
+
+def create_five_star_review_card(
+    out_path: Path,
+    review_text: str,
+    review_image: str = "",
+    reviewer_name: str = "Khách đã mua",
+    variant: str = "",
+    theme: str = "dark",
+) -> Path:
+    """Create a TikTok Shop / Shopee 5-star buyer review card PNG (photo + 5 stars + review text)."""
+    import io
+    import textwrap
+    import urllib.request
+    from PIL import ImageOps
+
+    is_dark = (theme or "dark").strip().lower() != "light"
+    bg_color = (22, 22, 26, 250) if is_dark else (255, 255, 255, 252)
+    fg_color = (244, 244, 245, 255) if is_dark else (18, 18, 22, 255)
+    muted_color = (161, 161, 170, 255) if is_dark else (105, 112, 122, 255)
+    star_color = (250, 204, 21, 255)
+
+    w = 940
+    pad_x = 40
+    pad_y = 34
+    font_name = _load_vi_font(28, bold=True)
+    font_meta = _load_vi_font(24, bold=False)
+    font_body = _load_vi_font(33, bold=False)
+
+    prod_fit = None
+    src = (review_image or "").strip()
+    if src:
+        try:
+            if src.lower().startswith(("http://", "https://")):
+                req = urllib.request.Request(src, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    im = Image.open(io.BytesIO(resp.read())).convert("RGBA")
+            else:
+                im = Image.open(Path(src).expanduser()).convert("RGBA")
+            prod_fit = ImageOps.contain(im, (w - pad_x * 2, 680))
+        except Exception:
+            prod_fit = None
+
+    clean_text = re.sub(r"\s+", " ", "".join(ch for ch in (review_text or "").strip() if ord(ch) <= 0xFFFF)).strip()
+    wrapped = textwrap.wrap(clean_text, width=42) or [""]
+    line_h = 46
+
+    img_h = (prod_fit.height + 24) if prod_fit else 0
+    meta_h = 42 + (34 if variant else 0) + 16
+    h = pad_y * 2 + img_h + meta_h + len(wrapped) * line_h
+
+    card = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(card)
+    draw.rounded_rectangle([(0, 0), (w - 1, h - 1)], radius=30, fill=bg_color)
+
+    cur_y = pad_y
+    if prod_fit:
+        ix = (w - prod_fit.width) // 2
+        mask = Image.new("L", prod_fit.size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle([(0, 0), (prod_fit.width - 1, prod_fit.height - 1)], radius=22, fill=255)
+        card.paste(prod_fit, (ix, cur_y), mask)
+        cur_y += prod_fit.height + 24
+
+    name_clean = re.sub(r"\s+", " ", reviewer_name or "Khách đã mua").strip()[:28]
+    draw.text((pad_x, cur_y), name_clean, fill=fg_color, font=font_name)
+    nb = draw.textbbox((pad_x, cur_y), name_clean, font=font_name)
+    sx = nb[2] + 16
+    sy = cur_y + 15
+    import math as _math
+    for i in range(5):
+        cx = sx + i * 30
+        pts = []
+        for k in range(10):
+            ang = -_math.pi / 2 + k * _math.pi / 5
+            r = 12 if k % 2 == 0 else 5.2
+            pts.append((cx + r * _math.cos(ang), sy + r * _math.sin(ang)))
+        draw.polygon(pts, fill=star_color)
+    cur_y += 42
+    if variant:
+        draw.text((pad_x, cur_y), f"Mặt hàng: {variant.strip()}", fill=muted_color, font=font_meta)
+        cur_y += 34
+    cur_y += 12
+
+    for line in wrapped:
+        draw.text((pad_x, cur_y), line, fill=fg_color, font=font_body)
+        cur_y += line_h
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    card.save(out_path, "PNG")
+    return out_path
 
 
 def create_subtitle_card_image(
@@ -1789,6 +2281,142 @@ def create_subtitle_card_image(
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path, "PNG")
+    return out_path
+
+
+def _resolve_og_image_from_url(page_url: str) -> str:
+    """Best-effort fetch of product image from a TikTok Shop link (og_info) or standard og:image meta tag."""
+    import urllib.parse
+    import urllib.request
+
+    url = (page_url or "").strip()
+    if not url.lower().startswith(("http://", "https://")):
+        return ""
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            final_url = resp.geturl()
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(final_url).query)
+            og_raw = (qs.get("og_info") or [""])[0]
+            if og_raw:
+                try:
+                    og_obj = json.loads(og_raw)
+                    og_img = str(og_obj.get("image") or "").strip()
+                    if og_img:
+                        return og_img.replace("resize-webp:260:260.webp", "resize-webp:800:800.webp")
+                except Exception:
+                    pass
+            raw_html = resp.read(250_000).decode("utf-8", errors="ignore")
+        m = re.search(
+            r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
+            raw_html,
+            flags=re.IGNORECASE,
+        ) or re.search(
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']',
+            raw_html,
+            flags=re.IGNORECASE,
+        )
+        return m.group(1).strip() if m else ""
+    except Exception:
+        return ""
+
+
+def create_product_showcase_card(
+    out_path: Path,
+    product_image: str,
+    product_title: str = "",
+    theme: str = "light",
+) -> Optional[Path]:
+    """Render a clean end-card displaying the affiliate product photo from a URL or local path."""
+    import io
+    import textwrap
+    import urllib.request
+    from PIL import ImageOps
+
+    src = (product_image or "").strip()
+    if not src:
+        return None
+
+    try:
+        if src.lower().startswith(("http://", "https://")):
+            req = urllib.request.Request(
+                src,
+                headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                raw_bytes = resp.read()
+            prod_im = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+        else:
+            local_p = Path(src).expanduser()
+            if not local_p.is_file():
+                print_substep(f"⚠️ Không tìm thấy ảnh sản phẩm: {src}", style="yellow")
+                return None
+            prod_im = Image.open(local_p).convert("RGBA")
+    except Exception as exc:
+        print_substep(f"⚠️ Không tải được ảnh sản phẩm ({exc})", style="yellow")
+        return None
+
+    is_dark = (theme or "").strip().lower() == "dark"
+    bg_color = (24, 24, 27, 252) if is_dark else (255, 255, 255, 252)
+    fg_color = (244, 244, 245, 255) if is_dark else (18, 18, 22, 255)
+    muted_color = (161, 161, 170, 255) if is_dark else (105, 112, 122, 255)
+    badge_bg = (250, 204, 21, 255)
+    badge_fg = (18, 18, 22, 255)
+
+    w = 940
+    pad_x = 44
+    pad_y = 40
+    badge_h = 46
+    font_badge = _load_vi_font(25, bold=True)
+    font_title = _load_vi_font(34, bold=True)
+    font_sub = _load_vi_font(25, bold=False)
+
+    max_img_w = w - pad_x * 2
+    max_img_h = 740
+    prod_fit = ImageOps.contain(prod_im, (max_img_w, max_img_h))
+
+    clean_title = re.sub(r"\s+", " ", "".join(ch for ch in (product_title or "").strip() if ord(ch) <= 0xFFFF)).strip()
+    wrapped = textwrap.wrap(clean_title, width=36)[:2] if clean_title else []
+    title_h = (len(wrapped) * 44 + 18) if wrapped else 0
+    footer_h = 38
+
+    h = pad_y * 2 + badge_h + 26 + prod_fit.height + 24 + title_h + footer_h
+    card = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(card)
+    draw.rounded_rectangle([(0, 0), (w - 1, h - 1)], radius=32, fill=bg_color)
+
+    badge_label = "SẢN PHẨM TRONG VIDEO"
+    bb = draw.textbbox((0, 0), badge_label, font=font_badge)
+    bw = (bb[2] - bb[0]) + 40
+    bx = (w - bw) // 2
+    draw.rounded_rectangle([(bx, pad_y), (bx + bw, pad_y + badge_h)], radius=20, fill=badge_bg)
+    draw.text((bx + 20, pad_y + 9), badge_label, fill=badge_fg, font=font_badge)
+
+    cur_y = pad_y + badge_h + 26
+    ix = (w - prod_fit.width) // 2
+    mask = Image.new("L", prod_fit.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle([(0, 0), (prod_fit.width - 1, prod_fit.height - 1)], radius=22, fill=255)
+    card.paste(prod_fit, (ix, cur_y), mask)
+    cur_y += prod_fit.height + 24
+
+    for line in wrapped:
+        lb = draw.textbbox((0, 0), line, font=font_title)
+        lw = lb[2] - lb[0]
+        draw.text(((w - lw) // 2, cur_y), line, fill=fg_color, font=font_title)
+        cur_y += 44
+    if wrapped:
+        cur_y += 12
+
+    sub_label = "Tham khảo ngay ở giỏ hàng góc trái bên dưới nhé"
+    sb = draw.textbbox((0, 0), sub_label, font=font_sub)
+    sw = sb[2] - sb[0]
+    draw.text(((w - sw) // 2, cur_y), sub_label, fill=muted_color, font=font_sub)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    card.save(out_path, "PNG")
     return out_path
 
 
@@ -1850,6 +2478,142 @@ def create_outro_card_image(
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path, "PNG")
+    return out_path
+
+
+def _resolve_og_image_from_url(page_url: str) -> str:
+    """Best-effort fetch of product image from a TikTok Shop link (og_info) or standard og:image meta tag."""
+    import urllib.parse
+    import urllib.request
+
+    url = (page_url or "").strip()
+    if not url.lower().startswith(("http://", "https://")):
+        return ""
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            final_url = resp.geturl()
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(final_url).query)
+            og_raw = (qs.get("og_info") or [""])[0]
+            if og_raw:
+                try:
+                    og_obj = json.loads(og_raw)
+                    og_img = str(og_obj.get("image") or "").strip()
+                    if og_img:
+                        return og_img.replace("resize-webp:260:260.webp", "resize-webp:800:800.webp")
+                except Exception:
+                    pass
+            raw_html = resp.read(250_000).decode("utf-8", errors="ignore")
+        m = re.search(
+            r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
+            raw_html,
+            flags=re.IGNORECASE,
+        ) or re.search(
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']',
+            raw_html,
+            flags=re.IGNORECASE,
+        )
+        return m.group(1).strip() if m else ""
+    except Exception:
+        return ""
+
+
+def create_product_showcase_card(
+    out_path: Path,
+    product_image: str,
+    product_title: str = "",
+    theme: str = "light",
+) -> Optional[Path]:
+    """Render a clean end-card displaying the affiliate product photo from a URL or local path."""
+    import io
+    import textwrap
+    import urllib.request
+    from PIL import ImageOps
+
+    src = (product_image or "").strip()
+    if not src:
+        return None
+
+    try:
+        if src.lower().startswith(("http://", "https://")):
+            req = urllib.request.Request(
+                src,
+                headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                raw_bytes = resp.read()
+            prod_im = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+        else:
+            local_p = Path(src).expanduser()
+            if not local_p.is_file():
+                print_substep(f"⚠️ Không tìm thấy ảnh sản phẩm: {src}", style="yellow")
+                return None
+            prod_im = Image.open(local_p).convert("RGBA")
+    except Exception as exc:
+        print_substep(f"⚠️ Không tải được ảnh sản phẩm ({exc})", style="yellow")
+        return None
+
+    is_dark = (theme or "").strip().lower() == "dark"
+    bg_color = (24, 24, 27, 252) if is_dark else (255, 255, 255, 252)
+    fg_color = (244, 244, 245, 255) if is_dark else (18, 18, 22, 255)
+    muted_color = (161, 161, 170, 255) if is_dark else (105, 112, 122, 255)
+    badge_bg = (250, 204, 21, 255)
+    badge_fg = (18, 18, 22, 255)
+
+    w = 940
+    pad_x = 44
+    pad_y = 40
+    badge_h = 46
+    font_badge = _load_vi_font(25, bold=True)
+    font_title = _load_vi_font(34, bold=True)
+    font_sub = _load_vi_font(25, bold=False)
+
+    max_img_w = w - pad_x * 2
+    max_img_h = 740
+    prod_fit = ImageOps.contain(prod_im, (max_img_w, max_img_h))
+
+    clean_title = re.sub(r"\s+", " ", "".join(ch for ch in (product_title or "").strip() if ord(ch) <= 0xFFFF)).strip()
+    wrapped = textwrap.wrap(clean_title, width=36)[:2] if clean_title else []
+    title_h = (len(wrapped) * 44 + 18) if wrapped else 0
+    footer_h = 38
+
+    h = pad_y * 2 + badge_h + 26 + prod_fit.height + 24 + title_h + footer_h
+    card = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(card)
+    draw.rounded_rectangle([(0, 0), (w - 1, h - 1)], radius=32, fill=bg_color)
+
+    badge_label = "SẢN PHẨM TRONG VIDEO"
+    bb = draw.textbbox((0, 0), badge_label, font=font_badge)
+    bw = (bb[2] - bb[0]) + 40
+    bx = (w - bw) // 2
+    draw.rounded_rectangle([(bx, pad_y), (bx + bw, pad_y + badge_h)], radius=20, fill=badge_bg)
+    draw.text((bx + 20, pad_y + 9), badge_label, fill=badge_fg, font=font_badge)
+
+    cur_y = pad_y + badge_h + 26
+    ix = (w - prod_fit.width) // 2
+    mask = Image.new("L", prod_fit.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle([(0, 0), (prod_fit.width - 1, prod_fit.height - 1)], radius=22, fill=255)
+    card.paste(prod_fit, (ix, cur_y), mask)
+    cur_y += prod_fit.height + 24
+
+    for line in wrapped:
+        lb = draw.textbbox((0, 0), line, font=font_title)
+        lw = lb[2] - lb[0]
+        draw.text(((w - lw) // 2, cur_y), line, fill=fg_color, font=font_title)
+        cur_y += 44
+    if wrapped:
+        cur_y += 12
+
+    sub_label = "Tham khảo ngay ở giỏ hàng góc trái bên dưới nhé"
+    sb = draw.textbbox((0, 0), sub_label, font=font_sub)
+    sw = sb[2] - sb[0]
+    draw.text(((w - sw) // 2, cur_y), sub_label, fill=muted_color, font=font_sub)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    card.save(out_path, "PNG")
     return out_path
 
 
@@ -2184,6 +2948,7 @@ def remix_rendered_video(
     layout: str = "overlay",
     change_video: bool = False,
     change_audio: bool = True,
+    youtube_safe: bool = False,
 ) -> Path:
     """Fast-swap music (-c:v copy in ~1s) and/or background video on an already rendered MP4 using cached temp assets."""
     if not video_path.is_file():
@@ -2219,11 +2984,15 @@ def remix_rendered_video(
                 preset=bg_audio_preset,
                 threads_obj=threads_obj,
                 director_prompt=director_prompt,
+                youtube_safe=youtube_safe,
             )
     else:
         existing_bgm = temp_dir / "edited_bgm.wav"
         if existing_bgm.is_file():
             resolved_audio = existing_bgm
+
+    if youtube_safe and resolved_audio and not is_youtube_safe_audio(resolved_audio):
+        resolved_audio = None
 
     # Fast path: ONLY swapping audio -> copy video stream directly (~1s)
     if not change_video:

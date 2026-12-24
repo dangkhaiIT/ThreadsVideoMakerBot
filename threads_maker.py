@@ -24,6 +24,7 @@ from threads.telegram_bot import (
     run_telegram_bot_loop,
 )
 from threads.trend_agent import DEFAULT_TRENDS_FILE, research_threads_trends
+from threads.music_agent import is_youtube_target
 from threads.youtube_uploader import authenticate_youtube_oauth, upload_video_to_youtube
 from utils.console import print_step, print_substep
 from video_creation.threads_video import (
@@ -151,6 +152,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Upload a rendered MP4 video directly to YouTube Studio using stored OAuth2 token.",
     )
     parser.add_argument(
+        "--tt-login",
+        action="store_true",
+        help="Open browser once to sign into TikTok Studio and save session cookies.",
+    )
+    parser.add_argument(
+        "--tt-upload",
+        default=None,
+        help="Upload a rendered MP4 video directly to TikTok Studio.",
+    )
+    parser.add_argument(
         "--login",
         action="store_true",
         help="Open a browser window to log into Threads once and save session cookies.",
@@ -264,6 +275,43 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=float,
         default=0.32,
         help="Silence pause between cards in seconds (default: 0.32).",
+    )
+    parser.add_argument(
+        "--product-image",
+        default="",
+        help="Optional product image URL or path to show as an end-card for Affiliate compliance.",
+    )
+    parser.add_argument(
+        "--product-title",
+        default="",
+        help="Optional short product title on the end-card.",
+    )
+    parser.add_argument(
+        "--product-pitch",
+        default="",
+        help="Optional voiceover ad script read over the product end-card.",
+    )
+    parser.add_argument(
+        "--product-url",
+        default="",
+        help="Optional TikTok Shop / product link (used to resolve og:image if --product-image is omitted).",
+    )
+    parser.add_argument(
+        "--video-goal",
+        choices=["view", "affiliate_ad", "affiliate_reviews"],
+        default="view",
+        help="Video mode: 'view' (engagement), 'affiliate_ad' (product ad end-card), or 'affiliate_reviews' (positive Threads + 5-star reviews + product ad).",
+    )
+    parser.add_argument(
+        "--extra-reviews-json",
+        default="",
+        help="Optional JSON list of 5-star buyer reviews ({author, variant, text, image}) for affiliate_reviews mode.",
+    )
+    parser.add_argument(
+        "--product-duration",
+        type=float,
+        default=3.5,
+        help="Duration in seconds to display the product end-card (default: 3.5).",
     )
     parser.add_argument(
         "--bg-video",
@@ -444,6 +492,13 @@ def _process_single_thread(
         card_theme=str(getattr(args, "card_theme", "light")),
         layout=str(getattr(args, "layout", "overlay")),
         alternate_voices=bool(getattr(args, "alternate_voices", False)),
+        product_image=str(getattr(args, "product_image", "") or ""),
+        product_title=str(getattr(args, "product_title", "") or ""),
+        product_pitch=str(getattr(args, "product_pitch", "") or ""),
+        product_url=str(getattr(args, "product_url", "") or ""),
+        product_duration=float(getattr(args, "product_duration", 3.5) or 3.5),
+        video_goal=str(getattr(args, "video_goal", "view") or "view"),
+        extra_reviews_json=str(getattr(args, "extra_reviews_json", "") or ""),
     )
 
     bg_video_path = resolve_background_video(
@@ -453,12 +508,17 @@ def _process_single_thread(
         topic_hint=getattr(args, "topic", "") or "",
         director_prompt=getattr(args, "director_prompt", "") or "",
     )
+    yt_safe = bool(getattr(args, "yt_upload", None)) or is_youtube_target(
+        str(getattr(args, "story_channel", "") or ""),
+        {"youtube_auto_upload": bool(getattr(args, "youtube_auto_upload", False))},
+    )
     bg_audio_path = resolve_background_audio(
         args.bg_audio,
         preset=args.bg_audio_preset,
         threads_obj=threads_obj,
         topic_hint=getattr(args, "topic", "") or "",
         director_prompt=getattr(args, "director_prompt", "") or "",
+        youtube_safe=yt_safe,
     )
 
     final_path = render_threads_video(
@@ -477,6 +537,7 @@ def _process_single_thread(
         grid_bg=not args.no_grid,
         topic_hint=getattr(args, "topic", "") or "",
         director_prompt=getattr(args, "director_prompt", "") or "",
+        youtube_safe=yt_safe,
     )
     return threads_obj, final_path
 
@@ -518,6 +579,36 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
             cfg=cfg,
         )
         print_step(f"✅ Đã upload {mp4_p.name} lên YouTube: {rec.get('studio_url')} ({rec.get('publish_at') or rec.get('privacy_status')})")
+        return None
+
+    if getattr(args, "tt_login", False):
+        from threads.tiktok_uploader import save_tiktok_login_state
+
+        save_tiktok_login_state(cdp_url=args.cdp or cfg.get("cdp_url") or None)
+        if not args.url and not args.auto and not args.research and not args.telegram_bot and not args.push_telegram and args.auto_channels is None and not getattr(args, "tt_upload", None):
+            return None
+
+    if getattr(args, "tt_upload", None):
+        from threads.publish_tracker import extract_post_id_from_stem
+        from threads.tiktok_uploader import upload_tiktok_video
+
+        mp4_p = Path(args.tt_upload)
+        post_id = extract_post_id_from_stem(mp4_p.stem)
+        data_file = Path("assets/temp") / post_id / "threads_data.json"
+        tdata = json.loads(data_file.read_text(encoding="utf-8")) if data_file.is_file() else {}
+        cmts = [{"text": str(c.get("comment_body") or "")} for c in (tdata.get("comments") or []) if isinstance(c, dict)]
+        kit = build_social_post_kit(title=str(tdata.get("thread_title") or mp4_p.stem), top_comments=cmts)
+        rec = upload_tiktok_video(
+            video_path=mp4_p,
+            caption=kit["tiktok_caption"],
+            tags=kit["hashtags"],
+            privacy_mode=str(cfg.get("tiktok_privacy_mode", "draft") or "draft"),
+            schedule_hhmm=str(cfg.get("tiktok_schedule_time", "20:00") or "20:00"),
+            cdp_url=args.cdp or cfg.get("cdp_url") or None,
+            headless=not args.headed,
+            cfg=cfg,
+        )
+        print_step(f"✅ Đã upload {mp4_p.name} lên TikTok Studio: {rec.get('studio_url')} ({rec.get('privacy_mode')})")
         return None
 
     if getattr(args, "story", None):

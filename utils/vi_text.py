@@ -292,7 +292,7 @@ def normalize_vietnamese_for_tts(text: str) -> str:
 
 
 AI_SPELLCHECK_DEFAULTS: Dict[str, str] = {
-    "gemini": "gemini-2.5-flash-lite",
+    "gemini": "gemini-3.5-flash-lite",
     "groq": "llama-3.3-70b-versatile",
     "openai": "gpt-4o-mini",
     "ollama": "qwen2.5:3b",
@@ -359,7 +359,7 @@ def _call_ai_chat(
     chosen_model = (model or "").strip() or AI_SPELLCHECK_DEFAULTS.get(prov, "")
     if prov == "gemini":
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{chosen_model}:generateContent?key={resolved_key}"
-        gen_cfg: Dict[str, Any] = {"temperature": temperature}
+        gen_cfg: Dict[str, Any] = {"temperature": temperature, "maxOutputTokens": 1024}
         if json_mode:
             gen_cfg["responseMimeType"] = "application/json"
         body = {
@@ -374,7 +374,8 @@ def _call_ai_chat(
         resp = requests.post(url, json=body, timeout=timeout)
         resp.raise_for_status()
         data = resp.json()
-        return str(data["candidates"][0]["content"]["parts"][0]["text"])
+        parts = data["candidates"][0]["content"].get("parts") or []
+        return "".join(str(p.get("text") or "") for p in parts if not p.get("thought")).strip()
 
     if prov in ("groq", "openai"):
         url = (
@@ -444,6 +445,17 @@ def ai_generate_short_text(
         return None
 
 
+_LAST_AI_ERROR: str = ""
+
+
+def consume_last_ai_error() -> str:
+    """Return and clear the most recent AI spellcheck error (e.g. 429 quota/rate limit)."""
+    global _LAST_AI_ERROR
+    err = _LAST_AI_ERROR
+    _LAST_AI_ERROR = ""
+    return err
+
+
 def ai_correct_batch_for_tts(
     texts: List[str],
     provider: str = "none",
@@ -484,6 +496,10 @@ def ai_correct_batch_for_tts(
                 final_list.append(fallback_results[idx])
         return final_list
     except Exception as exc:
+        global _LAST_AI_ERROR
+        err_str = str(exc)
+        if "429" in err_str or "quota" in err_str.lower() or "403" in err_str or "401" in err_str:
+            _LAST_AI_ERROR = err_str[:160]
         print(f"[AI Spellcheck] Bỏ qua AI, dùng bộ quy tắc sẵn có ({exc}).")
         return fallback_results
 

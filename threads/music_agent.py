@@ -20,11 +20,44 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from utils.vi_text import is_vietnamese_text
 
 DEFAULT_BG_AUDIO_DIR = Path("assets/backgrounds/audio")
+
+# Audio tracks/presets known to trigger YouTube Content ID blocks (still allowed on TikTok).
+YOUTUBE_BLOCKED_AUDIO_KEYWORDS: Tuple[str, ...] = (
+    "sad-piano",
+    "sad_piano",
+    "mattia cupelli",
+    "mattia_cupelli",
+    "story-chill",
+    "story_chill",
+    "khamphathreads",
+)
+
+
+def is_youtube_safe_audio(audio_or_preset: Union[str, Path, None]) -> bool:
+    """Return False if the preset/path matches a known YouTube-copyright-blocked track."""
+    if audio_or_preset is None:
+        return True
+    raw = str(audio_or_preset).strip().lower()
+    if not raw:
+        return True
+    return not any(kw in raw for kw in YOUTUBE_BLOCKED_AUDIO_KEYWORDS)
+
+
+def is_youtube_target(channel: str = "", cfg: Optional[Dict[str, Any]] = None) -> bool:
+    """Return True when the rendered video may be uploaded to YouTube (TikTok stays unrestricted)."""
+    ch = (channel or "").strip().lower()
+    if ch == "tiktok":
+        return False
+    if ch == "youtube":
+        return True
+    if isinstance(cfg, dict) and bool(cfg.get("youtube_auto_upload", False)):
+        return True
+    return False
 
 DEEP_TOPIC_WORDS_RE = re.compile(
     r"(?i)(?:\b(?:tâm sự|chữa lành|cô đơn|buồn|khóc|nước mắt|áp lực|mệt mỏi|tủi thân|"
@@ -190,13 +223,15 @@ def analyze_music_brief(
     threads_obj: Optional[Dict[str, Any]] = None,
     topic_hint: str = "",
     music_prompt: str = "",
+    youtube_safe: bool = False,
 ) -> MusicPlan:
     """Choose the best MusicPlan from an explicit user prompt or Threads post content."""
     prompt_clean = (music_prompt or "").strip()
     if prompt_clean:
         for mood_key, pat in _PROMPT_MOOD_RULES:
             if pat.search(prompt_clean):
-                base = MUSIC_PROFILES[mood_key]
+                effective_mood = "lofi_chill" if (youtube_safe and mood_key == "sad_piano") else mood_key
+                base = MUSIC_PROFILES[effective_mood]
                 return MusicPlan(
                     mood=base.mood,
                     label=base.label,
@@ -227,14 +262,15 @@ def analyze_music_brief(
         )
 
     mood_key, detail = classify_threads_mood(threads_obj or {}, topic_hint=topic_hint)
-    if mood_key == "deep":
+    if mood_key == "deep" and not youtube_safe:
         base = MUSIC_PROFILES["sad_piano"]
         return MusicPlan(
             **{**base.__dict__, "reason": f"{detail} -> tự chọn nhạc piano buồn"}
         )
     base = MUSIC_PROFILES["lofi_chill"]
+    reason_suffix = "tránh nhạc bản quyền YouTube -> chọn lofi" if (mood_key == "deep" and youtube_safe) else "tự chọn nhạc lofi chill"
     return MusicPlan(
-        **{**base.__dict__, "reason": f"{detail} -> tự chọn nhạc lofi chill"}
+        **{**base.__dict__, "reason": f"{detail} -> {reason_suffix}"}
     )
 
 
@@ -310,12 +346,15 @@ def research_track_for_plan(
     plan: MusicPlan,
     bg_dir: Path = DEFAULT_BG_AUDIO_DIR,
     allow_download: bool = False,
+    youtube_safe: bool = False,
 ) -> Optional[Path]:
     """Find a local audio file matching plan, or optionally search & download via yt-dlp."""
     bg_dir.mkdir(parents=True, exist_ok=True)
     candidates = [p for p in sorted(bg_dir.iterdir()) if p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".m4a")]
+    if youtube_safe:
+        candidates = [p for p in candidates if is_youtube_safe_audio(p)]
 
-    if plan.mood == "sad_piano":
+    if plan.mood == "sad_piano" and not youtube_safe:
         for p in candidates:
             if "piano" in p.name.lower() or "sad" in p.name.lower():
                 return p
