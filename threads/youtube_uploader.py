@@ -413,42 +413,78 @@ def exchange_youtube_auth_code(
     }
 
 
-def compute_next_schedule_iso(
-    schedule_hhmm: str = "20:00",
+def _parse_schedule_slots(schedule_hhmm: str = "11:00,20:00") -> List[tuple[int, int]]:
+    slots: List[tuple[int, int]] = []
+    for part in str(schedule_hhmm or "11:00,20:00").split(","):
+        p = part.strip()
+        if not p or ":" not in p:
+            continue
+        try:
+            hh_s, mm_s = p.split(":", 1)
+            hh = max(0, min(23, int(hh_s)))
+            mm = max(0, min(59, int(mm_s)))
+            if (hh, mm) not in slots:
+                slots.append((hh, mm))
+        except Exception:
+            continue
+    if not slots:
+        slots = [(11, 0), (20, 0)]
+    return sorted(slots)
+
+
+def compute_next_free_schedule_dt(
+    schedule_hhmm: str = "11:00,20:00",
     uploads_file: Path = DEFAULT_YT_UPLOADS_FILE,
     now: Optional[datetime] = None,
-) -> str:
-    """Compute the next free daily `HH:MM` ISO-8601 timestamp (local tz) not yet scheduled."""
-    try:
-        hh_s, mm_s = (schedule_hhmm or "20:00").strip().split(":", 1)
-        hour, minute = max(0, min(23, int(hh_s))), max(0, min(59, int(mm_s)))
-    except Exception:
-        hour, minute = 20, 0
-
+) -> datetime:
+    """Pick the next free schedule slot (e.g. 11:00, 20:00; +1 day when full) not yet taken."""
+    slots = _parse_schedule_slots(schedule_hhmm)
     local_now = now or datetime.now().astimezone()
     tz = local_now.tzinfo
-    candidate = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if candidate <= local_now + timedelta(minutes=15):
-        candidate += timedelta(days=1)
 
     uploads_data = _load_json(uploads_file)
-    taken_dates: set[str] = set()
+    taken_slots: set[str] = set()
     for rec in (uploads_data.get("items") or {}).values():
         if not isinstance(rec, dict):
             continue
         pub_at = str(rec.get("publish_at") or "").strip()
-        if pub_at:
-            taken_dates.add(pub_at[:10])
+        if len(pub_at) >= 16:
+            # Normalize "YYYY-MM-DDTHH:MM..." or "YYYY-MM-DD HH:MM" -> "YYYY-MM-DD HH:MM"
+            taken_slots.add(f"{pub_at[:10]} {pub_at[11:16]}")
 
-    for _ in range(90):
-        day_str = candidate.strftime("%Y-%m-%d")
-        if day_str not in taken_dates:
+    base_today = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    chosen = None
+    for day_offset in range(90):
+        day_dt = base_today + timedelta(days=day_offset)
+        for hour, minute in slots:
+            candidate = day_dt.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if candidate <= local_now + timedelta(minutes=15):
+                continue
+            slot_key = candidate.strftime("%Y-%m-%d %H:%M")
+            if slot_key not in taken_slots:
+                chosen = candidate
+                break
+        if chosen is not None:
             break
-        candidate += timedelta(days=1)
 
+    if chosen is None:
+        chosen = base_today + timedelta(days=1, hours=slots[0][0], minutes=slots[0][1])
     if tz is None:
-        candidate = candidate.astimezone()
-    return candidate.isoformat(timespec="seconds")
+        chosen = chosen.astimezone()
+    return chosen
+
+
+def compute_next_schedule_iso(
+    schedule_hhmm: str = "11:00,20:00",
+    uploads_file: Path = DEFAULT_YT_UPLOADS_FILE,
+    now: Optional[datetime] = None,
+) -> str:
+    """Compute the next free schedule slot ISO-8601 timestamp (local tz) not yet scheduled."""
+    return compute_next_free_schedule_dt(
+        schedule_hhmm=schedule_hhmm,
+        uploads_file=uploads_file,
+        now=now,
+    ).isoformat(timespec="seconds")
 
 
 def _clean_youtube_tags(raw_tags: Optional[List[str]]) -> List[str]:

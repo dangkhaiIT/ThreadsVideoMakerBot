@@ -283,10 +283,14 @@ def _read_auto_config() -> Dict[str, Any]:
         "telegram_limit": 5,
         "youtube_auto_upload": False,
         "youtube_privacy_mode": "schedule",
-        "youtube_schedule_time": "20:00",
+        "youtube_schedule_time": "11:00,20:00",
         "tiktok_auto_upload": False,
         "tiktok_privacy_mode": "draft",
         "tiktok_schedule_time": "20:00",
+        "fb_page_id": "",
+        "fb_page_access_token": "",
+        "fb_privacy_mode": "schedule",
+        "fb_schedule_time": "11:00,20:00",
     }
     if not AUTO_CONFIG_PATH.exists():
         return defaults
@@ -296,7 +300,11 @@ def _read_auto_config() -> Dict[str, Any]:
     return defaults
 
 
-def _build_post_kit_for_video(video_path: Path, aff_report: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _build_post_kit_for_video(
+    video_path: Path,
+    aff_report: Optional[Dict[str, Any]],
+    is_ad_video: bool = False,
+) -> Optional[Dict[str, Any]]:
     post_id = extract_post_id_from_stem(video_path.stem)
     data_file = ROOT_DIR / "assets" / "temp" / post_id / "threads_data.json"
     if not data_file.is_file():
@@ -315,7 +323,8 @@ def _build_post_kit_for_video(video_path: Path, aff_report: Optional[Dict[str, A
             topic="all",
             author=str(tdata.get("thread_author") or ""),
             top_comments=top_cmts,
-            affiliate_research=aff_report,
+            affiliate_research=aff_report if is_ad_video else None,
+            is_ad_video=bool(is_ad_video),
         )
         return {
             "recommended_channel": kit["recommended_channel"],
@@ -325,6 +334,8 @@ def _build_post_kit_for_video(video_path: Path, aff_report: Optional[Dict[str, A
             "youtube_description": kit["youtube_description"],
             "tiktok_caption": kit["tiktok_caption"],
             "tiktok_hashtags": kit["tiktok_hashtags"],
+            "facebook_caption": kit["facebook_caption"],
+            "facebook_hashtags": kit["facebook_hashtags"],
             "youtube_hashtags": kit["youtube_hashtags"],
             "youtube_tags_csv": kit["youtube_tags_csv"],
             "pinned_comment": kit["pinned_comment"],
@@ -351,7 +362,9 @@ def _list_videos() -> List[Dict[str, Any]]:
     tracked_map = {t["name"]: t for t in list_tracked_videos(results_dir=RESULTS_DIR)}
     videos: List[Dict[str, Any]] = []
     from threads.tiktok_uploader import load_tiktok_uploads_map
+    from threads.facebook_uploader import load_facebook_uploads_map
     tt_map = load_tiktok_uploads_map()
+    fb_map = load_facebook_uploads_map()
     for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True):
         if p.name.startswith(".") or p.stem.startswith("_"):
             continue
@@ -372,9 +385,10 @@ def _list_videos() -> List[Dict[str, Any]]:
                 "has_thumb": thumb_path.is_file(),
                 "thumb_url": f"/thumbs/{urllib.parse.quote(thumb_path.name)}",
                 "affiliate": aff_report,
-                "post_kit": _build_post_kit_for_video(p, aff_report),
+                "post_kit": _build_post_kit_for_video(p, aff_report, is_ad_video=bool(tr.get("is_ad_video", False))),
                 "yt_upload": yt_map.get(post_id) or yt_map.get(p.stem),
                 "tt_upload": tt_map.get(post_id) or tt_map.get(p.stem),
+                "fb_upload": fb_map.get(post_id) or fb_map.get(p.stem),
                 "is_ad_video": bool(tr.get("is_ad_video", False)),
                 "title": tr.get("title") or p.stem,
                 "channel_hint": tr.get("channel_hint") or "youtube",
@@ -843,8 +857,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
               </select>
             </div>
             <div>
-              <label>Giờ hẹn đăng YouTube mỗi ngày (HH:MM)</label>
-              <input id="yt_schedule_time" type="text" value="20:00" placeholder="20:00" />
+              <label>Các khung giờ hẹn đăng YouTube mỗi ngày (cách nhau dấu phẩy)</label>
+              <input id="yt_schedule_time" type="text" value="11:00,20:00" placeholder="11:00,20:00" />
             </div>
           </div>
 
@@ -879,6 +893,37 @@ HTML_PAGE = r"""<!DOCTYPE html>
             </div>
             <div class="actions" style="margin-top:8px;">
               <button id="btnTtConnect" type="button" class="btn btn-primary" onclick="connectTikTokStudio()">📱 Kết nối TikTok (Quét QR)</button>
+            </div>
+          </div>
+
+          <div style="margin-top:14px; padding-top:12px; border-top:1px dashed var(--border);">
+            <div style="font-size:13px; font-weight:600; margin-bottom:6px;">📘 Tự động Upload lên Facebook Reels (Meta Graph API chính thức • Fanpage)</div>
+            <div class="row">
+              <div>
+                <label>Facebook Page ID</label>
+                <input id="fb_page_id" type="text" placeholder="Ví dụ: 123456789012345" />
+              </div>
+              <div>
+                <label>Page Access Token (Meta Graph API)</label>
+                <input id="fb_page_access_token" type="password" placeholder="Dán Page Access Token..." />
+              </div>
+            </div>
+            <div class="row">
+              <div>
+                <label>Chế độ khi đẩy lên Facebook Reels</label>
+                <select id="fb_privacy_mode">
+                  <option value="schedule">📅 Hẹn giờ đăng tự động (khuyên dùng — giống YouTube)</option>
+                  <option value="draft">📝 Lưu Bản nháp (Draft)</option>
+                  <option value="public">🌍 Đăng Công khai ngay</option>
+                </select>
+              </div>
+              <div>
+                <label>Các khung giờ hẹn đăng FB Reels mỗi ngày (cách nhau dấu phẩy)</label>
+                <input id="fb_schedule_time" type="text" value="11:00,20:00" placeholder="11:00,20:00" />
+              </div>
+            </div>
+            <div class="actions" style="margin-top:8px;">
+              <button id="btnFbTest" type="button" class="btn btn-secondary" onclick="testFacebookConnection()">🔌 Kiểm tra kết nối FB Page</button>
             </div>
           </div>
         </div>
@@ -1186,8 +1231,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
         </div>
       </div>
       <div class="chips" style="margin-top:8px;">
-        <button id="vf_viral" type="button" class="chip" onclick="setVideoFilter('viral')">🔥 Video Viral (<span id="cntViral">0</span>)</button>
-        <button id="vf_qc" type="button" class="chip" onclick="setVideoFilter('qc')">📢 Video Quảng cáo (<span id="cntQC">0</span>)</button>
+        <button id="vf_unposted" type="button" class="chip" onclick="setVideoFilter('unposted')">⏳ Chưa đăng (<span id="cntUnposted">0</span>)</button>
+        <button id="vf_qc" type="button" class="chip" onclick="setVideoFilter('qc')">📢 Video Q/C (<span id="cntQC">0</span>)</button>
+        <button id="vf_posted" type="button" class="chip" onclick="setVideoFilter('posted')">✅ Đã đăng (<span id="cntPosted">0</span>)</button>
         <button id="vf_all" type="button" class="chip" onclick="setVideoFilter('all')">📋 Tất cả (<span id="cntAll">0</span>)</button>
       </div>
       <div id="videoList" class="video-list"></div>
@@ -1572,6 +1618,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
       tiktok_auto_upload: Boolean(document.getElementById('tt_auto_upload')?.checked),
       tiktok_privacy_mode: document.getElementById('tt_privacy_mode')?.value || 'draft',
       tiktok_schedule_time: (document.getElementById('tt_schedule_time')?.value || '20:00').trim(),
+      fb_page_id: (document.getElementById('fb_page_id')?.value || '').trim(),
+      fb_page_access_token: (document.getElementById('fb_page_access_token')?.value || '').trim(),
+      fb_privacy_mode: document.getElementById('fb_privacy_mode')?.value || 'schedule',
+      fb_schedule_time: (document.getElementById('fb_schedule_time')?.value || '20:00').trim(),
     };
   }
 
@@ -1636,6 +1686,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
       document.getElementById('tt_auto_upload').checked = Boolean(cfg.tiktok_auto_upload);
       document.getElementById('tt_privacy_mode').value = cfg.tiktok_privacy_mode || 'draft';
       document.getElementById('tt_schedule_time').value = cfg.tiktok_schedule_time || '20:00';
+    }
+    if (document.getElementById('fb_page_id')) {
+      document.getElementById('fb_page_id').value = cfg.fb_page_id || '';
+      document.getElementById('fb_page_access_token').value = cfg.fb_page_access_token || '';
+      document.getElementById('fb_privacy_mode').value = cfg.fb_privacy_mode || 'schedule';
+      document.getElementById('fb_schedule_time').value = cfg.fb_schedule_time || '20:00';
     }
     if (cfg.telegram_topic) document.getElementById('t_topic').value = cfg.telegram_topic;
     if (document.getElementById('v_alternate_voices')) {
@@ -1816,6 +1872,45 @@ HTML_PAGE = r"""<!DOCTYPE html>
     } finally {
       btn.disabled = false;
       btn.textContent = '📱 Kết nối TikTok (Quét QR)';
+    }
+  }
+
+  async function testFacebookConnection() {
+    const btn = document.getElementById('btnFbTest');
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang kiểm tra FB Page...';
+    try {
+      await api('/api/config', 'POST', collectSharedConfig());
+      const res = await api('/api/facebook/test', 'POST', {});
+      if (!res.ok) {
+        alert('❌ ' + (res.error || 'Không kết nối được Facebook Page'));
+        return;
+      }
+      alert(`✅ Kết nối thành công!\nFanpage: ${res.name} (ID: ${res.id})`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  }
+
+  async function uploadVideoFacebook(videoName, btnEl) {
+    const old = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Đang up FB Reels...';
+    try {
+      await api('/api/config', 'POST', collectSharedConfig());
+      const res = await api('/api/videos/facebook-upload', 'POST', { name: videoName });
+      if (!res.ok) {
+        alert('❌ ' + (res.error || 'Upload Facebook Reels thất bại'));
+        return;
+      }
+      const r = res.upload || {};
+      alert('✅ Đã đẩy lên Facebook Reels!\nChế độ: ' + (r.privacy_mode || 'schedule') + (r.note ? ('\n' + r.note) : ''));
+      await loadVideos();
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = old;
     }
   }
 
@@ -2402,9 +2497,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
       </div>`;
   }
 
-  let currentVideoFilter = 'viral';
+  let currentVideoFilter = 'unposted';
   function setVideoFilter(mode) {
-    currentVideoFilter = mode || 'viral';
+    currentVideoFilter = mode || 'unposted';
     loadVideos();
   }
 
@@ -2442,10 +2537,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
     const list = document.getElementById('videoList');
     document.getElementById('vidCount').textContent = allVideos.length;
     document.getElementById('cntAll').textContent = allVideos.length;
-    document.getElementById('cntViral').textContent = allVideos.filter(v => !v.is_ad_video).length;
+    document.getElementById('cntUnposted').textContent = allVideos.filter(v => !v.any_posted).length;
     document.getElementById('cntQC').textContent = allVideos.filter(v => Boolean(v.is_ad_video)).length;
+    document.getElementById('cntPosted').textContent = allVideos.filter(v => v.any_posted).length;
 
-    ['viral', 'qc', 'all'].forEach(k => {
+    ['unposted', 'qc', 'posted', 'all'].forEach(k => {
       const btn = document.getElementById('vf_' + k);
       if (btn) {
         btn.style.borderColor = (k === currentVideoFilter) ? '#60a5fa' : '';
@@ -2455,8 +2551,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
     });
 
     const filtered = allVideos.filter(v => {
-      if (currentVideoFilter === 'viral') return !v.is_ad_video;
+      if (currentVideoFilter === 'unposted') return !v.any_posted;
       if (currentVideoFilter === 'qc') return Boolean(v.is_ad_video);
+      if (currentVideoFilter === 'posted') return v.any_posted;
       return true;
     });
     if (!filtered.length) {
@@ -2469,11 +2566,20 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const qcBadge = v.is_ad_video
         ? '<span style="display:inline-block; padding:1px 7px; border-radius:6px; background:#7c2d12; color:#fdba74; font-size:11px; font-weight:700; margin-right:6px;">📢 Video Quảng cáo</span>'
         : '<span style="display:inline-block; padding:1px 7px; border-radius:6px; background:#1e3a8a; color:#93c5fd; font-size:11px; font-weight:700; margin-right:6px;">🔥 Video Viral</span>';
-      const statusHtml = v.any_posted
-        ? '<span style="color:#4ade80;font-weight:600;">✅ Đã đăng</span>'
-        : '<span style="color:#fbbf24;">⏳ Chưa đăng</span>';
+      const hasYt = Boolean((v.yt_upload && v.yt_upload.studio_url) || v.youtube_posted);
+      const hasTt = Boolean((v.tt_upload && v.tt_upload.studio_url) || v.tiktok_posted);
+      const hasFb = Boolean(v.fb_upload && v.fb_upload.studio_url);
+      const pillDark = 'display:inline-block; padding:1px 6px; border-radius:5px; background:#090d16; border:1px solid #334155; color:#64748b; font-size:10.5px; font-weight:600; margin-left:4px;';
+      const pillYt = hasYt ? 'display:inline-block; padding:1px 6px; border-radius:5px; background:#7f1d1d; border:1px solid #ef4444; color:#fecaca; font-size:10.5px; font-weight:700; margin-left:4px;' : pillDark;
+      const pillTt = hasTt ? 'display:inline-block; padding:1px 6px; border-radius:5px; background:#134e4a; border:1px solid #2dd4bf; color:#ccfbf1; font-size:10.5px; font-weight:700; margin-left:4px;' : pillDark;
+      const pillFb = hasFb ? 'display:inline-block; padding:1px 6px; border-radius:5px; background:#1e3a8a; border:1px solid #3b82f6; color:#dbeafe; font-size:10.5px; font-weight:700; margin-left:4px;' : pillDark;
+      const platPills = `<span style="${pillYt}">YT</span><span style="${pillTt}">TT</span><span style="${pillFb}">FB</span>`;
+      const statusHtml = (v.any_posted || hasYt || hasTt || hasFb)
+        ? `<span style="color:#4ade80;font-weight:600;">✅ Đã đẩy</span> ${platPills}`
+        : `<span style="color:#fbbf24;">⏳ Chưa đăng</span> ${platPills}`;
       const pubBadges = qcBadge + statusHtml;
-      const cardBorder = v.any_posted ? 'border-color:#16a34a;' : '';
+      const cardBorder = (v.any_posted || hasYt || hasTt || hasFb) ? 'border-color:#16a34a;' : '';
+      const btnOffStyle = 'padding:3px 8px; font-size:11px; background:#090d16; border:1px solid #334155; color:#94a3b8;';
       const thumbImg = v.has_thumb
         ? `<img src="${v.thumb_url}?t=${bust}" alt="thumb" style="width:68px; height:120px; object-fit:cover; border-radius:8px; border:1px solid var(--border); flex:0 0 auto;" />`
         : '';
@@ -2489,7 +2595,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
             <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px; ${v.any_posted ? 'border-color:#22c55e;color:#4ade80;' : ''}" onclick="toggleVideoPublished('${escHtml(v.name)}', 'tiktok')">${v.any_posted ? '☑️ Đã đăng' : '✅ Đánh dấu đã đăng'}</button>
             ${v.post_kit ? `<button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="togglePostKitBox('${sid}')">📋 Bộ Copy &amp; BL Ghim</button>` : ''}
-            ${v.tt_upload && v.tt_upload.studio_url ? `<a class="dl" href="${escHtml(v.tt_upload.studio_url)}" target="_blank">${v.tt_upload.privacy_mode === 'draft' ? '📝 Nháp TT' : '✅ Studio TT'}</a> <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="uploadVideoTikTok('${escHtml(v.name)}', this)">🔄 Up lại TT</button>` : `<button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="uploadVideoTikTok('${escHtml(v.name)}', this)">📱 Up TikTok</button>`}
+            ${v.yt_upload && v.yt_upload.studio_url ? `<a class="dl" style="padding:3px 8px; font-size:11px; border-radius:6px; background:#7f1d1d; border:1px solid #ef4444; color:#fecaca; font-weight:600; text-decoration:none;" href="${escHtml(v.yt_upload.studio_url)}" target="_blank">✅ Studio YTB</a>` : `<button type="button" class="btn btn-secondary" style="${btnOffStyle}" onclick="uploadVideoYouTube('${escHtml(v.name)}', this)">▶️ Up YouTube</button>`}
+            ${v.tt_upload && v.tt_upload.studio_url ? `<a class="dl" style="padding:3px 8px; font-size:11px; border-radius:6px; background:#134e4a; border:1px solid #2dd4bf; color:#ccfbf1; font-weight:600; text-decoration:none;" href="${escHtml(v.tt_upload.studio_url)}" target="_blank">${v.tt_upload.privacy_mode === 'draft' ? '📝 Nháp TT' : '✅ Studio TT'}</a> <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="uploadVideoTikTok('${escHtml(v.name)}', this)">🔄 Up lại TT</button>` : `<button type="button" class="btn btn-secondary" style="${btnOffStyle}" onclick="uploadVideoTikTok('${escHtml(v.name)}', this)">📱 Up TikTok</button>`}
+            ${v.fb_upload && v.fb_upload.studio_url ? `<a class="dl" style="padding:3px 8px; font-size:11px; border-radius:6px; background:#1e3a8a; border:1px solid #3b82f6; color:#dbeafe; font-weight:600; text-decoration:none;" href="${escHtml(v.fb_upload.studio_url)}" target="_blank">${v.fb_upload.privacy_mode === 'draft' ? '📘 Nháp FB' : (v.fb_upload.privacy_mode === 'schedule' ? '📅 Hẹn FB' : '✅ FB Reels')}</a> <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="uploadVideoFacebook('${escHtml(v.name)}', this)">🔄 Up lại FB</button>` : `<button type="button" class="btn btn-secondary" style="${btnOffStyle}" onclick="uploadVideoFacebook('${escHtml(v.name)}', this)">📘 Up FB Reels</button>`}
             <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="researchVideoAffiliate('${escHtml(v.name)}', this, false)">🔍 Research SP</button>
             ${v.has_thumb ? `<a class="dl" href="${v.thumb_url}?t=${bust}" download="${escHtml(v.name.replace('.mp4', '_thumb.jpg'))}">🖼️ Tải Thumb</a>` : ''}
             <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="makeThumb('${escHtml(v.name)}', this)">${v.has_thumb ? '🔄 Tạo lại Thumb' : '🖼️ Tạo Thumb'}</button>
@@ -3214,7 +3322,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 from threads.tiktok_uploader import upload_tiktok_video
 
                 cfg_now = _read_auto_config()
-                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4)) or {
+                is_ad = any(bool(t.get("is_ad_video")) for t in list_tracked_videos(results_dir=RESULTS_DIR) if t.get("name") == target_mp4.name)
+                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad) or {
                     "tiktok_caption": f"{target_mp4.stem}",
                     "hashtags": ["threads", "xuhuong"],
                 }
@@ -3225,6 +3334,47 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     privacy_mode=str(cfg_now.get("tiktok_privacy_mode", "draft") or "draft"),
                     schedule_hhmm=str(cfg_now.get("tiktok_schedule_time", "20:00") or "20:00"),
                     headless=True,
+                    cfg=cfg_now,
+                )
+                self._send_json({"ok": True, "upload": rec})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/facebook/test":
+            try:
+                from threads.facebook_uploader import resolve_facebook_credentials, verify_facebook_page_token
+
+                cfg_now = _read_auto_config()
+                pid, tok = resolve_facebook_credentials(cfg_now)
+                info = verify_facebook_page_token(pid, tok)
+                self._send_json({"ok": True, **info})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/videos/facebook-upload":
+            data = self._read_json_body()
+            video_name = Path(str(data.get("name", ""))).name
+            target_mp4 = (RESULTS_DIR / video_name).resolve()
+            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+                self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
+                return
+            try:
+                from threads.facebook_uploader import upload_facebook_reel
+
+                cfg_now = _read_auto_config()
+                is_ad = any(bool(t.get("is_ad_video")) for t in list_tracked_videos(results_dir=RESULTS_DIR) if t.get("name") == target_mp4.name)
+                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad) or {
+                    "facebook_caption": f"{target_mp4.stem}",
+                    "facebook_hashtags": ["reelsfb", "tiemnhameo", "tamsu"],
+                }
+                rec = upload_facebook_reel(
+                    video_path=target_mp4,
+                    caption=kit.get("facebook_caption") or kit.get("tiktok_caption") or f"{target_mp4.stem}",
+                    tags=kit.get("facebook_hashtags") or ["#reelsfb", "#tiemnhameo"],
+                    privacy_mode=str(cfg_now.get("fb_privacy_mode", "schedule") or "schedule"),
+                    schedule_hhmm=str(cfg_now.get("fb_schedule_time", "20:00") or "20:00"),
                     cfg=cfg_now,
                 )
                 self._send_json({"ok": True, "upload": rec})
@@ -3249,7 +3399,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 return
             try:
                 cfg_now = _read_auto_config()
-                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4)) or {
+                is_ad = any(bool(t.get("is_ad_video")) for t in list_tracked_videos(results_dir=RESULTS_DIR) if t.get("name") == target_mp4.name)
+                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad) or {
                     "youtube_title": f"{target_mp4.stem} #shorts",
                     "youtube_description": "Video chia sẻ trên Threads #shorts",
                     "hashtags": ["shorts", "threads"],
@@ -3261,6 +3412,47 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     tags=kit.get("hashtags"),
                     privacy_mode=str(cfg_now.get("youtube_privacy_mode", "schedule") or "schedule"),
                     schedule_hhmm=str(cfg_now.get("youtube_schedule_time", "20:00") or "20:00"),
+                    cfg=cfg_now,
+                )
+                self._send_json({"ok": True, "upload": rec})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/facebook/test":
+            try:
+                from threads.facebook_uploader import resolve_facebook_credentials, verify_facebook_page_token
+
+                cfg_now = _read_auto_config()
+                pid, tok = resolve_facebook_credentials(cfg_now)
+                info = verify_facebook_page_token(pid, tok)
+                self._send_json({"ok": True, **info})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/videos/facebook-upload":
+            data = self._read_json_body()
+            video_name = Path(str(data.get("name", ""))).name
+            target_mp4 = (RESULTS_DIR / video_name).resolve()
+            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+                self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
+                return
+            try:
+                from threads.facebook_uploader import upload_facebook_reel
+
+                cfg_now = _read_auto_config()
+                is_ad = any(bool(t.get("is_ad_video")) for t in list_tracked_videos(results_dir=RESULTS_DIR) if t.get("name") == target_mp4.name)
+                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad) or {
+                    "facebook_caption": f"{target_mp4.stem}",
+                    "facebook_hashtags": ["reelsfb", "tiemnhameo", "tamsu"],
+                }
+                rec = upload_facebook_reel(
+                    video_path=target_mp4,
+                    caption=kit.get("facebook_caption") or kit.get("tiktok_caption") or f"{target_mp4.stem}",
+                    tags=kit.get("facebook_hashtags") or ["#reelsfb", "#tiemnhameo"],
+                    privacy_mode=str(cfg_now.get("fb_privacy_mode", "schedule") or "schedule"),
+                    schedule_hhmm=str(cfg_now.get("fb_schedule_time", "20:00") or "20:00"),
                     cfg=cfg_now,
                 )
                 self._send_json({"ok": True, "upload": rec})

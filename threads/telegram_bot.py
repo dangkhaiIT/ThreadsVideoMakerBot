@@ -346,21 +346,23 @@ def infer_post_topic(
     top_comments: Optional[List[Dict[str, Any]]] = None,
     affiliate_research: Optional[Dict[str, Any]] = None,
     fallback_topic: str = "all",
+    allow_affiliate: bool = False,
 ) -> str:
     """Infer specific Vietnamese niche topic when caller passed 'all' or empty."""
     if fallback_topic and fallback_topic != "all" and fallback_topic in TREND_TOPICS:
-        return fallback_topic
+        if fallback_topic != "affiliate" or allow_affiliate:
+            return fallback_topic
     title_l = (title or "").lower()
     combined = f"{title_l} {' '.join((c.get('text') or '') for c in (top_comments or []))}".lower()
-    if (isinstance(affiliate_research, dict) and affiliate_research.get("primary_keyword")) or _SHOP_INTENT_RE.search(title_l):
+    if allow_affiliate and ((isinstance(affiliate_research, dict) and affiliate_research.get("primary_keyword")) or _SHOP_INTENT_RE.search(title_l)):
         return "affiliate"
     if any(w in title_l for w in ("chi tiêu", "tiết kiệm", "tài chính", "thuê trọ", "mua nhà", "15tr", "ko tiết")):
         return "tai_chinh"
     if any(w in title_l for w in ("sa thải", "layoff", "thất nghiệp", "chuyển nghề", "đầu bếp", "nghỉ việc", "đi làm", "sếp", "đồng nghiệp", "công ty")):
         return "cong_so"
-    if any(w in title_l for w in ("ở chung", "first date", "chia tay", "crush", "người yêu", "hẹn hò", "red flag")):
+    if any(w in title_l for w in ("ở chung", "first date", "chia tay", "crush", "người yêu", "hẹn hò", "red flag", "bồ ", "bạn trai", "bạn gái", "vợ ", "chồng ")):
         return "tinh_yeu"
-    if any(w in title_l for w in ("áp lực", "mệt mỏi", "toxic", "overthinking", "ovtk", "khóc", "cô đơn", "tâm sự")):
+    if any(w in title_l for w in ("áp lực", "mệt mỏi", "toxic", "overthinking", "ovtk", "khóc", "cô đơn", "tâm sự", "bệnh viện", "sức khỏe", "gia đình")):
         return "tam_su"
     if any(w in combined for w in ("chi tiêu", "tiết kiệm", "thuê trọ")):
         return "tai_chinh"
@@ -452,8 +454,9 @@ def build_social_post_kit(
     top_comments: Optional[List[Dict[str, Any]]] = None,
     affiliate_research: Optional[Dict[str, Any]] = None,
     explicit_channel: str = "",
+    is_ad_video: bool = False,
 ) -> Dict[str, Any]:
-    """Build channel routing, TikTok caption, YouTube Shorts title/description, niche hashtags, and pinned comment."""
+    """Build channel routing, TikTok/FB captions, YouTube Shorts title/description, niche hashtags, and pinned comment."""
     clean_title = re.sub(r"\s+", " ", (title or "").strip())
     title_lower = clean_title.lower()
     combined = f"{title_lower} {' '.join((c.get('text') or '') for c in (top_comments or []))}".lower()
@@ -461,8 +464,8 @@ def build_social_post_kit(
 
     aff = (
         affiliate_research
-        if isinstance(affiliate_research, dict)
-        else research_affiliate_products(clean_title, top_comments or [])
+        if is_ad_video and isinstance(affiliate_research, dict)
+        else (research_affiliate_products(clean_title, top_comments or []) if is_ad_video else None)
     )
     if isinstance(aff, dict) and not aff.get("has_product") and topic != "affiliate":
         aff = None
@@ -472,6 +475,7 @@ def build_social_post_kit(
         top_comments=top_comments,
         affiliate_research=aff,
         fallback_topic=topic,
+        allow_affiliate=bool(is_ad_video),
     )
 
     channel, channel_label, channel_reason = infer_recommended_channel(
@@ -507,6 +511,27 @@ def build_social_post_kit(
     tt_lines.append("")
     tt_lines.append(" ".join(tt_tags))
 
+    fb_tags: List[str] = [
+        t for t in tt_tags
+        if not t.lower().startswith("#tiktok") and t.lower() not in ("#fyp",)
+    ]
+    for fb_default in ("#reelsfb", "#tiemnhameo"):
+        if fb_default not in [x.lower() for x in fb_tags] and len(fb_tags) < 5:
+            fb_tags.append(fb_default)
+    fb_cta = (
+        "🛒 Link sản phẩm mình để dưới bình luận ghim nha 👇✨"
+        if effective_topic == "affiliate"
+        else tt_cta
+    )
+    fb_lines = [
+        f"🛍️ {short_hook}" if effective_topic == "affiliate" and short_hook else (f"🎙️ {short_hook}" if short_hook else "🎙️ Tâm sự trên Threads"),
+    ]
+    if author and effective_topic != "affiliate":
+        fb_lines.append("Nguồn: Tổng hợp tâm sự trên Threads")
+    fb_lines.append(fb_cta)
+    fb_lines.append("")
+    fb_lines.append(" ".join(fb_tags))
+
     yt_title = _build_youtube_shorts_title(clean_title, topic=effective_topic, yt_tags=yt_tags)
     yt_hook = _trim_at_word_boundary(clean_title, 180) or "Câu chuyện thực tế được chia sẻ trên Threads."
     yt_description = (
@@ -528,6 +553,8 @@ def build_social_post_kit(
         "recommended_reason": channel_reason,
         "tiktok_caption": "\n".join(tt_lines),
         "tiktok_hashtags": " ".join(tt_tags),
+        "facebook_caption": "\n".join(fb_lines),
+        "facebook_hashtags": fb_tags,
         "youtube_title": yt_title,
         "youtube_description": yt_description,
         "youtube_hashtags": " ".join(yt_tags),
@@ -1971,6 +1998,8 @@ def _deliver_rendered_video_to_telegram(
         up_row.append({"text": "📤 Đẩy lên YouTube Studio", "callback_data": f"ytup:{pid_key}"})
     if len(f"ttup:{pid_key}") <= 64:
         up_row.append({"text": "📱 Đẩy lên TikTok Studio", "callback_data": f"ttup:{pid_key}"})
+    if len(f"fbup:{pid_key}") <= 64:
+        up_row.append({"text": "📘 Đẩy lên FB Reels", "callback_data": f"fbup:{pid_key}"})
     if up_row:
         kb_rows.append(up_row)
     if len(f"pub:youtube:{pid_key}") <= 64:
@@ -2766,6 +2795,48 @@ def _run_telegram_poll_loop(
                             )
                         except Exception:
                             pass
+                    continue
+
+                if cb_data.startswith("fbup:"):
+                    stem_or_id = cb_data.split(":", 1)[1].strip()
+                    mp4_path = find_video_by_id_or_stem(stem_or_id)
+                    if not mp4_path or not mp4_path.is_file():
+                        client.answer_callback_query(cb_id, "Không tìm thấy file video để upload.", show_alert=True)
+                        continue
+                    from threads.facebook_uploader import has_facebook_auth, upload_facebook_reel
+
+                    if not has_facebook_auth(cfg):
+                        client.answer_callback_query(
+                            cb_id,
+                            "Chưa cấu hình Facebook Page ID / Token! Vào Web GUI → Facebook Reels để nhập trước nhé.",
+                            show_alert=True,
+                        )
+                        continue
+                    client.answer_callback_query(cb_id, f"⏳ Đang đẩy {mp4_path.name} lên Facebook Reels...")
+                    post_id = extract_post_id_from_stem(mp4_path.stem)
+                    tdata = _load_json_dict(Path("assets/temp") / post_id / "threads_data.json")
+                    title_raw = str(tdata.get("thread_title") or mp4_path.stem)
+                    cmts_raw = [{"text": str(c.get("comment_body") or "")} for c in (tdata.get("comments") or []) if isinstance(c, dict)]
+                    kit = build_social_post_kit(title=title_raw, top_comments=cmts_raw, explicit_channel="tiktok")
+                    try:
+                        fb_res = upload_facebook_reel(
+                            video_path=mp4_path,
+                            caption=kit.get("facebook_caption") or kit["tiktok_caption"],
+                            tags=kit.get("facebook_hashtags") or ["#reelsfb", "#tiemnhameo"],
+                            privacy_mode=str(cfg.get("fb_privacy_mode", "schedule") or "schedule"),
+                            schedule_hhmm=str(cfg.get("fb_schedule_time", "20:00") or "20:00"),
+                            cfg=cfg,
+                        )
+                        msg_lines = [
+                            f"✅ <b>Đã đẩy {html.escape(mp4_path.name)} lên Facebook Reels!</b>",
+                            f"• Chế độ: <code>{html.escape(str(fb_res.get('privacy_mode') or 'schedule'))}</code>",
+                            f"• <a href=\"{html.escape(str(fb_res.get('studio_url') or 'https://business.facebook.com'))}\">Mở Facebook Reels</a>",
+                        ]
+                        if fb_res.get("note"):
+                            msg_lines.append(f"<i>{html.escape(str(fb_res['note']))}</i>")
+                        client.send_message(cb_chat_id, "\n".join(msg_lines))
+                    except Exception as exc:
+                        client.send_message(cb_chat_id, f"❌ Upload Facebook Reels lỗi: {html.escape(str(exc))}")
                     continue
 
                 if cb_data.startswith("ttup:"):

@@ -162,6 +162,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Upload a rendered MP4 video directly to TikTok Studio.",
     )
     parser.add_argument(
+        "--fb-upload",
+        default=None,
+        help="Upload a rendered MP4 video directly to Facebook Page Reels via Meta Graph API.",
+    )
+    parser.add_argument(
         "--login",
         action="store_true",
         help="Open a browser window to log into Threads once and save session cookies.",
@@ -609,6 +614,27 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
             cfg=cfg,
         )
         print_step(f"✅ Đã upload {mp4_p.name} lên TikTok Studio: {rec.get('studio_url')} ({rec.get('privacy_mode')})")
+        return None
+
+    if getattr(args, "fb_upload", None):
+        from threads.publish_tracker import extract_post_id_from_stem
+        from threads.facebook_uploader import upload_facebook_reel
+
+        mp4_p = Path(args.fb_upload)
+        post_id = extract_post_id_from_stem(mp4_p.stem)
+        data_file = Path("assets/temp") / post_id / "threads_data.json"
+        tdata = json.loads(data_file.read_text(encoding="utf-8")) if data_file.is_file() else {}
+        cmts = [{"text": str(c.get("comment_body") or "")} for c in (tdata.get("comments") or []) if isinstance(c, dict)]
+        kit = build_social_post_kit(title=str(tdata.get("thread_title") or mp4_p.stem), top_comments=cmts)
+        rec = upload_facebook_reel(
+            video_path=mp4_p,
+            caption=kit.get("facebook_caption") or kit["tiktok_caption"],
+            tags=kit.get("facebook_hashtags") or ["#reelsfb", "#tiemnhameo"],
+            privacy_mode=str(cfg.get("fb_privacy_mode", "schedule") or "schedule"),
+            schedule_hhmm=str(cfg.get("fb_schedule_time", "20:00") or "20:00"),
+            cfg=cfg,
+        )
+        print_step(f"✅ Đã upload {mp4_p.name} lên Facebook Reels: {rec.get('studio_url')} ({rec.get('privacy_mode')})")
         return None
 
     if getattr(args, "story", None):
