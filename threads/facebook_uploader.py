@@ -83,6 +83,67 @@ def verify_facebook_page_token(page_id: str, access_token: str) -> Dict[str, Any
     return {"id": str(data.get("id") or pid), "name": str(data.get("name") or pid)}
 
 
+def exchange_to_permanent_page_token(
+    app_id: str,
+    app_secret: str,
+    short_token: str,
+    page_id: str = "",
+) -> Dict[str, str]:
+    """Exchange a short-lived User/Page token + App Secret into a never-expiring Page Access Token."""
+    aid = str(app_id or "").strip()
+    sec = str(app_secret or "").strip()
+    tok = str(short_token or "").strip()
+    if not aid or not sec or not tok:
+        raise RuntimeError("Cần nhập đủ Meta App ID, App Secret và Token mới lấy từ Graph API Explorer.")
+
+    # Step 1: Exchange short-lived token -> 60-day long-lived user token
+    ex_resp = requests.get(
+        f"{_graph_base()}/oauth/access_token",
+        params={
+            "grant_type": "fb_exchange_token",
+            "client_id": aid,
+            "client_secret": sec,
+            "fb_exchange_token": tok,
+        },
+        timeout=20,
+    )
+    ex_data = ex_resp.json() if ex_resp.content else {}
+    if not ex_resp.ok or "error" in ex_data or not ex_data.get("access_token"):
+        err = ex_data.get("error", {}) if isinstance(ex_data, dict) else {}
+        raise RuntimeError(f"Đổi Long-Lived Token thất bại: {err.get('message') or ex_resp.text}")
+    long_user_token = str(ex_data["access_token"])
+
+    # Step 2: Fetch Page access_token using the long-lived user token -> Meta returns a never-expiring Page token
+    acc_resp = requests.get(
+        f"{_graph_base()}/me/accounts",
+        params={"fields": "id,name,access_token", "access_token": long_user_token},
+        timeout=20,
+    )
+    acc_data = acc_resp.json() if acc_resp.content else {}
+    pages = acc_data.get("data") if isinstance(acc_data, dict) else None
+    if not acc_resp.ok or not isinstance(pages, list) or not pages:
+        # Fallback if the input token was already a Page token
+        info = verify_facebook_page_token(page_id or "me", long_user_token)
+        return {"page_id": info["id"], "page_name": info["name"], "access_token": long_user_token}
+
+    chosen = None
+    target_pid = str(page_id or "").strip()
+    for p in pages:
+        if target_pid and str(p.get("id") or "") == target_pid:
+            chosen = p
+            break
+    if chosen is None:
+        chosen = pages[0]
+    perm_tok = str(chosen.get("access_token") or "").strip()
+    if not perm_tok:
+        raise RuntimeError("Meta không trả về Page Access Token. Hãy chắc chắn bạn đã lấy User Access Token có quyền pages_show_list & pages_manage_posts.")
+    return {
+        "page_id": str(chosen.get("id") or target_pid),
+        "page_name": str(chosen.get("name") or ""),
+        "access_token": perm_tok,
+    }
+
+
 def _compute_next_fb_schedule_ts(
     schedule_hhmm: str = "11:00,20:00",
     uploads_file: Path = DEFAULT_FB_UPLOADS_FILE,
@@ -145,7 +206,12 @@ def upload_facebook_reel(
     start_data = start_resp.json() if start_resp.content else {}
     if not start_resp.ok or "error" in start_data or not start_data.get("video_id") or not start_data.get("upload_url"):
         err = start_data.get("error", {}) if isinstance(start_data, dict) else {}
-        raise RuntimeError(f"FB Reels START lỗi: {err.get('message') or start_resp.text}")
+        msg = str(err.get("message") or start_resp.text)
+        if "expired" in msg.lower():
+            raise RuntimeError(
+                f"Token Facebook đã hết hạn ({msg}). Hãy lấy lại Token mới trên Graph API Explorer rồi bấm '♾️ Đổi sang Token Vĩnh Viễn' trên Web UI để không bị hết hạn nữa!"
+            )
+        raise RuntimeError(f"FB Reels START lỗi: {msg}")
 
     fb_video_id = str(start_data["video_id"])
     upload_url = str(start_data["upload_url"])

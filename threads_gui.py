@@ -289,6 +289,8 @@ def _read_auto_config() -> Dict[str, Any]:
         "tiktok_schedule_time": "20:00",
         "fb_page_id": "",
         "fb_page_access_token": "",
+        "fb_app_id": "1084619297370640",
+        "fb_app_secret": "",
         "fb_privacy_mode": "schedule",
         "fb_schedule_time": "11:00,20:00",
     }
@@ -901,11 +903,21 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <div class="row">
               <div>
                 <label>Facebook Page ID</label>
-                <input id="fb_page_id" type="text" placeholder="Ví dụ: 123456789012345" />
+                <input id="fb_page_id" type="text" placeholder="Ví dụ: 1501306853071558" />
               </div>
               <div>
                 <label>Page Access Token (Meta Graph API)</label>
-                <input id="fb_page_access_token" type="password" placeholder="Dán Page Access Token..." />
+                <input id="fb_page_access_token" type="password" placeholder="Dán Token từ Graph API Explorer..." />
+              </div>
+            </div>
+            <div class="row">
+              <div>
+                <label>Meta App ID (để đổi Token vĩnh viễn)</label>
+                <input id="fb_app_id" type="text" placeholder="1084619297370640" />
+              </div>
+              <div>
+                <label>Meta App Secret (Cài đặt ứng dụng → Thông tin cơ bản)</label>
+                <input id="fb_app_secret" type="password" placeholder="Dán App Secret để đổi Token không hết hạn..." />
               </div>
             </div>
             <div class="row">
@@ -924,6 +936,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
             </div>
             <div class="actions" style="margin-top:8px;">
               <button id="btnFbTest" type="button" class="btn btn-secondary" onclick="testFacebookConnection()">🔌 Kiểm tra kết nối FB Page</button>
+              <button id="btnFbPerm" type="button" class="btn btn-primary" onclick="exchangeFacebookPermanentToken()">♾️ Đổi sang Token Vĩnh Viễn</button>
             </div>
           </div>
         </div>
@@ -1620,6 +1633,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
       tiktok_schedule_time: (document.getElementById('tt_schedule_time')?.value || '20:00').trim(),
       fb_page_id: (document.getElementById('fb_page_id')?.value || '').trim(),
       fb_page_access_token: (document.getElementById('fb_page_access_token')?.value || '').trim(),
+      fb_app_id: (document.getElementById('fb_app_id')?.value || '').trim(),
+      fb_app_secret: (document.getElementById('fb_app_secret')?.value || '').trim(),
       fb_privacy_mode: document.getElementById('fb_privacy_mode')?.value || 'schedule',
       fb_schedule_time: (document.getElementById('fb_schedule_time')?.value || '20:00').trim(),
     };
@@ -1690,8 +1705,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
     if (document.getElementById('fb_page_id')) {
       document.getElementById('fb_page_id').value = cfg.fb_page_id || '';
       document.getElementById('fb_page_access_token').value = cfg.fb_page_access_token || '';
+      if (document.getElementById('fb_app_id')) document.getElementById('fb_app_id').value = cfg.fb_app_id || '1084619297370640';
+      if (document.getElementById('fb_app_secret')) document.getElementById('fb_app_secret').value = cfg.fb_app_secret || '';
       document.getElementById('fb_privacy_mode').value = cfg.fb_privacy_mode || 'schedule';
-      document.getElementById('fb_schedule_time').value = cfg.fb_schedule_time || '20:00';
+      document.getElementById('fb_schedule_time').value = cfg.fb_schedule_time || '11:00,20:00';
     }
     if (cfg.telegram_topic) document.getElementById('t_topic').value = cfg.telegram_topic;
     if (document.getElementById('v_alternate_voices')) {
@@ -1888,6 +1905,27 @@ HTML_PAGE = r"""<!DOCTYPE html>
         return;
       }
       alert(`✅ Kết nối thành công!\nFanpage: ${res.name} (ID: ${res.id})`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  }
+
+  async function exchangeFacebookPermanentToken() {
+    const btn = document.getElementById('btnFbPerm');
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang đổi sang Token Vĩnh Viễn...';
+    try {
+      await api('/api/config', 'POST', collectSharedConfig());
+      const res = await api('/api/facebook/exchange-token', 'POST', {});
+      if (!res.ok) {
+        alert('❌ ' + (res.error || 'Không đổi được token'));
+        return;
+      }
+      if (res.page_id) document.getElementById('fb_page_id').value = res.page_id;
+      if (res.access_token) document.getElementById('fb_page_access_token').value = res.access_token;
+      alert(`✅ Đã đổi & lưu Page Token VĨNH VIỄN thành công!\nFanpage: ${res.page_name} (ID: ${res.page_id})\nTừ giờ không bị hết hạn nữa nhé!`);
     } finally {
       btn.disabled = false;
       btn.textContent = old;
@@ -3353,6 +3391,25 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
 
+        if parsed.path == "/api/facebook/exchange-token":
+            try:
+                from threads.facebook_uploader import exchange_to_permanent_page_token
+
+                cfg_now = _read_auto_config()
+                res = exchange_to_permanent_page_token(
+                    app_id=str(cfg_now.get("fb_app_id") or ""),
+                    app_secret=str(cfg_now.get("fb_app_secret") or ""),
+                    short_token=str(cfg_now.get("fb_page_access_token") or ""),
+                    page_id=str(cfg_now.get("fb_page_id") or ""),
+                )
+                cfg_now["fb_page_id"] = res["page_id"]
+                cfg_now["fb_page_access_token"] = res["access_token"]
+                _write_auto_config(cfg_now)
+                self._send_json({"ok": True, **res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
         if parsed.path == "/api/videos/facebook-upload":
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
@@ -3427,6 +3484,25 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 pid, tok = resolve_facebook_credentials(cfg_now)
                 info = verify_facebook_page_token(pid, tok)
                 self._send_json({"ok": True, **info})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/facebook/exchange-token":
+            try:
+                from threads.facebook_uploader import exchange_to_permanent_page_token
+
+                cfg_now = _read_auto_config()
+                res = exchange_to_permanent_page_token(
+                    app_id=str(cfg_now.get("fb_app_id") or ""),
+                    app_secret=str(cfg_now.get("fb_app_secret") or ""),
+                    short_token=str(cfg_now.get("fb_page_access_token") or ""),
+                    page_id=str(cfg_now.get("fb_page_id") or ""),
+                )
+                cfg_now["fb_page_id"] = res["page_id"]
+                cfg_now["fb_page_access_token"] = res["access_token"]
+                _write_auto_config(cfg_now)
+                self._send_json({"ok": True, **res})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
