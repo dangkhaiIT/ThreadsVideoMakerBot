@@ -89,7 +89,7 @@ def main() -> None:
         t.start()
         time.sleep(0.35)
 
-    app_url = f"http://127.0.0.1:{port}/?hw_id={urllib.parse.quote(hw_id)}"
+    app_url = f"http://127.0.0.1:{port}/app?hw_id={urllib.parse.quote(hw_id)}"
 
     try:
         import webview  # type: ignore
