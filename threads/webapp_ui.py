@@ -306,7 +306,28 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       height: 54px; background: var(--panel); border-top: 1px solid var(--border);
       display: flex; align-items: center; justify-content: space-between; padding: 0 18px; flex-shrink: 0; gap: 12px;
     }
-    .bottom-status { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bottom-status { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+    .prog-wrap {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      min-width: 210px;
+    }
+    .prog-wrap.active { display: flex; }
+    .prog-track {
+      width: 110px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--border);
+      overflow: hidden;
+    }
+    .prog-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #2563eb, #16a34a);
+      transition: width 0.35s ease;
+    }
+    .prog-txt { font-size: 12px; font-weight: 700; color: var(--text); white-space: nowrap; }
     .bottom-actions { display: flex; gap: 8px; align-items: center; }
 
     /* Shared Page Containers */
@@ -593,8 +614,18 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               <label>Link hoặc Nội dung câu chuyện</label>
               <textarea id="storyInputBox" rows="7" placeholder="Dán link bài viết Reddit / Facebook hoặc gõ/dán nguyên nội dung câu chuyện..."></textarea>
             </div>
-            <button class="btn btn-primary" onclick="runStoryVideo()">▶ Tạo Video Kể Chuyện</button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button class="btn btn-primary" onclick="runStoryVideo()">▶ Tạo Video Kể Chuyện</button>
+              <select id="redditPresetSelect" style="width:auto;">
+                <option value="confession">Reddit: Tâm sự (r/confession)</option>
+                <option value="relationship">Reddit: Tình cảm</option>
+                <option value="aita">Reddit: Đúng hay Sai (AITA)</option>
+                <option value="work">Reddit: Công sở</option>
+              </select>
+              <button class="btn" id="scanRedditBtn" onclick="scanRedditHot()">🔍 Quét bài hot Reddit</button>
+            </div>
           </div>
+          <div id="redditListBox" style="display:flex;flex-direction:column;gap:10px;"></div>
         </div>
       </section>
 
@@ -608,7 +639,9 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               <button class="btn" onclick="setVideoFilter('unpub')">Chưa đăng</button>
               <button class="btn" onclick="setVideoFilter('pub')">Đã đăng</button>
             </div>
-            <div style="display:flex;gap:8px;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-accent" onclick="syncYtToFb()">🔄 Đồng bộ YT → FB</button>
+              <button class="btn" onclick="reportTelegram()">📨 Báo cáo Telegram</button>
               <button class="btn" onclick="loadVideosList()">↻ Làm mới</button>
               <button class="btn" onclick="openResultsFolder()">📂 Mở thư mục</button>
             </div>
@@ -862,6 +895,10 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       <!-- Bottom status bar -->
       <footer class="bottom-bar">
         <div id="bottomStatus" class="bottom-status">Sẵn sàng. Dán link Threads và bấm Lấy bài, hoặc qua tab Săn Trend.</div>
+        <div id="bottomProgWrap" class="prog-wrap">
+          <div class="prog-track"><div id="bottomProgFill" class="prog-fill"></div></div>
+          <span id="bottomProgTxt" class="prog-txt">0% · 00:00</span>
+        </div>
         <div class="bottom-actions">
           <button class="btn" onclick="openResultsFolder()">Mở thư mục</button>
           <button class="btn" id="watchVideoBtn" disabled onclick="playLastRenderedVideo()">Xem video</button>
@@ -1317,36 +1354,77 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       }
     }
 
-    function pollRenderUntilDone() {
+    let _jobStartMs = 0;
+
+    function estimateJobProgress(logs, mode) {
+      const txt = (logs || []).join('\n');
+      if (mode === 'research') {
+        if (txt.includes('Done') || txt.includes('Đã lưu') || txt.includes('lọc')) return { pct: 90, label: 'Đang chấm điểm & lọc bài...', est: '~45s' };
+        if (txt.includes('Scrolling') || txt.includes('Quét') || txt.includes('Đang')) return { pct: 55, label: 'Đang quét bài viết trên Threads...', est: '~45s' };
+        return { pct: 20, label: 'Đang mở trình duyệt quét Trend...', est: '~45s' };
+      }
+      if (txt.includes('Done! Video saved')) return { pct: 100, label: 'Hoàn tất!', est: '' };
+      if (txt.includes('Music Agent') || txt.includes('Rendering final')) return { pct: 82, label: 'Đang ghép video & edit nhạc...', est: '~1:30' };
+      if (txt.includes('Generating Vietnamese voiceover') || txt.includes('TTS') || txt.includes('chỉnh chính tả')) return { pct: 52, label: 'Đang tạo giọng đọc AI...', est: '~1:30' };
+      if (txt.includes('Extracted post')) return { pct: 32, label: 'Đã lấy bài, chuẩn bị tạo giọng...', est: '~1:30' };
+      if (txt.includes('Fetching Threads')) return { pct: 16, label: 'Đang lấy bài & chụp thẻ Threads...', est: '~1:30' };
+      return { pct: 10, label: 'Đang khởi chạy...', est: '~1:30' };
+    }
+
+    function fmtElapsed(ms) {
+      const s = Math.max(0, Math.floor(ms / 1000));
+      return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+    }
+
+    function pollRenderUntilDone(modeHint = 'single') {
       if (statusPollTimer) clearInterval(statusPollTimer);
+      _jobStartMs = Date.now();
+      const pWrap = document.getElementById('bottomProgWrap');
+      const pFill = document.getElementById('bottomProgFill');
+      const pTxt = document.getElementById('bottomProgTxt');
+      if (pWrap) pWrap.classList.add('active');
+
       statusPollTimer = setInterval(async () => {
         try {
           const st = await api('/api/status');
           const logs = st.logs || [];
+          const prog = estimateJobProgress(logs, st.mode || modeHint);
+          const elapsed = fmtElapsed(Date.now() - _jobStartMs);
+          if (pFill) pFill.style.width = prog.pct + '%';
+          if (pTxt) pTxt.textContent = `${prog.pct}% · ⏱️ ${elapsed}${prog.est ? ' / ' + prog.est : ''}`;
+          document.getElementById('bottomStatus').textContent = prog.label;
           if (logs.length) {
-            document.getElementById('bottomStatus').textContent = logs[logs.length - 1];
             const box = document.getElementById('miniLogBox');
-            box.textContent = logs.slice(-8).join('\n');
-            box.scrollTop = box.scrollHeight;
+            if (box) { box.textContent = logs.slice(-8).join('\n'); box.scrollTop = box.scrollHeight; }
           }
           if (!st.running) {
             clearInterval(statusPollTimer); statusPollTimer = null;
+            if (pFill) pFill.style.width = '100%';
+            if (pTxt) pTxt.textContent = `100% · ⏱️ ${elapsed}`;
+            setTimeout(() => { if (pWrap) pWrap.classList.remove('active'); }, 3500);
             const btn = document.getElementById('renderBtn');
             btn.disabled = false; btn.textContent = '▶ Tạo video';
             if (st.last_exit_code === 0) {
-              const vList = await api('/api/videos');
-              const latest = (vList.videos || [])[0];
-              if (latest) {
-                const fname = latest.name || latest.filename || '';
-                lastRenderedVideoUrl = latest.url || ('/videos/' + encodeURIComponent(fname));
-                document.getElementById('watchVideoBtn').disabled = false;
-                playLastRenderedVideo();
+              if ((st.mode || modeHint) === 'research') {
+                loadTrendsList();
+                document.getElementById('bottomStatus').textContent = `✅ Đã quét xong Trend trong ${elapsed}!`;
+              } else {
+                const vList = await api('/api/videos');
+                const latest = (vList.videos || [])[0];
+                if (latest) {
+                  const fname = latest.name || latest.filename || '';
+                  lastRenderedVideoUrl = latest.url || ('/videos/' + encodeURIComponent(fname));
+                  document.getElementById('watchVideoBtn').disabled = false;
+                  playLastRenderedVideo();
+                }
+                document.getElementById('bottomStatus').textContent = `✅ Tạo video hoàn tất trong ${elapsed}!`;
               }
-              document.getElementById('bottomStatus').textContent = '✅ Tạo video hoàn tất!';
+            } else {
+              document.getElementById('bottomStatus').textContent = '❌ Tiến trình kết thúc với lỗi.';
             }
           }
         } catch {}
-      }, 2000);
+      }, 1500);
     }
 
     function playLastRenderedVideo() {
@@ -1423,7 +1501,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           limit: parseInt(document.getElementById('trendLimitInput')?.value || '6', 10),
         });
         document.getElementById('bottomStatus').textContent = 'Đang quét bài viết Trend mới trên Threads...';
-        pollRenderUntilDone();
+        pollRenderUntilDone('research');
       } catch (e) { if (e.status !== 402) alert(e.message); }
     }
 
@@ -1435,6 +1513,38 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       } catch (e) { if (e.status !== 402) alert(e.message); }
     }
 
+    async function scanRedditHot() {
+      const btn = document.getElementById('scanRedditBtn');
+      btn.disabled = true; btn.textContent = '⏳ Đang quét...';
+      try {
+        const res = await api('/api/reddit/scan', 'POST', {
+          preset: document.getElementById('redditPresetSelect').value || 'confession',
+          limit: 6,
+        });
+        const box = document.getElementById('redditListBox');
+        box.innerHTML = '';
+        const items = res.items || res.posts || [];
+        if (!items.length) {
+          box.innerHTML = '<div class="panel-box" style="color:var(--muted);">Không tìm thấy bài Reddit nào phù hợp.</div>';
+          return;
+        }
+        items.forEach((it, idx) => {
+          const card = document.createElement('div');
+          card.className = 'trend-card';
+          const textOrUrl = it.url || it.selftext || it.title || '';
+          card.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <b>#${idx + 1} r/${escapeHtml(it.subreddit || 'reddit')}</b>
+              <span class="badge">⬆️ ${it.score || 0} · 💬 ${it.num_comments || 0}</span>
+            </div>
+            <div style="font-weight:700;font-size:13.5px;">${escapeHtml(it.title || '')}</div>
+            <div style="font-size:12.5px;color:var(--muted);">${escapeHtml((it.selftext || '').slice(0, 220))}...</div>
+            <div><button class="btn btn-primary" onclick="document.getElementById('storyInputBox').value = ${JSON.stringify(textOrUrl)}; showToast('✅ Đã nạp bài Reddit vào khung kể chuyện!');">📥 Nạp vào ô kể chuyện</button></div>`;
+          box.appendChild(card);
+        });
+      } catch (e) { showToast('❌ ' + e.message, 'err'); }
+      finally { btn.disabled = false; btn.textContent = '🔍 Quét bài hot Reddit'; }
+    }
     async function stopRunningJob() {
       await api('/api/stop', 'POST', {}).catch(() => {});
       document.getElementById('bottomStatus').textContent = 'Đã gửi lệnh dừng tiến trình.';
@@ -1614,6 +1724,13 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               <button class="btn ${hasTt ? 'btn-green' : 'btn-accent'}" onclick="toggleTikTokPublished('${encName}', true)">${hasTt ? '✓ Đã đăng TikTok (Bấm để hoàn tác)' : '☑️ Đánh dấu đã đăng TikTok (Tay)'}</button>
               <button class="btn" onclick="uploadVideoPlatform('tiktok','${encName}', this)">📱 Đẩy lên TikTok Studio</button>
               <button class="btn" onclick="openVideoInFolder('${encName}')">📂 Mở thư mục chứa video</button>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                <button class="btn" onclick="sendVideoToTelegram('${encName}')">✈️ Gửi Telegram</button>
+                <button class="btn" onclick="regenVideoThumbnail('${encName}')">🖼️ Tạo lại Thumb</button>
+                <button class="btn" onclick="remixVideoBg('${encName}')">🎨 Remix nền/nhạc</button>
+                <button class="btn" onclick="researchVideoAffiliate('${encName}')">🛒 Research SP</button>
+              </div>
+              <div id="detailAffiliateBox" style="font-size:12px;color:var(--muted);"></div>
             </div>
           </div>
           <div style="display:flex;flex-direction:column;gap:10px;font-size:13px;min-width:0;">
@@ -1674,6 +1791,63 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         if (reopenModal) openPostKitModal(encName);
       } catch (e) {
         showToast('❌ ' + e.message, 'err');
+      }
+    }
+
+    async function syncYtToFb() {
+      showToast('🔄 Đang đồng bộ video từ YouTube sang Facebook...', 'ok');
+      try {
+        const res = await api('/api/videos/sync-yt-to-fb', 'POST', { limit: 10 });
+        showToast(res.message || '✅ Đã đồng bộ xong YT → FB!', 'ok');
+        loadVideosList();
+      } catch (e) { showToast('❌ ' + e.message, 'err'); }
+    }
+
+    async function reportTelegram() {
+      try {
+        const res = await api('/api/videos/report-telegram', 'POST', { filter: 'unposted' });
+        showToast(res.ok ? '📨 Đã gửi báo cáo kho video qua Telegram!' : (res.error || 'Lỗi gửi báo cáo'), res.ok ? 'ok' : 'err');
+      } catch (e) { showToast('❌ ' + e.message, 'err'); }
+    }
+
+    async function sendVideoToTelegram(encName) {
+      const name = decodeURIComponent(encName);
+      try {
+        await api('/api/videos/send-telegram', 'POST', { name });
+        showToast('✈️ Đã gửi video qua Telegram!', 'ok');
+      } catch (e) { showToast('❌ ' + e.message, 'err'); }
+    }
+
+    async function regenVideoThumbnail(encName) {
+      const name = decodeURIComponent(encName);
+      try {
+        await api('/api/videos/thumbnail', 'POST', { name });
+        showToast('🖼️ Đã tạo lại Thumbnail mới!', 'ok');
+        loadVideosList();
+      } catch (e) { showToast('❌ ' + e.message, 'err'); }
+    }
+
+    async function remixVideoBg(encName) {
+      const name = decodeURIComponent(encName);
+      showToast('🎨 Đang đổi nền & nhạc mới cho video...', 'ok');
+      try {
+        await api('/api/videos/remix', 'POST', { name, audio_choice: 'auto', video_choice: 'auto' });
+        showToast('✅ Đã Remix xong video mới!', 'ok');
+        loadVideosList();
+        openPostKitModal(encName);
+      } catch (e) { showToast('❌ ' + e.message, 'err'); }
+    }
+
+    async function researchVideoAffiliate(encName) {
+      const name = decodeURIComponent(encName);
+      const box = document.getElementById('detailAffiliateBox');
+      if (box) box.textContent = '⏳ Đang phân tích sản phẩm Affiliate...';
+      try {
+        const res = await api('/api/videos/affiliate', 'POST', { name });
+        const aff = res.affiliate || res;
+        if (box) box.innerHTML = `<div style="padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2);margin-top:4px;"><b>🛒 Gợi ý SP:</b> ${escapeHtml(aff.primary_keyword || aff.category || JSON.stringify(aff))}</div>`;
+      } catch (e) {
+        if (box) box.textContent = '❌ ' + e.message;
       }
     }
 
