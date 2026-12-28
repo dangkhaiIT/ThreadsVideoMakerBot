@@ -1547,8 +1547,9 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
             ${cmtsHtml ? `<div class="trend-cmts">${cmtsHtml}</div>` : ''}
             ${affHtml}
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
-              <button class="btn btn-primary" onclick="loadTrendToCreator('${escapeHtml(it.url)}')">📥 Chọn bình luận &amp; Tạo video</button>
-              <button class="btn" onclick="quickRenderFromTrend('${escapeHtml(it.url)}')">🎬 Tạo Video nhanh</button>
+              <button class="btn btn-primary" onclick="quickRenderFromTrend('${escapeHtml(it.url)}')">🎬 Tạo Video Viral (Flow cũ)</button>
+              <button class="btn" style="border-color:#ea580c;color:#f97316;background:rgba(234,88,12,0.08);" onclick='prepareQcFromTrend(${JSON.stringify(it.url)}, ${JSON.stringify((aff && (aff.vision_product_name || aff.primary_keyword)) || "")})'>📢 Làm Video Q/C (Bán hàng)</button>
+              <button class="btn" onclick="loadTrendToCreator('${escapeHtml(it.url)}')">📥 Chọn bình luận</button>
               <a class="btn" style="text-decoration:none;" href="${escapeHtml(it.url)}" target="_blank">🔗 Mở trên Threads</a>
             </div>`;
           box.appendChild(card);
@@ -1560,6 +1561,27 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       document.getElementById('threadUrlInput').value = url;
       switchTab('creator');
       fetchThreadPost();
+    }
+
+    function prepareQcFromTrend(url, productHint) {
+      document.getElementById('threadUrlInput').value = url;
+      const goalSel = document.getElementById('videoGoalSelect');
+      if (goalSel) {
+        goalSel.value = 'affiliate_reviews';
+        const adv = goalSel.closest('details');
+        if (adv) adv.open = true;
+      }
+      const titleEl = document.getElementById('qcProductTitle');
+      if (titleEl && productHint) titleEl.value = productHint;
+      switchTab('creator');
+      fetchThreadPost();
+      if (titleEl) {
+        setTimeout(() => {
+          titleEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          titleEl.focus();
+        }, 250);
+      }
+      showToast('Đã chuyển sang chế độ Video Q/C (Bán hàng) — nhập tên/link SP rồi bấm Tạo video!', 'info');
     }
 
     async function quickRenderFromTrend(url) {
