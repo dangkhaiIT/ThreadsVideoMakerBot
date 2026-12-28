@@ -1630,9 +1630,12 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       await api('/api/telegram/start', 'POST', {}).then(() => alert('Đã khởi động Telegram Bot!')).catch(e => alert(e.message));
     }
     async function connectYoutubeAuth() {
-      const res = await api('/api/youtube/auth_url').catch(e => ({ error: e.message }));
-      if (res.url) window.open(res.url, '_blank');
-      else alert(res.error || 'Chưa cấu hình client_secret.json của YouTube.');
+      try {
+        const res = await api('/api/youtube/auth', 'POST', {});
+        alert(res.ok ? ('✅ Đã kết nối YouTube: ' + (res.channel_title || 'OK')) : (res.error || 'Lỗi kết nối YouTube'));
+      } catch (e) {
+        alert(e.message);
+      }
     }
     async function connectTiktokAuth() {
       await api('/api/tiktok/auth', 'POST', {}).then(() => alert('Đã mở cửa sổ đăng nhập TikTok Studio!')).catch(e => alert(e.message));
