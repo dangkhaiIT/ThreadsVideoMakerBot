@@ -937,7 +937,12 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       const devId = getDeviceId();
       document.getElementById('deviceIdLabel').textContent = 'ID: ' + devId;
       try {
-        const st = await api('/api/license/status?device_id=' + encodeURIComponent(devId));
+        let st = await api('/api/license/status?device_id=' + encodeURIComponent(devId));
+        if (!st.active && st.trial_eligible) {
+          try {
+            st = await api('/api/license/start-trial', 'POST', { device_id: devId });
+          } catch {}
+        }
         const pill = document.getElementById('sidebarLicensePill');
         const badge = document.getElementById('topPlanBadge');
         const detail = document.getElementById('licenseDetailText');
