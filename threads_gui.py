@@ -40,6 +40,7 @@ from threads.scraper import has_valid_threads_session, import_threads_cookies
 from threads.story_sources import REDDIT_STORY_PRESETS, research_reddit_stories
 from threads.telegram_bot import (
     TelegramBotClient,
+    _deliver_rendered_video_to_telegram,
     build_social_post_kit,
     detect_telegram_chat_id,
     read_telegram_gui_status,
@@ -113,6 +114,12 @@ class JobManager:
             self.mode = mode
 
         def _worker() -> None:
+            watch_modes = {"single", "story", "auto"}
+            start_ts = time.time()
+            before_mp4s: set[str] = set()
+            if mode in watch_modes and RESULTS_DIR.is_dir():
+                before_mp4s = {p.name for p in RESULTS_DIR.glob("*.mp4")}
+
             cmd = [sys.executable, "-u", str(ROOT_DIR / "threads_maker.py"), *args]
             proc = subprocess.Popen(
                 cmd,
@@ -139,6 +146,28 @@ class JobManager:
                 self.running = False
                 self.process = None
                 self.logs.append(f"[Hoàn tất với mã thoát: {code}]")
+
+            if code == 0 and mode in watch_modes and RESULTS_DIR.is_dir():
+                new_mp4s = [
+                    p for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime)
+                    if not p.name.startswith(".")
+                    and not p.stem.startswith("_")
+                    and (p.name not in before_mp4s or p.stat().st_mtime >= start_ts - 1)
+                ]
+                if new_mp4s:
+                    cfg_now = _read_auto_config()
+                    if str(cfg_now.get("telegram_bot_token") or "").strip() and str(cfg_now.get("telegram_chat_id") or "").strip():
+                        def _bg_sync() -> None:
+                            for mp4_p in new_mp4s:
+                                try:
+                                    _sync_video_to_telegram(mp4_p, cfg=cfg_now)
+                                    with self._lock:
+                                        self.logs.append(f"[📲 Đã đồng bộ video sang Telegram: {mp4_p.name}]")
+                                except Exception as exc:
+                                    with self._lock:
+                                        self.logs.append(f"[⚠️ Lỗi đồng bộ Telegram ({mp4_p.name}): {exc}]")
+
+                        threading.Thread(target=_bg_sync, daemon=True).start()
 
         threading.Thread(target=_worker, daemon=True).start()
         return True
@@ -302,6 +331,14 @@ def _read_auto_config() -> Dict[str, Any]:
     return defaults
 
 
+def _write_auto_config(data: Dict[str, Any]) -> None:
+    """Persist GUI runtime configuration to AUTO_CONFIG_PATH."""
+    AUTO_CONFIG_PATH.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
 def _build_post_kit_for_video(
     video_path: Path,
     aff_report: Optional[Dict[str, Any]],
@@ -356,6 +393,74 @@ def _load_youtube_uploads_map() -> Dict[str, Any]:
         return items if isinstance(items, dict) else {}
     except Exception:
         return {}
+
+
+def _sync_video_to_telegram(mp4_path: Path, cfg: Optional[Dict[str, Any]] = None) -> None:
+    """Send a rendered video alongside its Post Kit and thumbnail to the configured Telegram chat."""
+    cfg_now = cfg if isinstance(cfg, dict) else _read_auto_config()
+    token = str(cfg_now.get("telegram_bot_token") or "").strip()
+    chat_id = str(cfg_now.get("telegram_chat_id") or "").strip()
+    if not token or not chat_id:
+        raise ValueError("Chưa cấu hình Telegram Bot Token / Chat ID.")
+
+    pid = extract_post_id_from_stem(mp4_path.stem)
+    title = mp4_path.stem
+    author = "threads"
+    topic = str(cfg_now.get("telegram_topic") or "all")
+    top_comments: List[Dict[str, Any]] = []
+    thread_url = ""
+
+    tdata_path = ROOT_DIR / "assets" / "temp" / pid / "threads_data.json"
+    if tdata_path.is_file():
+        try:
+            td = json.loads(tdata_path.read_text(encoding="utf-8"))
+            if isinstance(td, dict):
+                title = str(td.get("post_text") or td.get("title") or title)
+                author = str(td.get("post_author") or td.get("author") or author)
+                topic = str(td.get("topic") or topic)
+                thread_url = str(td.get("thread_url") or "")
+                raw_cmts = td.get("comments") or []
+                if isinstance(raw_cmts, list):
+                    top_comments = [c for c in raw_cmts if isinstance(c, dict)]
+        except Exception:
+            pass
+
+    pending_path = ROOT_DIR / "video_creation" / "data" / "telegram_pending.json"
+    if pending_path.is_file():
+        try:
+            pend = json.loads(pending_path.read_text(encoding="utf-8"))
+            p_item = pend.get(pid) if isinstance(pend, dict) else None
+            if isinstance(p_item, dict):
+                if title == mp4_path.stem and p_item.get("text"):
+                    title = str(p_item["text"])
+                if author == "threads" and p_item.get("author"):
+                    author = str(p_item["author"])
+                if p_item.get("topic"):
+                    topic = str(p_item["topic"])
+                if not thread_url and p_item.get("url"):
+                    thread_url = str(p_item["url"])
+                if not top_comments and isinstance(p_item.get("top_comments"), list):
+                    top_comments = p_item["top_comments"]
+        except Exception:
+            pass
+
+    aff_report = load_affiliate_report_for_video(mp4_path)
+    yt_map = _load_youtube_uploads_map()
+    yt_res = yt_map.get(pid) or yt_map.get(mp4_path.stem)
+
+    _deliver_rendered_video_to_telegram(
+        TelegramBotClient(token),
+        chat_id,
+        mp4_path,
+        title=title,
+        topic=topic,
+        author=author,
+        top_comments=top_comments,
+        threads_comments=top_comments,
+        affiliate_research=aff_report,
+        yt_upload_result=yt_res,
+        thread_url=thread_url,
+    )
 
 
 def _list_videos() -> List[Dict[str, Any]]:
@@ -1239,6 +1344,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div style="margin-top:18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <strong>🎥 Video đã tạo (<span id="vidCount">0</span>)</strong>
         <div style="display:flex; gap:6px;">
+          <button id="btnSyncYtFb" type="button" class="btn btn-primary" style="padding:5px 10px; font-size:12px;" onclick="syncYtToFb(this)">🔄 Đồng bộ YT → FB</button>
           <button type="button" class="btn btn-secondary" style="padding:5px 10px; font-size:12px;" onclick="sendPublishReportTelegram()">📊 Báo cáo Telegram</button>
           <button class="btn btn-secondary" style="padding:5px 10px; font-size:12px;" onclick="openFolder()">📂 Mở thư mục</button>
         </div>
@@ -1932,6 +2038,50 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
   }
 
+  async function syncYtToFb(btnEl) {
+    if (!confirm('Tự động tìm các video sạch đã lên YouTube nhưng chưa có trên Facebook Reels để hẹn giờ đăng dần (11:00 & 20:00)?')) return;
+    const old = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Đang đồng bộ YT → FB...';
+    try {
+      const res = await api('/api/videos/sync-yt-to-fb', 'POST', { limit: 10 });
+      if (!res.ok) {
+        alert('❌ ' + (res.error || 'Đồng bộ YT → FB thất bại'));
+        return;
+      }
+      const lines = (res.scheduled || []).map(x => `• ${x.name} → ${x.publish_at}`);
+      alert(`✅ Đã hẹn giờ ${res.count || 0} video từ YouTube sang Facebook Reels!\n` + (lines.join('\n') || 'Tất cả video sạch trên YouTube đều đã có trên Facebook.'));
+      await loadVideos();
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = old;
+    }
+  }
+
+  async function uploadVideoYtAndFb(videoName, btnEl) {
+    const old = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Đang up YT + FB...';
+    try {
+      await api('/api/config', 'POST', collectSharedConfig());
+      const [ytRes, fbRes] = await Promise.all([
+        api('/api/videos/youtube-upload', 'POST', { name: videoName }).catch(e => ({ ok: false, error: String(e) })),
+        api('/api/videos/facebook-upload', 'POST', { name: videoName }).catch(e => ({ ok: false, error: String(e) })),
+      ]);
+      const ytMsg = ytRes && ytRes.ok
+        ? `✅ YouTube: ${(ytRes.upload?.publish_at || ytRes.upload?.privacy_status || 'Đã đẩy')}`
+        : `❌ YouTube: ${ytRes?.error || 'Lỗi'}`;
+      const fbMsg = fbRes && fbRes.ok
+        ? `✅ Facebook: ${(fbRes.upload?.publish_at || fbRes.upload?.privacy_mode || 'Đã đẩy')}`
+        : `❌ Facebook: ${fbRes?.error || 'Lỗi'}`;
+      alert(`${ytMsg}\n${fbMsg}`);
+      await loadVideos();
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = old;
+    }
+  }
+
   async function uploadVideoFacebook(videoName, btnEl) {
     const old = btnEl.textContent;
     btnEl.disabled = true;
@@ -2569,6 +2719,29 @@ HTML_PAGE = r"""<!DOCTYPE html>
     alert('✅ Đã gửi danh sách video Chưa đăng / Đã đăng sang Telegram!');
   }
 
+  async function sendVideoTelegram(videoName, btnEl) {
+    const orig = btnEl ? btnEl.textContent : '';
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = '⏳ Đang gửi...';
+    }
+    try {
+      const res = await api('/api/videos/send-telegram', 'POST', { name: videoName });
+      if (!res.ok) {
+        alert('❌ ' + (res.error || 'Không gửi được video sang Telegram'));
+        return;
+      }
+      if (btnEl) btnEl.textContent = '✅ Đã gửi TG';
+    } finally {
+      if (btnEl) {
+        setTimeout(() => {
+          btnEl.disabled = false;
+          if (btnEl.textContent === '⏳ Đang gửi...') btnEl.textContent = orig;
+        }, 1200);
+      }
+    }
+  }
+
   async function loadVideos() {
     const data = await api('/api/videos');
     const allVideos = data.videos || [];
@@ -2631,11 +2804,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
               <span style="font-size:11.5px;color:var(--muted);"><code>${escHtml(v.name)}</code> (${v.size_mb} MB) — ${pubBadges}</span>
             </div>
             <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-            <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px; ${v.any_posted ? 'border-color:#22c55e;color:#4ade80;' : ''}" onclick="toggleVideoPublished('${escHtml(v.name)}', 'tiktok')">${v.any_posted ? '☑️ Đã đăng' : '✅ Đánh dấu đã đăng'}</button>
             ${v.post_kit ? `<button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="togglePostKitBox('${sid}')">📋 Bộ Copy &amp; BL Ghim</button>` : ''}
-            ${v.yt_upload && v.yt_upload.studio_url ? `<a class="dl" style="padding:3px 8px; font-size:11px; border-radius:6px; background:#7f1d1d; border:1px solid #ef4444; color:#fecaca; font-weight:600; text-decoration:none;" href="${escHtml(v.yt_upload.studio_url)}" target="_blank">✅ Studio YTB</a>` : `<button type="button" class="btn btn-secondary" style="${btnOffStyle}" onclick="uploadVideoYouTube('${escHtml(v.name)}', this)">▶️ Up YouTube</button>`}
-            ${v.tt_upload && v.tt_upload.studio_url ? `<a class="dl" style="padding:3px 8px; font-size:11px; border-radius:6px; background:#134e4a; border:1px solid #2dd4bf; color:#ccfbf1; font-weight:600; text-decoration:none;" href="${escHtml(v.tt_upload.studio_url)}" target="_blank">${v.tt_upload.privacy_mode === 'draft' ? '📝 Nháp TT' : '✅ Studio TT'}</a> <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="uploadVideoTikTok('${escHtml(v.name)}', this)">🔄 Up lại TT</button>` : `<button type="button" class="btn btn-secondary" style="${btnOffStyle}" onclick="uploadVideoTikTok('${escHtml(v.name)}', this)">📱 Up TikTok</button>`}
-            ${v.fb_upload && v.fb_upload.studio_url ? `<a class="dl" style="padding:3px 8px; font-size:11px; border-radius:6px; background:#1e3a8a; border:1px solid #3b82f6; color:#dbeafe; font-weight:600; text-decoration:none;" href="${escHtml(v.fb_upload.studio_url)}" target="_blank">${v.fb_upload.privacy_mode === 'draft' ? '📘 Nháp FB' : (v.fb_upload.privacy_mode === 'schedule' ? '📅 Hẹn FB' : '✅ FB Reels')}</a> <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="uploadVideoFacebook('${escHtml(v.name)}', this)">🔄 Up lại FB</button>` : `<button type="button" class="btn btn-secondary" style="${btnOffStyle}" onclick="uploadVideoFacebook('${escHtml(v.name)}', this)">📘 Up FB Reels</button>`}
+            ${hasTt ? `<button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px; background:#134e4a; border:1px solid #2dd4bf; color:#ccfbf1; font-weight:600;" onclick="toggleVideoPublished('${escHtml(v.name)}', 'tiktok')">☑️ Đã đăng TT</button>` : `<button type="button" class="btn btn-secondary" style="${btnOffStyle}" onclick="toggleVideoPublished('${escHtml(v.name)}', 'tiktok')">📱 Đánh dấu TT</button>`}
+            ${v.yt_upload && v.yt_upload.studio_url ? `<a class="dl" style="padding:3px 8px; font-size:11px; border-radius:6px; background:#7f1d1d; border:1px solid #ef4444; color:#fecaca; font-weight:600; text-decoration:none;" href="${escHtml(v.yt_upload.studio_url)}" target="_blank">✅ Studio YTB</a>` : ''}
+            ${v.fb_upload && v.fb_upload.studio_url ? `<a class="dl" style="padding:3px 8px; font-size:11px; border-radius:6px; background:#1e3a8a; border:1px solid #3b82f6; color:#dbeafe; font-weight:600; text-decoration:none;" href="${escHtml(v.fb_upload.studio_url)}" target="_blank">${v.fb_upload.privacy_mode === 'draft' ? '📘 Nháp FB' : (v.fb_upload.privacy_mode === 'schedule' ? '📅 Hẹn FB' : '✅ FB Reels')}</a>` : ''}
+            <button type="button" class="btn btn-primary" style="padding:3px 9px; font-size:11px;" onclick="uploadVideoYtAndFb('${escHtml(v.name)}', this)">${(hasYt && hasFb) ? '🔄 Up lại YT + FB' : '🚀 Up YT + FB'}</button>
+            <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="sendVideoTelegram('${escHtml(v.name)}', this)">📲 Gửi Telegram</button>
             <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="researchVideoAffiliate('${escHtml(v.name)}', this, false)">🔍 Research SP</button>
             ${v.has_thumb ? `<a class="dl" href="${v.thumb_url}?t=${bust}" download="${escHtml(v.name.replace('.mp4', '_thumb.jpg'))}">🖼️ Tải Thumb</a>` : ''}
             <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="makeThumb('${escHtml(v.name)}', this)">${v.has_thumb ? '🔄 Tạo lại Thumb' : '🖼️ Tạo Thumb'}</button>
@@ -3439,6 +3613,50 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
 
+        if parsed.path == "/api/videos/sync-yt-to-fb":
+            data = self._read_json_body()
+            max_batch = max(1, min(20, int(data.get("limit", 10) or 10)))
+            try:
+                from threads.facebook_uploader import load_facebook_uploads_map, upload_facebook_reel
+
+                cfg_now = _read_auto_config()
+                yt_map = _load_youtube_uploads_map()
+                fb_map = load_facebook_uploads_map()
+                tracked_map = {t["name"]: t for t in list_tracked_videos(results_dir=RESULTS_DIR)}
+                scheduled: List[Dict[str, Any]] = []
+                for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True):
+                    if len(scheduled) >= max_batch:
+                        break
+                    if p.name.startswith(".") or p.stem.startswith("_"):
+                        continue
+                    pid = extract_post_id_from_stem(p.stem)
+                    if not (yt_map.get(pid) or yt_map.get(p.stem)):
+                        continue
+                    if fb_map.get(pid) or fb_map.get(p.stem):
+                        continue
+                    tr = tracked_map.get(p.name, {})
+                    title_low = str(tr.get("title") or p.stem).lower()
+                    if any(bad in title_low for bad in ("quan hệ td", "quan he td", "đút hẳn", "🔞", "🤰")):
+                        continue
+                    is_ad = bool(tr.get("is_ad_video", False))
+                    kit = _build_post_kit_for_video(p, load_affiliate_report_for_video(p), is_ad_video=is_ad) or {
+                        "facebook_caption": f"{p.stem}",
+                        "facebook_hashtags": ["reelsfb", "tiemnhameo", "tamsu"],
+                    }
+                    rec = upload_facebook_reel(
+                        video_path=p,
+                        caption=kit.get("facebook_caption") or kit.get("tiktok_caption") or f"{p.stem}",
+                        tags=kit.get("facebook_hashtags") or ["#reelsfb", "#tiemnhameo"],
+                        privacy_mode="schedule",
+                        schedule_hhmm=str(cfg_now.get("fb_schedule_time", "11:00,20:00") or "11:00,20:00"),
+                        cfg=cfg_now,
+                    )
+                    scheduled.append({"name": p.name, "publish_at": rec.get("publish_at") or "", "video_id": rec.get("video_id") or ""})
+                self._send_json({"ok": True, "count": len(scheduled), "scheduled": scheduled})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
         if parsed.path == "/api/youtube/auth":
             try:
                 info = authenticate_youtube_oauth(cfg=_read_auto_config(), open_browser=True)
@@ -3536,6 +3754,50 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
 
+        if parsed.path == "/api/videos/sync-yt-to-fb":
+            data = self._read_json_body()
+            max_batch = max(1, min(20, int(data.get("limit", 10) or 10)))
+            try:
+                from threads.facebook_uploader import load_facebook_uploads_map, upload_facebook_reel
+
+                cfg_now = _read_auto_config()
+                yt_map = _load_youtube_uploads_map()
+                fb_map = load_facebook_uploads_map()
+                tracked_map = {t["name"]: t for t in list_tracked_videos(results_dir=RESULTS_DIR)}
+                scheduled: List[Dict[str, Any]] = []
+                for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True):
+                    if len(scheduled) >= max_batch:
+                        break
+                    if p.name.startswith(".") or p.stem.startswith("_"):
+                        continue
+                    pid = extract_post_id_from_stem(p.stem)
+                    if not (yt_map.get(pid) or yt_map.get(p.stem)):
+                        continue
+                    if fb_map.get(pid) or fb_map.get(p.stem):
+                        continue
+                    tr = tracked_map.get(p.name, {})
+                    title_low = str(tr.get("title") or p.stem).lower()
+                    if any(bad in title_low for bad in ("quan hệ td", "quan he td", "đút hẳn", "🔞", "🤰")):
+                        continue
+                    is_ad = bool(tr.get("is_ad_video", False))
+                    kit = _build_post_kit_for_video(p, load_affiliate_report_for_video(p), is_ad_video=is_ad) or {
+                        "facebook_caption": f"{p.stem}",
+                        "facebook_hashtags": ["reelsfb", "tiemnhameo", "tamsu"],
+                    }
+                    rec = upload_facebook_reel(
+                        video_path=p,
+                        caption=kit.get("facebook_caption") or kit.get("tiktok_caption") or f"{p.stem}",
+                        tags=kit.get("facebook_hashtags") or ["#reelsfb", "#tiemnhameo"],
+                        privacy_mode="schedule",
+                        schedule_hhmm=str(cfg_now.get("fb_schedule_time", "11:00,20:00") or "11:00,20:00"),
+                        cfg=cfg_now,
+                    )
+                    scheduled.append({"name": p.name, "publish_at": rec.get("publish_at") or "", "video_id": rec.get("video_id") or ""})
+                self._send_json({"ok": True, "count": len(scheduled), "scheduled": scheduled})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
         if parsed.path == "/api/videos/mark-published":
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
@@ -3558,6 +3820,20 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, **res})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/videos/send-telegram":
+            data = self._read_json_body()
+            fname = Path(str(data.get("name") or "")).name
+            mp4_path = RESULTS_DIR / fname
+            if not fname or not mp4_path.is_file():
+                self._send_json({"ok": False, "error": f"Không tìm thấy video: {fname}"}, status=404)
+                return
+            try:
+                _sync_video_to_telegram(mp4_path)
+                self._send_json({"ok": True, "name": fname})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=500)
             return
 
         if parsed.path == "/api/videos/report-telegram":

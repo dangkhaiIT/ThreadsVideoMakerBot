@@ -17,6 +17,8 @@ from threads.discovery import (
 from threads.scraper import extract_threads_post, parse_threads_url, save_threads_login_state
 from threads.story_sources import _rebuild_story_pngs
 from threads.telegram_bot import (
+    TelegramBotClient,
+    _deliver_rendered_video_to_telegram,
     build_social_post_kit,
     push_trends_to_telegram,
     render_story_from_config,
@@ -927,12 +929,43 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
         raise ValueError("Threads URL is required.")
 
     output_path = Path(args.output) if args.output else None
-    _, final_path = _process_single_thread(
+    threads_obj, final_path = _process_single_thread(
         url=url,
         args=args,
         blocked_words=blocked_words,
         output_path=output_path,
     )
+
+    try:
+        cfg_file = Path(getattr(args, "auto_config", "") or "threads_auto.json")
+        tg_cfg = json.loads(cfg_file.read_text(encoding="utf-8")) if cfg_file.is_file() else {}
+        bot_token = str(tg_cfg.get("telegram_bot_token") or "").strip()
+        chat_id = str(tg_cfg.get("telegram_chat_id") or "").strip()
+        if bot_token and chat_id and final_path and Path(final_path).is_file():
+            print_substep("📤 Đang gửi video & bộ caption qua Telegram...", style="cyan")
+            prod_title = str(getattr(args, "product_title", "") or "").strip()
+            prod_url = str(getattr(args, "product_url", "") or "").strip()
+            aff_info = (
+                {"product_title": prod_title, "product_url": prod_url}
+                if (prod_title or prod_url)
+                else None
+            )
+            _deliver_rendered_video_to_telegram(
+                client=TelegramBotClient(bot_token),
+                chat_id=chat_id,
+                mp4_path=Path(final_path),
+                title=str(threads_obj.get("thread_title") or ""),
+                topic=str(getattr(args, "topic", "") or tg_cfg.get("topic") or "all"),
+                author=str(threads_obj.get("thread_author") or ""),
+                top_comments=threads_obj.get("comments") or [],
+                threads_comments=threads_obj.get("comments") or [],
+                affiliate_research=aff_info,
+                thread_url=str(threads_obj.get("thread_url") or url),
+            )
+            print_substep("✅ Đã gửi video qua Telegram!", style="bold green")
+    except Exception as exc:
+        print_substep(f"⚠️ Không thể tự động gửi Telegram: {exc}", style="yellow")
+
     return final_path
 
 

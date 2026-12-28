@@ -995,207 +995,228 @@ def extract_threads_post(
 
     print_step(f"Fetching Threads post & top comments: {url}")
 
-    with open_threads_page(
-        headless=headless,
-        cdp_url=cdp_url,
-        storage_state=storage_state,
-        color_scheme=theme,
-    ) as page:
-        page.goto(url, wait_until="domcontentloaded", timeout=30000)
-        try:
-            page.wait_for_selector('[role="region"] div[data-pressable-container="true"]', timeout=20000)
-        except Exception as exc:
-            raise RuntimeError(
-                "Could not load Threads post cards. If Threads requires login on this IP/post, "
-                "run with --login first or pass --cdp."
-            ) from exc
+    attempts = [storage_state, None] if (storage_state and not cdp_url) else [storage_state]
+    main_post: Optional[Dict[str, Any]] = None
+    collected_by_id: Dict[str, Dict[str, Any]] = {}
 
-        page.wait_for_timeout(1500)
-        _dismiss_popups(page)
-        _ensure_top_sort(page)
-
-        collected_by_id: Dict[str, Dict[str, Any]] = {}
-        main_post: Optional[Dict[str, Any]] = None
-
-        for scroll_idx in range(max(1, scroll_rounds)):
-            _dismiss_popups(page)
-            cards: List[Dict[str, Any]] = page.evaluate(_EXTRACT_CARDS_JS)
-            for card in cards:
-                pid = card.get("post_id") or ""
-                if not pid:
-                    continue
-                card["likes"] = parse_count(card.get("likes_text", ""))
-                card["replies"] = parse_count(card.get("replies_text", ""))
-
-                if pid == shortcode and main_post is None:
-                    main_post = card
-                elif main_post is None and card["index"] == 0:
-                    main_post = card
-                elif pid != (main_post["post_id"] if main_post else shortcode):
-                    # Skip unrelated suggested/topic posts that Threads inserts below replies when logged out
-                    if card.get("has_topic_tag"):
-                        continue
-                    if pid not in collected_by_id:
-                        card["_orig_idx"] = len(collected_by_id)
-                        collected_by_id[pid] = card
-
-            if len(collected_by_id) >= max_comments * 3:
-                break
-            if scroll_idx < scroll_rounds - 1:
-                page.mouse.wheel(0, 1400)
-                page.wait_for_timeout(1200)
-
-        if main_post is None or not main_post.get("text"):
-            if own_browser:
-                browser.close()
-            raise RuntimeError("Failed to extract main post text from Threads page.")
-
-        def _parse_thread_part(txt: str) -> Optional[tuple[int, int]]:
-            m = re.search(r"(?:^|[\s(])(\d{1,2})\s*/\s*(\d{1,2})(?:$|[\s).,!?:])", (txt or "").strip())
-            if not m:
-                return None
-            cur_n, tot_n = int(m.group(1)), int(m.group(2))
-            if 1 <= cur_n <= tot_n <= 20 and tot_n >= 2:
-                return (cur_n, tot_n)
-            return None
-
-        main_author_l = str(main_post.get("author") or author_handle or "").strip().lstrip("@").lower()
-        main_part = _parse_thread_part(main_post.get("text", ""))
-        author_chain_replies: List[Dict[str, Any]] = []
-        community_candidates: List[Dict[str, Any]] = []
-
-        for reply in collected_by_id.values():
-            body = reply.get("text", "").strip()
-            if not body:
-                continue
-            if is_affiliate_seeding_comment(body):
-                continue
-            r_author_l = str(reply.get("author") or "").strip().lstrip("@").lower()
-            r_part = _parse_thread_part(body)
-            is_author_continuation = bool(
-                main_author_l
-                and r_author_l == main_author_l
-                and (
-                    (r_part is not None and r_part[0] >= 2)
-                    or (main_part is not None and main_part[0] == 1 and reply.get("_orig_idx", 999) <= main_part[1] + 2)
+    for attempt_idx, attempt_storage in enumerate(attempts):
+        retry_without_auth = False
+        with open_threads_page(
+            headless=headless,
+            cdp_url=cdp_url,
+            storage_state=attempt_storage,
+            color_scheme=theme,
+        ) as page:
+            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            if attempt_storage and not cdp_url and shortcode and shortcode not in (page.url or ""):
+                print_substep(
+                    f"Phiên đăng nhập ({attempt_storage}) bị Threads chuyển hướng sang {page.url}; thử tải lại không cần đăng nhập..."
                 )
-            )
-            if is_author_continuation:
-                reply["_part_num"] = r_part[0] if r_part else (100 + int(reply.get("_orig_idx", 0)))
-                reply["_is_author_chain"] = True
-                author_chain_replies.append(reply)
+                retry_without_auth = True
             else:
-                community_candidates.append(reply)
+                try:
+                    page.wait_for_selector('[role="region"] div[data-pressable-container="true"]', timeout=20000)
+                except Exception as exc:
+                    raise RuntimeError(
+                        "Could not load Threads post cards. If Threads requires login on this IP/post, "
+                        "run with --login first or pass --cdp."
+                    ) from exc
 
-        author_chain_replies.sort(key=lambda c: (int(c.get("_part_num", 999)), int(c.get("_orig_idx", 0))))
-        if author_chain_replies:
-            print_substep(
-                f"Phát hiện chuỗi bài viết nối tiếp của tác giả ({len(author_chain_replies)} phần tiếp theo) — ưu tiên đọc & chụp đủ trước bình luận.",
-                style="cyan",
-            )
+                page.wait_for_timeout(1500)
+                if attempt_storage and not cdp_url and shortcode and shortcode not in (page.url or ""):
+                    print_substep(
+                        f"Phiên đăng nhập ({attempt_storage}) bị Threads chuyển hướng sang {page.url}; thử tải lại không cần đăng nhập..."
+                    )
+                    retry_without_auth = True
 
-        # Filter community replies (drop meaningless filler while keeping witty short zingers & deep stories)
-        valid_replies: List[Dict[str, Any]] = []
-        for reply in community_candidates:
-            body = reply.get("text", "").strip()
-            if not body:
+            if retry_without_auth:
                 continue
-            if len(body) < min_comment_length or len(body) > max_comment_length:
-                continue
-            if is_junk_comment(body):
-                continue
-            body_lower = body.lower()
-            if blocked and any(w in body_lower for w in blocked):
-                continue
-            if vietnamese_only_comments and len(body) >= 25 and not is_vietnamese_text(body):
-                continue
-            reply["_smart_score"] = score_comment_smart(body, reply.get("likes", 0))
-            valid_replies.append(reply)
 
-        main_likes = int(main_post.get("likes") or 0)
-        resolved_sort = sort_mode
-        if sort_mode == "auto":
-            resolved_sort = "likes" if main_likes >= 300 else "top"
+            _dismiss_popups(page)
+            _ensure_top_sort(page)
 
-        if resolved_sort == "likes":
-            valid_replies.sort(key=lambda c: (-c.get("_smart_score", 0.0), -c["likes"], c["_orig_idx"]))
-        else:
-            # For newer/smaller posts (<300 likes), keep Threads "Hàng đầu" relevance while floating rich/witty replies
-            valid_replies.sort(key=lambda c: (0 if len(c.get("text", "")) >= 30 or _WIT_CUE_RE.search(c.get("text", "")) else 1, c["_orig_idx"]))
+            collected_by_id = {}
+            main_post = None
+            on_target_page = (not shortcode) or (shortcode in (page.url or ""))
 
-        selected_replies = author_chain_replies + valid_replies[:max_comments]
+            for scroll_idx in range(max(1, scroll_rounds)):
+                _dismiss_popups(page)
+                cards: List[Dict[str, Any]] = page.evaluate(_EXTRACT_CARDS_JS)
+                for card in cards:
+                    pid = card.get("post_id") or ""
+                    if not pid:
+                        continue
+                    card["likes"] = parse_count(card.get("likes_text", ""))
+                    card["replies"] = parse_count(card.get("replies_text", ""))
 
-        # Style and screenshot main post + selected top comments
-        _inject_card_styles(page, mask_author=mask_author, card_theme=theme)
-        page.wait_for_timeout(300)
+                    if pid == shortcode and main_post is None:
+                        main_post = card
+                    elif main_post is None and card["index"] == 0 and on_target_page:
+                        main_post = card
+                    elif pid != (main_post["post_id"] if main_post else shortcode):
+                        # Skip unrelated suggested/topic posts that Threads inserts below replies when logged out
+                        if card.get("has_topic_tag"):
+                            continue
+                        if pid not in collected_by_id:
+                            card["_orig_idx"] = len(collected_by_id)
+                            collected_by_id[pid] = card
 
-        # Scroll back to top to capture main post cleanly
-        page.evaluate("window.scrollTo(0, 0)")
-        page.wait_for_timeout(500)
+                if len(collected_by_id) >= max_comments * 3:
+                    break
+                if scroll_idx < scroll_rounds - 1:
+                    page.mouse.wheel(0, 1400)
+                    page.wait_for_timeout(1200)
 
-        title_png = png_dir / "title.png"
-        try:
-            main_locator = page.locator(
-                f'div[data-pressable-container="true"]:has(a[href*="/post/{main_post["post_id"]}"])'
-            ).first
-            _capture_card_screenshot(main_locator, title_png, page)
-        except Exception:
-            _render_fallback_card(
-                main_post["text"],
-                main_post.get("likes", 0),
-                title_png,
-                is_main=True,
-                author=main_post.get("author") or author_handle,
-                mask_author=mask_author,
-                card_theme=theme,
-            )
+            if main_post is None or not main_post.get("text"):
+                raise RuntimeError("Failed to extract main post text from Threads page.")
 
-        comments_out: List[Dict[str, Any]] = []
-        for idx, reply in enumerate(selected_replies):
-            comment_png = png_dir / f"comment_{idx}.png"
-            captured = False
+            def _parse_thread_part(txt: str) -> Optional[tuple[int, int]]:
+                m = re.search(r"(?:^|[\s(])(\d{1,2})\s*/\s*(\d{1,2})(?:$|[\s).,!?:])", (txt or "").strip())
+                if not m:
+                    return None
+                cur_n, tot_n = int(m.group(1)), int(m.group(2))
+                if 1 <= cur_n <= tot_n <= 20 and tot_n >= 2:
+                    return (cur_n, tot_n)
+                return None
+
+            main_author_l = str(main_post.get("author") or author_handle or "").strip().lstrip("@").lower()
+            main_part = _parse_thread_part(main_post.get("text", ""))
+            author_chain_replies: List[Dict[str, Any]] = []
+            community_candidates: List[Dict[str, Any]] = []
+
+            for reply in collected_by_id.values():
+                body = reply.get("text", "").strip()
+                if not body:
+                    continue
+                if is_affiliate_seeding_comment(body):
+                    continue
+                r_author_l = str(reply.get("author") or "").strip().lstrip("@").lower()
+                r_part = _parse_thread_part(body)
+                is_author_continuation = bool(
+                    main_author_l
+                    and r_author_l == main_author_l
+                    and (
+                        (r_part is not None and r_part[0] >= 2)
+                        or (main_part is not None and main_part[0] == 1 and reply.get("_orig_idx", 999) <= main_part[1] + 2)
+                    )
+                )
+                if is_author_continuation:
+                    reply["_part_num"] = r_part[0] if r_part else (100 + int(reply.get("_orig_idx", 0)))
+                    reply["_is_author_chain"] = True
+                    author_chain_replies.append(reply)
+                else:
+                    community_candidates.append(reply)
+
+            author_chain_replies.sort(key=lambda c: (int(c.get("_part_num", 999)), int(c.get("_orig_idx", 0))))
+            if author_chain_replies:
+                print_substep(
+                    f"Phát hiện chuỗi bài viết nối tiếp của tác giả ({len(author_chain_replies)} phần tiếp theo) — ưu tiên đọc & chụp đủ trước bình luận.",
+                    style="cyan",
+                )
+
+            # Filter community replies (drop meaningless filler while keeping witty short zingers & deep stories)
+            valid_replies: List[Dict[str, Any]] = []
+            for reply in community_candidates:
+                body = reply.get("text", "").strip()
+                if not body:
+                    continue
+                if len(body) < min_comment_length or len(body) > max_comment_length:
+                    continue
+                if is_junk_comment(body):
+                    continue
+                body_lower = body.lower()
+                if blocked and any(w in body_lower for w in blocked):
+                    continue
+                if vietnamese_only_comments and len(body) >= 25 and not is_vietnamese_text(body):
+                    continue
+                reply["_smart_score"] = score_comment_smart(body, reply.get("likes", 0))
+                valid_replies.append(reply)
+
+            main_likes = int(main_post.get("likes") or 0)
+            resolved_sort = sort_mode
+            if sort_mode == "auto":
+                resolved_sort = "likes" if main_likes >= 300 else "top"
+
+            if resolved_sort == "likes":
+                valid_replies.sort(key=lambda c: (-c.get("_smart_score", 0.0), -c["likes"], c["_orig_idx"]))
+            else:
+                # For newer/smaller posts (<300 likes), keep Threads "Hàng đầu" relevance while floating rich/witty replies
+                valid_replies.sort(key=lambda c: (0 if len(c.get("text", "")) >= 30 or _WIT_CUE_RE.search(c.get("text", "")) else 1, c["_orig_idx"]))
+
+            selected_replies = author_chain_replies + valid_replies[:max_comments]
+
+            # Style and screenshot main post + selected top comments
+            _inject_card_styles(page, mask_author=mask_author, card_theme=theme)
+            page.wait_for_timeout(300)
+
+            # Scroll back to top to capture main post cleanly
+            page.evaluate("window.scrollTo(0, 0)")
+            page.wait_for_timeout(500)
+
+            title_png = png_dir / "title.png"
             try:
-                card_loc = page.locator(
-                    f'div[data-pressable-container="true"]:has(a[href*="/post/{reply["post_id"]}"])'
+                main_locator = page.locator(
+                    f'div[data-pressable-container="true"]:has(a[href*="/post/{main_post["post_id"]}"])'
                 ).first
-                if card_loc.count() == 0:
-                    # Reset to top first so replies ordered out of DOM order are always found across virtualized scrolling
-                    page.evaluate("window.scrollTo(0, 0)")
-                    page.wait_for_timeout(350)
-                    for _ in range(max(8, scroll_rounds * 2)):
-                        if card_loc.count() > 0:
-                            break
-                        page.mouse.wheel(0, 900)
-                        page.wait_for_timeout(550)
-                if card_loc.count() > 0:
-                    _capture_card_screenshot(card_loc, comment_png, page)
-                    captured = True
+                _capture_card_screenshot(main_locator, title_png, page)
             except Exception:
-                captured = False
-
-            if not captured:
                 _render_fallback_card(
-                    reply["text"],
-                    reply.get("likes", 0),
-                    comment_png,
-                    is_main=False,
-                    author=reply.get("author", ""),
+                    main_post["text"],
+                    main_post.get("likes", 0),
+                    title_png,
+                    is_main=True,
+                    author=main_post.get("author") or author_handle,
                     mask_author=mask_author,
                     card_theme=theme,
                 )
 
-            comments_out.append(
-                {
-                    "comment_body": reply["text"],
-                    "comment_url": reply["permalink"],
-                    "comment_id": reply["post_id"],
-                    "comment_author": reply["author"],
-                    "comment_likes": reply["likes"],
-                    "screenshot_path": str(comment_png),
-                    "is_story_part": bool(reply.get("_is_author_chain")),
-                }
-            )
+            comments_out: List[Dict[str, Any]] = []
+            for idx, reply in enumerate(selected_replies):
+                comment_png = png_dir / f"comment_{idx}.png"
+                captured = False
+                try:
+                    card_loc = page.locator(
+                        f'div[data-pressable-container="true"]:has(a[href*="/post/{reply["post_id"]}"])'
+                    ).first
+                    if card_loc.count() == 0:
+                        # Reset to top first so replies ordered out of DOM order are always found across virtualized scrolling
+                        page.evaluate("window.scrollTo(0, 0)")
+                        page.wait_for_timeout(350)
+                        for _ in range(max(8, scroll_rounds * 2)):
+                            if card_loc.count() > 0:
+                                break
+                            page.mouse.wheel(0, 900)
+                            page.wait_for_timeout(550)
+                    if card_loc.count() > 0:
+                        _capture_card_screenshot(card_loc, comment_png, page)
+                        captured = True
+                except Exception:
+                    captured = False
 
+                if not captured:
+                    _render_fallback_card(
+                        reply["text"],
+                        reply.get("likes", 0),
+                        comment_png,
+                        is_main=False,
+                        author=reply.get("author", ""),
+                        mask_author=mask_author,
+                        card_theme=theme,
+                    )
+
+                comments_out.append(
+                    {
+                        "comment_body": reply["text"],
+                        "comment_url": reply["permalink"],
+                        "comment_id": reply["post_id"],
+                        "comment_author": reply["author"],
+                        "comment_likes": reply["likes"],
+                        "screenshot_path": str(comment_png),
+                        "is_story_part": bool(reply.get("_is_author_chain")),
+                    }
+                )
+
+            break
     result = {
         "platform": "threads",
         "thread_url": url,

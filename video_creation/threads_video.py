@@ -485,14 +485,18 @@ def generate_threads_tts(
                     if not r_text and not r_img:
                         continue
                     rev_png = png_dir / f"buyer_review_{r_idx}.png"
-                    create_five_star_review_card(
-                        rev_png,
-                        review_text=r_text or "Đánh giá 5 sao từ người mua thực tế!",
-                        review_image=r_img,
-                        reviewer_name=r_name,
-                        variant=r_var,
-                        theme=card_theme,
-                    )
+                    if rev.get("raw_card") and r_img and Path(r_img).is_file():
+                        import shutil
+                        shutil.copyfile(r_img, rev_png)
+                    else:
+                        create_five_star_review_card(
+                            rev_png,
+                            review_text=r_text or "Đánh giá 5 sao từ người mua thực tế!",
+                            review_image=r_img,
+                            reviewer_name=r_name,
+                            variant=r_var,
+                            theme=card_theme,
+                        )
                     rev_spoken = prepare_tts_text(
                         r_text or "Đánh giá 5 sao cực kỳ ưng ý từ khách đã mua hàng.",
                         remove_emojis=True,
@@ -1500,17 +1504,23 @@ def render_threads_video(
         card_idx = input_idx
         input_idx += 1
 
-        fade_out_t = max(start_t, end_t - 0.15)
+        eff_start = 0.0 if seg_idx == 0 else start_t
+        fade_out_t = max(eff_start, end_t - 0.15)
+        fade_in_expr = "" if seg_idx == 0 else f"fade=t=in:st={eff_start:.3f}:d=0.22:alpha=1,"
         filter_parts.append(
             f"[{card_idx}:v]scale={scaled_w}:{scaled_h}:flags=lanczos,format=yuva420p,"
-            f"fade=t=in:st={start_t:.3f}:d=0.22:alpha=1,"
+            f"{fade_in_expr}"
             f"fade=t=out:st={fade_out_t:.3f}:d=0.15:alpha=1,setsar=1[card{seg_idx}]"
         )
-        slide_y = f"if(lt(t-{start_t:.3f},0.28),{card_y}+26*(1-(t-{start_t:.3f})/0.28),{card_y})"
+        slide_y = (
+            f"{card_y}"
+            if seg_idx == 0
+            else f"if(lt(t-{eff_start:.3f},0.28),{card_y}+26*(1-(t-{eff_start:.3f})/0.28),{card_y})"
+        )
         out_label = f"[v{seg_idx}]"
         filter_parts.append(
             f"{current_v}[card{seg_idx}]overlay=x={card_x}:y='{slide_y}':"
-            f"enable='between(t,{start_t:.3f},{end_t:.3f})'{out_label}"
+            f"enable='between(t,{eff_start:.3f},{end_t:.3f})'{out_label}"
         )
         current_v = out_label
 
