@@ -334,6 +334,58 @@ def activate_license_key(device_id: str, raw_key: str) -> Dict[str, Any]:
     return get_license_status(clean_dev)
 
 
+def extend_license_key(raw_key: str, add_days: int = 30, make_lifetime: bool = False) -> Dict[str, Any]:
+    """Extend an existing license key by add_days or upgrade it to lifetime."""
+    init_licensing_db()
+    key = (raw_key or "").strip().upper()
+    if not key:
+        raise ValueError("Thiếu mã License Key cần gia hạn.")
+    now = _now_ts()
+
+    with _DB_LOCK:
+        conn = _get_conn()
+        try:
+            lic = conn.execute("SELECT * FROM licenses WHERE license_key = ?", (key,)).fetchone()
+            if lic is None:
+                raise ValueError("Không tìm thấy License Key này.")
+
+            if make_lifetime:
+                conn.execute(
+                    """
+                    UPDATE licenses
+                    SET plan = 'lifetime', duration_days = NULL, is_lifetime = 1, expires_at = NULL, status = 'active'
+                    WHERE license_key = ?
+                    """,
+                    (key,),
+                )
+            else:
+                days = max(1, int(add_days))
+                base_ts = max(now, int(lic["expires_at"] or 0))
+                new_exp = base_ts + days * 86400
+                new_status = "active" if lic["bound_device_id"] else "unused"
+                new_plan = "rent_30d" if lic["plan"] == "trial_7d" else lic["plan"]
+                conn.execute(
+                    """
+                    UPDATE licenses
+                    SET plan = ?, is_lifetime = 0, expires_at = ?, status = ?
+                    WHERE license_key = ?
+                    """,
+                    (new_plan, new_exp, new_status, key),
+                )
+            conn.commit()
+            updated = conn.execute("SELECT * FROM licenses WHERE license_key = ?", (key,)).fetchone()
+            return {
+                "ok": True,
+                "license_key": updated["license_key"],
+                "plan": updated["plan"],
+                "is_lifetime": bool(updated["is_lifetime"]),
+                "status": updated["status"],
+                "expires_at_text": "Vĩnh viễn" if updated["is_lifetime"] else _iso_from_ts(updated["expires_at"]),
+            }
+        finally:
+            conn.close()
+
+
 def generate_keys(plan: str, count: int = 1, note: str = "") -> List[Dict[str, Any]]:
     init_licensing_db()
     if plan not in PLANS:

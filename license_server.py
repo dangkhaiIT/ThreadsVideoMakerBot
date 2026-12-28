@@ -30,6 +30,7 @@ from threads.licensing import (
     activate_license_key,
     confirm_payment_order,
     create_payment_order,
+    extend_license_key,
     generate_keys,
     get_license_status,
     get_order_status,
@@ -104,7 +105,7 @@ ADMIN_HTML = r"""<!DOCTYPE html>
       <h3>Danh sách Key trong Database</h3>
       <div style="overflow-x:auto;">
         <table>
-          <thead><tr><th>Key</th><th>Gói</th><th>Trạng thái</th><th>Mã máy</th><th>Hết hạn</th><th>Ghi chú</th></tr></thead>
+          <thead><tr><th>Key</th><th>Gói</th><th>Trạng thái</th><th>Mã máy</th><th>Hết hạn</th><th>Ghi chú</th><th>Gia hạn</th></tr></thead>
           <tbody id="keysBody"></tbody>
         </table>
       </div>
@@ -135,9 +136,20 @@ ADMIN_HTML = r"""<!DOCTYPE html>
       (data.keys || []).forEach(k => {
         const tr = document.createElement('tr');
         tr.innerHTML = `<td><code>${k.license_key}</code></td><td>${k.plan_name}</td><td>${k.status}</td>
-          <td>${k.bound_device_id || '-'}</td><td>${k.expires_at_text || '-'}</td><td>${k.note || ''}</td>`;
+          <td>${k.bound_device_id || '-'}</td><td>${k.expires_at_text || '-'}</td><td>${k.note || ''}</td>
+          <td>${!k.is_lifetime ? `<button class="btn" onclick="extendKey('${k.license_key}', 30, false)">+30 ngày</button> <button class="btn btn-green" onclick="extendKey('${k.license_key}', 0, true)">Lên Vĩnh viễn</button>` : 'Trọn đời'}</td>`;
         kb.appendChild(tr);
       });
+    }
+    async function extendKey(key, addDays, makeLifetime) {
+      const res = await fetch('/api/admin/keys/extend', {
+        method: 'POST',
+        headers: hdrs(),
+        body: JSON.stringify({ license_key: key, add_days: addDays, make_lifetime: makeLifetime }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || 'Lỗi gia hạn key');
+      loadAll();
     }
     async function genKeys() {
       const res = await fetch('/api/admin/keys/generate', {
@@ -291,6 +303,20 @@ class LicenseServerHandler(BaseHTTPRequestHandler):
                     note=str(data.get("note") or ""),
                 )
                 self._send_json({"ok": True, "keys": keys})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/admin/keys/extend":
+            if not self._check_admin():
+                return
+            try:
+                res = extend_license_key(
+                    raw_key=str(data.get("license_key") or data.get("key") or ""),
+                    add_days=int(data.get("add_days") or 30),
+                    make_lifetime=bool(data.get("make_lifetime", False)),
+                )
+                self._send_json(res)
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return

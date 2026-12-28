@@ -1,0 +1,55 @@
+# Hướng dẫn sử dụng Threads Video Studio v1.0.0
+
+Ứng dụng tạo video ngắn tự động (TikTok, YouTube Shorts, Facebook Reels) từ bài viết Threads, Reddit và nội dung kể chuyện. Hỗ trợ chạy trên **macOS** và **Windows**.
+
+---
+
+## 1. Cài đặt & Mở ứng dụng
+- **Trên macOS:** Click đúp vào file `run_desktop.command` (hoặc mở app `ThreadsVideo.app`).
+- **Trên Windows:** Click đúp vào file `run_desktop.bat` (hoặc mở `ThreadsVideo.exe`).
+
+---
+
+## 2. Kích hoạt Bản quyền (Dùng thử 7 ngày / Mua Key)
+1. Mở tab **🔑 Mua Key** trên thanh menu bên trái.
+2. Nếu là lần đầu sử dụng trên máy: bấm **Kích hoạt Free 7 ngày** để trải nghiệm miễn phí toàn bộ tính năng trong 7 ngày.
+3. Sau khi hết hạn 7 ngày dùng thử, bạn có thể chọn:
+   - **Gói Thuê 30 ngày:** `49.000đ`
+   - **Key Vĩnh viễn:** `499.000đ`
+4. Bấm nút thanh toán để hiển thị **mã QR VietQR** -> quét QR chuyển khoản đúng nội dung `TVM...` -> hệ thống tự động cấp Key và mở khóa ứng dụng ngay sau vài giây.
+
+---
+
+## 3. Các tính năng chính
+
+### 🎬 Tab Tạo video (Từ 1 Link Threads)
+1. Copy link bài viết trên Threads (dạng `https://www.threads.com/@user/post/...`).
+2. Dán vào ô nhập link -> bấm **Lấy bài**.
+3. Tick chọn bài gốc và các bình luận muốn đưa vào video (hoặc bấm **Vừa đủ 1 phút**).
+4. Tùy chỉnh ở cột giữa:
+   - **Giọng đọc & Tốc độ:** Chọn giọng VieNeu AI / EdgeTTS, bấm **Nghe thử**.
+   - **Nền video:** Tự xoay nền theo chủ đề, nền loang màu, hoặc chọn file video nền có sẵn.
+   - **Giao diện thẻ:** Bật/tắt thẻ nền đen, đặt thẻ ở giữa khung, che tên người đăng, in mờ tên kênh.
+   - **Nhạc nền & Âm lượng.**
+5. Bấm **▶ Tạo video** và xem trước ngay ở cột bên phải.
+
+### 🔥 Tab Săn Trend & Auto Bot
+- Chọn chủ đề (*Tâm sự, Công sở, Học đường, Tình cảm, Mẹo vặt...*) và từ khóa -> bấm **Quét Trend ngay** để lọc ra các bài đang nhiều lượt tương tác nhất.
+- Bấm **Chọn câu trong bài này** để chỉnh sửa chi tiết hoặc **Auto Bot** để máy tự động tìm và xuất video hàng loạt.
+
+### 📖 Tab Kể chuyện
+- Dán link bài Reddit/Facebook hoặc dán trực tiếp nội dung văn bản -> chọn phong cách hiển thị (**Thẻ nổi** hoặc **Phụ đề**) -> bấm **▶ Tạo Video Kể Chuyện**.
+
+### 🎞️ Tab Kho Video
+- Xem lại toàn bộ video đã tạo, lọc theo trạng thái **Chưa đăng / Đã đăng**, đẩy thẳng lên **YouTube Shorts, TikTok Studio, Facebook Reels**.
+
+### ⚙️ Tab Cài đặt
+- Gắn API Key Gemini (sửa chính tả & đọc tiếng Anh theo âm Việt chuẩn hơn), Pixabay API Key (tự săn video nền sạch), Telegram Bot (tự gửi video về điện thoại sau khi render xong).
+
+---
+
+## 4. Thông tin Liên hệ & Hỗ trợ (v1.0.0)
+- **Zalo / Hotline:** `09xx.xxx.xxx`
+- **Telegram:** `@admin_threadsvideo`
+- **Facebook:** `fb.com/threadsvideostudio`
+- **Email:** `support@threadsvideo.vn`

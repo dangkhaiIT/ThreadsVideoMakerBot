@@ -5,7 +5,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Threads Video — Studio Tạo Video Tự Động</title>
+  <title>Threads Video v1.0.0 — Studio Tạo Video Tự Động</title>
   <style>
     :root {
       --bg: #f3f4f6;
@@ -96,6 +96,40 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     .nav-btn.active { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }
     .nav-btn .ico { font-size: 17px; line-height: 1; }
     .sidebar-spacer { flex: 1; }
+    .theme-dock {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 4px;
+      margin-top: 4px;
+    }
+    .theme-opt {
+      width: 34px;
+      height: 30px;
+      border: none;
+      background: transparent;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+    }
+    .theme-opt.active {
+      background: var(--panel);
+      color: var(--text);
+      box-shadow: 0 1px 4px rgba(0,0,0,0.12);
+    }
+    .app-version-tag {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-top: 4px;
+    }
     .license-pill {
       font-size: 10px;
       font-weight: 700;
@@ -311,18 +345,24 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       <button class="nav-btn" onclick="switchTab('videos', this)"><span class="ico">🎞️</span><span>Kho Video</span></button>
       <button class="nav-btn" onclick="switchTab('voices', this)"><span class="ico">🎙️</span><span>Giọng đọc</span></button>
       <button class="nav-btn" onclick="switchTab('settings', this)"><span class="ico">⚙️</span><span>Cài đặt</span></button>
+      <button class="nav-btn" onclick="switchTab('guide', this)"><span class="ico">📘</span><span>Hướng dẫn</span></button>
       <button class="nav-btn" onclick="switchTab('billing', this)"><span class="ico">🔑</span><span>Mua Key</span></button>
 
       <div class="sidebar-spacer"></div>
       <div id="sidebarLicensePill" class="license-pill warn" onclick="switchTab('billing')">Đang kiểm tra...</div>
-      <button class="nav-btn" onclick="toggleTheme()" title="Đổi giao diện Sáng/Tối"><span class="ico">🌓</span><span>Giao diện</span></button>
+      <div class="theme-dock" title="Chế độ giao diện">
+        <button id="themeBtnLight" class="theme-opt active" onclick="setThemeMode('light')" title="Sáng">☀️</button>
+        <button id="themeBtnDark" class="theme-opt" onclick="setThemeMode('dark')" title="Tối">🌙</button>
+        <button id="themeBtnSystem" class="theme-opt" onclick="setThemeMode('system')" title="Theo hệ thống">🖥️</button>
+      </div>
+      <div class="app-version-tag">v1.0.0</div>
     </aside>
 
     <div class="main-area">
       <!-- Topbar -->
       <header class="topbar">
         <div class="topbar-left">
-          <span>Threads Video Studio</span>
+          <span>Threads Video Studio <span style="font-size:12px;color:var(--muted);font-weight:600;">v1.0.0</span></span>
           <span class="badge" id="topPlanBadge">Đang kiểm tra...</span>
         </div>
         <div class="topbar-right">
@@ -617,7 +657,80 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         </div>
       </section>
 
-      <!-- TAB 7: BILLING & LICENSE -->
+      <!-- TAB 7: GUIDE & CONTACT -->
+      <section id="tab-guide" class="tab-view">
+        <div class="page-container">
+          <div class="panel-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+              <h3 style="margin:0;">📘 Hướng dẫn sử dụng Threads Video Studio</h3>
+              <span class="badge">Phiên bản v1.0.0</span>
+            </div>
+            <p style="margin:0;font-size:13px;color:var(--muted);">Tài liệu hướng dẫn nhanh giúp bạn tạo video ngắn TikTok / YouTube Shorts / Facebook Reels từ Threads chỉ trong 1 phút.</p>
+          </div>
+
+          <div class="grid-2">
+            <div class="panel-box">
+              <h4 style="margin:0 0 8px;">1. Kích hoạt dùng thử 7 ngày hoặc nhập Key</h4>
+              <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--text);">
+                <li>Mở tab <b>🔑 Mua Key</b> -&gt; bấm <b>Kích hoạt Free 7 ngày</b> (mỗi máy được 1 lần dùng miễn phí 7 ngày).</li>
+                <li>Sau 7 ngày, bạn có thể chọn gói <b>Thuê 30 ngày (49.000đ)</b> hoặc <b>Key Vĩnh viễn (499.000đ)</b>, quét mã VietQR để hệ thống tự động mở khóa.</li>
+                <li>Nếu đã mua Key trực tiếp, nhập mã <code>TVM...</code> vào ô kích hoạt.</li>
+              </ul>
+            </div>
+
+            <div class="panel-box">
+              <h4 style="margin:0 0 8px;">2. Tạo Video từ 1 Link Threads</h4>
+              <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--text);">
+                <li>Copy link bài viết trên Threads -&gt; vào tab <b>🎬 Tạo video</b> -&gt; bấm <b>Dán</b> -&gt; <b>Lấy bài</b>.</li>
+                <li>Tick chọn các bình luận hay hoặc bấm <b>Vừa đủ 1 phút</b>.</li>
+                <li>Chọn giọng đọc, nền video, nhạc nền, thẻ đen/trắng ở cột giữa -&gt; bấm <b>▶ Tạo video</b>.</li>
+              </ul>
+            </div>
+
+            <div class="panel-box">
+              <h4 style="margin:0 0 8px;">3. Săn Trend &amp; Auto Bot tự động</h4>
+              <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--text);">
+                <li>Vào tab <b>🔥 Săn Trend</b>, chọn chủ đề (<i>Tâm sự, Công sở, Học đường, Mẹo vặt...</i>) -&gt; bấm <b>Quét Trend ngay</b>.</li>
+                <li>Chọn bài nhiều tim/bình luận để nạp sang trình chỉnh sửa hoặc bấm <b>Auto Bot</b> để máy tự làm hàng loạt.</li>
+              </ul>
+            </div>
+
+            <div class="panel-box">
+              <h4 style="margin:0 0 8px;">4. Kể chuyện &amp; Đăng đa kênh</h4>
+              <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--text);">
+                <li>Tab <b>📖 Kể chuyện</b>: dán link Reddit / Facebook hoặc nội dung truyện dài để tạo video lồng tiếng.</li>
+                <li>Tab <b>🎞️ Kho Video</b>: xem lại video đã xuất, đẩy thẳng lên <b>YouTube Shorts, TikTok Studio, Facebook Reels</b>.</li>
+                <li>Tab <b>⚙️ Cài đặt</b>: gắn API Key Gemini (sửa chính tả thông minh), Telegram Bot nhận video tự động về điện thoại.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="panel-box">
+            <h4 style="margin:0 0 10px;">📞 Liên hệ Hỗ trợ &amp; Mua Key</h4>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;font-size:13px;">
+              <div style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
+                <b>💬 Zalo / SĐT Hỗ trợ:</b><br/>
+                <span id="contactZalo">09xx.xxx.xxx (Hỗ trợ 24/7)</span>
+              </div>
+              <div style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
+                <b>✈️ Telegram Admin:</b><br/>
+                <span id="contactTelegram">@admin_threadsvideo</span>
+              </div>
+              <div style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
+                <b>📘 Facebook / Fanpage:</b><br/>
+                <span id="contactFacebook">fb.com/threadsvideostudio</span>
+              </div>
+              <div style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
+                <b>📧 Email Hỗ trợ:</b><br/>
+                <span id="contactEmail">support@threadsvideo.vn</span>
+              </div>
+            </div>
+            <p style="margin:10px 0 0;font-size:12px;color:var(--muted);">Phiên bản ứng dụng: <b>Threads Video Studio v1.0.0</b> · Hỗ trợ macOS &amp; Windows.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 8: BILLING & LICENSE -->
       <section id="tab-billing" class="tab-view">
         <div class="page-container">
           <div class="panel-box">
@@ -737,9 +850,15 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       return data;
     }
 
-    function toggleTheme() {
-      document.body.classList.toggle('dark');
-      localStorage.setItem('tvm_theme', document.body.classList.contains('dark') ? 'dark' : 'light');
+    function setThemeMode(mode) {
+      localStorage.setItem('tvm_theme_mode', mode);
+      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const useDark = mode === 'dark' || (mode === 'system' && prefersDark);
+      document.body.classList.toggle('dark', useDark);
+      ['Light', 'Dark', 'System'].forEach(k => {
+        const el = document.getElementById('themeBtn' + k);
+        if (el) el.classList.toggle('active', mode === k.toLowerCase());
+      });
     }
 
     function switchTab(name, btnEl = null) {
@@ -1306,7 +1425,8 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     }
 
     (function init() {
-      if (localStorage.getItem('tvm_theme') === 'dark') document.body.classList.add('dark');
+      const savedMode = localStorage.getItem('tvm_theme_mode') || 'light';
+      setThemeMode(savedMode);
       refreshLicenseStatus();
       loadVoicesAndMedia();
     })();

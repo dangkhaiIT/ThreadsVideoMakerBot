@@ -107,7 +107,7 @@ def main() -> None:
         return
 
     webview.create_window(
-        "Threads Video",
+        "Threads Video v1.0.0",
         app_url,
         width=1360,
         height=860,
