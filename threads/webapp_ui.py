@@ -877,6 +877,12 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     let statusPollTimer = null;
 
     function getDeviceId() {
+      const qs = new URLSearchParams(window.location.search);
+      const hw = (qs.get('hw_id') || '').trim();
+      if (hw) {
+        localStorage.setItem('tvm_device_id', hw);
+        return hw;
+      }
       let id = localStorage.getItem('tvm_device_id');
       if (!id) {
         id = 'dev_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
