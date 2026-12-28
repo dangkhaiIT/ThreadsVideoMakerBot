@@ -326,6 +326,29 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     .trend-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px; background: var(--panel-2); display: flex; flex-direction: column; gap: 8px; }
     code.key-code { background: var(--panel-2); padding: 3px 7px; border-radius: 6px; border: 1px solid var(--border); font-family: ui-monospace, monospace; font-weight: 700; }
 
+    .toast-box {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      z-index: 2000;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .toast-item {
+      background: #0f172a;
+      color: #fff;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 10px 24px rgba(0,0,0,0.28);
+      max-width: 380px;
+      pointer-events: auto;
+    }
+    .toast-item.ok { background: #15803d; }
+    .toast-item.err { background: #b91c1c; }
     /* Modal */
     .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: none; align-items: center; justify-content: center; z-index: 999; padding: 16px; }
     .modal-backdrop.open { display: flex; }
@@ -851,6 +874,8 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       </footer>
     </div>
   </div>
+
+  <div id="toastBox" class="toast-box"></div>
 
   <!-- Lock Modal -->
   <div id="lockModal" class="modal-backdrop">
@@ -1551,9 +1576,9 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               <b>Dung lượng:</b> ${v.size_mb || '?'} MB · <b>Trạng thái:</b> ${v.any_posted ? '✅ Đã đăng' : '⏳ Chưa đăng'}
             </div>
             <div style="display:flex;flex-direction:column;gap:6px;">
-              <button class="btn btn-primary" onclick="uploadVideoPlatform('youtube','${encName}')">▶️ Đăng YouTube Shorts</button>
-              <button class="btn btn-accent" onclick="uploadVideoPlatform('tiktok','${encName}')">📱 Đăng TikTok Studio</button>
-              <button class="btn btn-green" onclick="uploadVideoPlatform('facebook','${encName}')">📘 Đăng Facebook Reels</button>
+              <button class="btn btn-primary" onclick="uploadVideoPlatform('youtube','${encName}', this)">▶️ Đăng YouTube Shorts</button>
+              <button class="btn btn-accent" onclick="uploadVideoPlatform('tiktok','${encName}', this)">📱 Đăng TikTok Studio</button>
+              <button class="btn btn-green" onclick="uploadVideoPlatform('facebook','${encName}', this)">📘 Đăng Facebook Reels</button>
               <button class="btn" onclick="openVideoInFolder('${encName}')">📂 Mở thư mục chứa video</button>
             </div>
           </div>
@@ -1570,18 +1595,39 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       document.getElementById('postKitModal').classList.add('open');
     }
 
-    async function uploadVideoPlatform(platform, encName) {
+    let _uploadingKeys = new Set();
+
+    function showToast(msg, kind = 'ok') {
+      const box = document.getElementById('toastBox');
+      if (!box) return;
+      const el = document.createElement('div');
+      el.className = 'toast-item ' + kind;
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => { el.remove(); }, 4500);
+    }
+
+    async function uploadVideoPlatform(platform, encName, btnEl = null) {
       const name = decodeURIComponent(encName);
+      const lockKey = platform + ':' + name;
+      if (_uploadingKeys.has(lockKey)) return;
+      _uploadingKeys.add(lockKey);
+      const oldTxt = btnEl ? btnEl.textContent : '';
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = '⏳ Đang đẩy...'; }
       const endpoint = platform === 'youtube' ? '/api/videos/youtube-upload' : (platform === 'tiktok' ? '/api/videos/tiktok-upload' : '/api/videos/facebook-upload');
       document.getElementById('bottomStatus').textContent = `Đang đẩy ${name} lên ${platform.toUpperCase()}...`;
       try {
-        const res = await api(endpoint, 'POST', { name });
-        alert(`✅ Đã đẩy ${name} lên ${platform.toUpperCase()} thành công!`);
+        await api(endpoint, 'POST', { name });
+        showToast(`✅ Đã đẩy ${name} lên ${platform.toUpperCase()} thành công!`, 'ok');
         document.getElementById('bottomStatus').textContent = `✅ Đã đẩy ${name} lên ${platform.toUpperCase()}!`;
+        if (btnEl) btnEl.textContent = `✅ Đã đăng ${platform.toUpperCase()}`;
         loadVideosList();
       } catch (e) {
-        alert('❌ ' + e.message);
+        showToast('❌ ' + e.message, 'err');
         document.getElementById('bottomStatus').textContent = 'Lỗi upload: ' + e.message;
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = oldTxt; }
+      } finally {
+        _uploadingKeys.delete(lockKey);
       }
     }
 
