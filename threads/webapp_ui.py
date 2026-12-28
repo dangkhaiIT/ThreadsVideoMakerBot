@@ -1456,29 +1456,32 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         const res = await api('/api/videos');
         const box = document.getElementById('videosGridBox');
         box.innerHTML = '';
-        const isPosted = (v) => Boolean(
-          v.any_posted
-          || (v.yt_upload && v.yt_upload.video_id)
-          || (v.tt_upload && v.tt_upload.ok)
-          || (v.fb_upload && v.fb_upload.ok)
-        );
+        const getPlats = (v) => {
+          const yt = Boolean(v.youtube_posted || (v.yt_upload && v.yt_upload.video_id));
+          const tt = Boolean(v.tiktok_posted || (v.tt_upload && v.tt_upload.ok));
+          const fb = Boolean(v.fb_upload && v.fb_upload.ok);
+          return { yt, tt, fb, allThree: yt && tt && fb };
+        };
         let list = res.videos || [];
         window._libraryVideos = list;
-        if (currentVideoFilter === 'unpub') list = list.filter(v => !isPosted(v));
-        if (currentVideoFilter === 'pub') list = list.filter(v => isPosted(v));
+        if (currentVideoFilter === 'unpub') list = list.filter(v => !getPlats(v).allThree);
+        if (currentVideoFilter === 'pub') list = list.filter(v => getPlats(v).allThree);
         list.slice(0, 40).forEach((v, vIdx) => {
           const fname = v.name || v.filename || '';
           const encName = encodeURIComponent(fname);
           const vurl = v.url || ('/videos/' + encName);
-          const hasYt = Boolean(v.youtube_posted || (v.yt_upload && v.yt_upload.video_id));
-          const hasTt = Boolean(v.tiktok_posted || (v.tt_upload && v.tt_upload.ok));
-          const hasFb = Boolean(v.fb_upload && v.fb_upload.ok);
-          const posted = isPosted(v);
+          const pState = getPlats(v);
+          const hasYt = pState.yt;
+          const hasTt = pState.tt;
+          const hasFb = pState.fb;
+          const posted = pState.allThree;
           const plats = [];
           if (hasYt) plats.push('YT');
-          if (hasTt) plats.push('TT');
           if (hasFb) plats.push('FB');
-          const statusTxt = posted ? `✅ Đã đăng (${plats.join(' · ')})` : '⏳ Chưa đăng';
+          if (hasTt) plats.push('TT');
+          const statusTxt = posted
+            ? `✅ Đã đăng đủ 3/3 (YT · FB · TT)`
+            : (plats.length ? `⏳ Đã up ${plats.length}/3 (${plats.join(' · ')})` : '⏳ Chưa đăng');
           const ytBtnCls = hasYt ? 'btn btn-green' : 'btn';
           const fbBtnCls = hasFb ? 'btn btn-green' : 'btn';
           const ttBtnCls = hasTt ? 'btn btn-green' : 'btn';
