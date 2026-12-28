@@ -17,14 +17,14 @@ LICENSING_DB_PATH = Path("video_creation") / "data" / "licensing.db"
 _DB_LOCK = threading.Lock()
 
 PLANS: Dict[str, Dict[str, Any]] = {
-    "trial_7d": {
-        "id": "trial_7d",
-        "name": "Dùng thử 7 ngày",
+    "trial_3d": {
+        "id": "trial_3d",
+        "name": "Dùng thử 3 ngày",
         "price_vnd": 0,
-        "duration_days": 7,
+        "duration_days": 3,
         "is_lifetime": False,
-        "prefix": "TVM7D",
-        "description": "Trải nghiệm đầy đủ tính năng tạo video Threads trong 7 ngày miễn phí (mỗi thiết bị 1 lần).",
+        "prefix": "TVM3D",
+        "description": "Trải nghiệm đầy đủ tính năng tạo video Threads trong 3 ngày miễn phí (mỗi thiết bị 1 lần).",
     },
     "rent_30d": {
         "id": "rent_30d",
@@ -161,9 +161,9 @@ def get_license_status(device_id: str) -> Dict[str, Any]:
                     "trial_used": trial_used,
                     "trial_eligible": not trial_used,
                     "locked_reason": (
-                        "Bạn đã dùng hết 7 ngày miễn phí. Vui lòng mua gói 30 ngày (49k) hoặc Key Vĩnh viễn (499k) để tiếp tục."
+                        "Bạn đã dùng hết 3 ngày miễn phí. Vui lòng mua gói 30 ngày (49k) hoặc Key Vĩnh viễn (499k) để tiếp tục."
                         if trial_used
-                        else "Chưa kích hoạt bản quyền. Bạn có thể bấm Dùng thử 7 ngày miễn phí hoặc nhập Key."
+                        else "Chưa kích hoạt bản quyền. Bạn có thể bấm Dùng thử 3 ngày miễn phí hoặc nhập Key."
                     ),
                 }
 
@@ -248,20 +248,20 @@ def start_free_trial(device_id: str) -> Dict[str, Any]:
         raise ValueError("Thiếu device_id để kích hoạt dùng thử.")
 
     now = _now_ts()
-    expires_at = now + 7 * 86400
+    expires_at = now + 3 * 86400
     with _DB_LOCK:
         conn = _get_conn()
         try:
             dev = _ensure_device(conn, clean_dev)
             if int(dev["trial_used"]) == 1:
                 raise PermissionError(
-                    "Thiết bị này đã sử dụng lượt dùng thử 7 ngày miễn phí trước đó. Vui lòng mua gói 30 ngày (49k) hoặc Key Vĩnh viễn (499k)."
+                    "Thiết bị này đã sử dụng lượt dùng thử 3 ngày miễn phí trước đó. Vui lòng mua gói 30 ngày (49k) hoặc Key Vĩnh viễn (499k)."
                 )
-            key = _generate_key_code("trial_7d")
+            key = _generate_key_code("trial_3d")
             conn.execute(
                 """
                 INSERT INTO licenses (license_key, plan, duration_days, is_lifetime, status, bound_device_id, activated_at, expires_at, note, created_at)
-                VALUES (?, 'trial_7d', 7, 0, 'active', ?, ?, ?, 'Auto 7-day free trial', ?)
+                VALUES (?, 'trial_3d', 3, 0, 'active', ?, ?, ?, 'Auto 3-day free trial', ?)
                 """,
                 (key, clean_dev, now, expires_at, now),
             )
@@ -296,8 +296,8 @@ def activate_license_key(device_id: str, raw_key: str) -> Dict[str, Any]:
                 raise PermissionError("Mã Key này đã bị khóa/thu hồi.")
 
             plan = lic["plan"]
-            if plan == "trial_7d" and int(dev["trial_used"]) == 1 and lic["bound_device_id"] != clean_dev:
-                raise PermissionError("Thiết bị này đã hết lượt dùng thử 7 ngày miễn phí, không thể nhập thêm key 7 ngày.")
+            if plan in ("trial_3d", "trial_7d") and int(dev["trial_used"]) == 1 and lic["bound_device_id"] != clean_dev:
+                raise PermissionError("Thiết bị này đã hết lượt dùng thử 3 ngày miễn phí, không thể nhập thêm key dùng thử.")
 
             bound = lic["bound_device_id"]
             if bound and bound != clean_dev:
@@ -323,7 +323,7 @@ def activate_license_key(device_id: str, raw_key: str) -> Dict[str, Any]:
                 """,
                 (clean_dev, activated_at, expires_at, key),
             )
-            trial_flag = 1 if (int(dev["trial_used"]) == 1 or plan == "trial_7d") else 0
+            trial_flag = 1 if (int(dev["trial_used"]) == 1 or plan in ("trial_3d", "trial_7d")) else 0
             conn.execute(
                 "UPDATE devices SET active_key = ?, trial_used = ?, last_seen_at = ? WHERE device_id = ?",
                 (key, trial_flag, now, clean_dev),
@@ -363,7 +363,7 @@ def extend_license_key(raw_key: str, add_days: int = 30, make_lifetime: bool = F
                 base_ts = max(now, int(lic["expires_at"] or 0))
                 new_exp = base_ts + days * 86400
                 new_status = "active" if lic["bound_device_id"] else "unused"
-                new_plan = "rent_30d" if lic["plan"] == "trial_7d" else lic["plan"]
+                new_plan = "rent_30d" if lic["plan"] in ("trial_3d", "trial_7d") else lic["plan"]
                 conn.execute(
                     """
                     UPDATE licenses

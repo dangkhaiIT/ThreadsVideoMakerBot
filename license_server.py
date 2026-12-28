@@ -80,7 +80,7 @@ ADMIN_HTML = r"""<!DOCTYPE html>
       <h3>Tạo License Key thủ công</h3>
       <div class="row">
         <select id="plan">
-          <option value="trial_7d">Key 7 ngày (Free)</option>
+          <option value="trial_3d">Key 3 ngày (Free)</option>
           <option value="rent_30d" selected>Key 30 ngày (49.000đ)</option>
           <option value="lifetime">Key Vĩnh viễn (499.000đ)</option>
         </select>

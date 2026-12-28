@@ -10,10 +10,10 @@
 
 ---
 
-## 2. Kích hoạt Bản quyền (Dùng thử 7 ngày / Mua Key)
+## 2. Kích hoạt Bản quyền (Dùng thử 3 ngày / Mua Key)
 1. Mở tab **🔑 Mua Key** trên thanh menu bên trái.
-2. Nếu là lần đầu sử dụng trên máy: bấm **Kích hoạt Free 7 ngày** để trải nghiệm miễn phí toàn bộ tính năng trong 7 ngày.
-3. Sau khi hết hạn 7 ngày dùng thử, bạn có thể chọn:
+2. Nếu là lần đầu sử dụng trên máy: bấm **Kích hoạt Free 3 ngày** để trải nghiệm miễn phí toàn bộ tính năng trong 3 ngày.
+3. Sau khi hết hạn 3 ngày dùng thử, bạn có thể chọn:
    - **Gói Thuê 30 ngày:** `49.000đ`
    - **Key Vĩnh viễn:** `499.000đ`
 4. Bấm nút thanh toán để hiển thị **mã QR VietQR** -> quét QR chuyển khoản đúng nội dung `TVM...` -> hệ thống tự động cấp Key và mở khóa ứng dụng ngay sau vài giây.

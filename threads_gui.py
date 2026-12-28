@@ -1470,7 +1470,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     const res = await fetch(path, opts);
     const data = await res.json().catch(() => ({}));
     if (res.status === 402) {
-      openLicenseModal(data.error || 'Tài khoản đã hết hạn dùng thử 7 ngày. Vui lòng mua gói 30 ngày (49k) hoặc Key Vĩnh viễn (499k).');
+      openLicenseModal(data.error || 'Tài khoản đã hết hạn dùng thử 3 ngày. Vui lòng mua gói 30 ngày (49k) hoặc Key Vĩnh viễn (499k).');
     }
     return data;
   }
@@ -2917,12 +2917,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
         if (detail) detail.innerHTML = `Gói hiện tại: <b>${st.plan_label}</b> · Key: <code>${st.key}</code> · Hạn: <b>${st.expires_at_text}</b>`;
         if (trialBtn) { trialBtn.disabled = true; trialBtn.textContent = 'Đã kích hoạt'; }
       } else {
-        el.textContent = st.trial_eligible ? '🎁 Chưa kích hoạt (Free 7 ngày)' : '🔒 Hết hạn — Mua Key';
+        el.textContent = st.trial_eligible ? '🎁 Chưa kích hoạt (Free 3 ngày)' : '🔒 Hết hạn — Mua Key';
         el.style.color = st.trial_eligible ? '#fbbf24' : '#f87171';
         if (detail) detail.textContent = st.locked_reason || 'Chưa kích hoạt bản quyền.';
         if (trialBtn) {
           trialBtn.disabled = !st.trial_eligible;
-          trialBtn.textContent = st.trial_eligible ? '🎁 Kích hoạt Dùng thử 7 ngày (0đ)' : 'Đã hết lượt Free 7 ngày';
+          trialBtn.textContent = st.trial_eligible ? '🎁 Kích hoạt Dùng thử 3 ngày (0đ)' : 'Đã hết lượt Free 3 ngày';
         }
       }
     } catch {}
@@ -2947,7 +2947,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     const res = await api('/api/license/start-trial', 'POST', { device_id: getDesktopDeviceId() });
     if (!res.ok) return alert(res.error || 'Không thể kích hoạt dùng thử');
     await refreshLicenseBadge();
-    alert('Kích hoạt thành công gói Dùng thử 7 ngày miễn phí!');
+    alert('Kích hoạt thành công gói Dùng thử 3 ngày miễn phí!');
   }
 
   async function activateKeyModal() {
@@ -3015,10 +3015,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:14px;">
       <div style="background:#0f172a;border:1px solid #24324d;border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px;">
-        <div style="font-weight:700;">🎁 Dùng thử 7 ngày</div>
+        <div style="font-weight:700;">🎁 Dùng thử 3 ngày</div>
         <div style="font-size:20px;font-weight:800;">0đ</div>
-        <div style="font-size:12px;color:#94a3b8;flex:1;">Mỗi máy được dùng thử miễn phí 7 ngày. Hết 7 ngày cần mua key.</div>
-        <button id="btnModalTrial" class="btn btn-secondary" onclick="startFreeTrialModal()">🎁 Kích hoạt Dùng thử 7 ngày (0đ)</button>
+        <div style="font-size:12px;color:#94a3b8;flex:1;">Mỗi máy được dùng thử miễn phí 3 ngày. Hết 3 ngày cần mua key.</div>
+        <button id="btnModalTrial" class="btn btn-secondary" onclick="startFreeTrialModal()">🎁 Kích hoạt Dùng thử 3 ngày (0đ)</button>
       </div>
       <div style="background:#0f172a;border:1px solid #2563eb;border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px;">
         <div style="font-weight:700;">⚡ Thuê App 30 ngày</div>

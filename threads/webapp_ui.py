@@ -670,10 +670,10 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
 
           <div class="grid-2">
             <div class="panel-box">
-              <h4 style="margin:0 0 8px;">1. Kích hoạt dùng thử 7 ngày hoặc nhập Key</h4>
+              <h4 style="margin:0 0 8px;">1. Kích hoạt dùng thử 3 ngày hoặc nhập Key</h4>
               <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--text);">
-                <li>Mở tab <b>🔑 Mua Key</b> -&gt; bấm <b>Kích hoạt Free 7 ngày</b> (mỗi máy được 1 lần dùng miễn phí 7 ngày).</li>
-                <li>Sau 7 ngày, bạn có thể chọn gói <b>Thuê 30 ngày (49.000đ)</b> hoặc <b>Key Vĩnh viễn (499.000đ)</b>, quét mã VietQR để hệ thống tự động mở khóa.</li>
+                <li>Mở tab <b>🔑 Mua Key</b> -&gt; bấm <b>Kích hoạt Free 3 ngày</b> (mỗi máy được 1 lần dùng miễn phí 3 ngày).</li>
+                <li>Sau 3 ngày, bạn có thể chọn gói <b>Thuê 30 ngày (49.000đ)</b> hoặc <b>Key Vĩnh viễn (499.000đ)</b>, quét mã VietQR để hệ thống tự động mở khóa.</li>
                 <li>Nếu đã mua Key trực tiếp, nhập mã <code>TVM...</code> vào ô kích hoạt.</li>
               </ul>
             </div>
@@ -748,10 +748,10 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
 
           <div class="plans-grid">
             <div class="plan-card">
-              <div style="font-weight:700;font-size:16px;">🎁 Dùng thử 7 ngày</div>
-              <div class="plan-price">0đ <span style="font-size:13px;font-weight:500;color:var(--muted);">/ 7 ngày</span></div>
-              <div class="plan-desc">Dùng thử miễn phí toàn bộ tính năng trong 7 ngày đầu tiên (mỗi máy 1 lần). Hết 7 ngày cần mua key.</div>
-              <button id="startTrialBtn" class="btn btn-primary" onclick="startFreeTrial()">Kích hoạt Free 7 ngày</button>
+              <div style="font-weight:700;font-size:16px;">🎁 Dùng thử 3 ngày</div>
+              <div class="plan-price">0đ <span style="font-size:13px;font-weight:500;color:var(--muted);">/ 3 ngày</span></div>
+              <div class="plan-desc">Dùng thử miễn phí toàn bộ tính năng trong 3 ngày đầu tiên (mỗi máy 1 lần). Hết 3 ngày cần mua key.</div>
+              <button id="startTrialBtn" class="btn btn-primary" onclick="startFreeTrial()">Kích hoạt Free 3 ngày</button>
             </div>
 
             <div class="plan-card">
@@ -874,7 +874,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     }
 
     function openLockModal(msg) {
-      document.getElementById('lockModalMsg').textContent = msg || 'Tài khoản đã hết hạn dùng thử 7 ngày. Vui lòng mua gói 30 ngày (49k) hoặc Key Vĩnh viễn (499k).';
+      document.getElementById('lockModalMsg').textContent = msg || 'Tài khoản đã hết hạn dùng thử 3 ngày. Vui lòng mua gói 30 ngày (49k) hoặc Key Vĩnh viễn (499k).';
       document.getElementById('lockModal').classList.add('open');
     }
     function closeLockModal() { document.getElementById('lockModal').classList.remove('open'); }
@@ -904,12 +904,12 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           trialBtn.textContent = 'Đã kích hoạt';
         } else {
           pill.className = st.trial_eligible ? 'license-pill warn' : 'license-pill bad';
-          pill.textContent = st.trial_eligible ? 'Free 7 ngày' : 'Hết hạn';
+          pill.textContent = st.trial_eligible ? 'Free 3 ngày' : 'Hết hạn';
           badge.className = 'badge red';
-          badge.textContent = st.trial_eligible ? 'Chưa kích hoạt (Free 7 ngày)' : 'Đã hết hạn dùng thử';
+          badge.textContent = st.trial_eligible ? 'Chưa kích hoạt (Free 3 ngày)' : 'Đã hết hạn dùng thử';
           detail.textContent = st.locked_reason || 'Chưa kích hoạt bản quyền.';
           trialBtn.disabled = !st.trial_eligible;
-          trialBtn.textContent = st.trial_eligible ? 'Kích hoạt Free 7 ngày' : 'Đã dùng hết lượt Free';
+          trialBtn.textContent = st.trial_eligible ? 'Kích hoạt Free 3 ngày' : 'Đã dùng hết lượt Free';
         }
       } catch {}
     }
@@ -918,7 +918,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       try {
         await api('/api/license/start-trial', 'POST', { device_id: getDeviceId() });
         await refreshLicenseStatus();
-        alert('Đã kích hoạt gói Dùng thử 7 ngày miễn phí thành công!');
+        alert('Đã kích hoạt gói Dùng thử 3 ngày miễn phí thành công!');
       } catch (e) { alert(e.message); }
     }
 
