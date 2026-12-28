@@ -49,53 +49,201 @@ ADMIN_HTML = r"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Threads Video — Web Quản Trị Key & Thanh Toán</title>
+  <title>Threads Video — Admin Dashboard</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif; background:#f3f4f6; color:#111827; margin:0; padding:24px; }
-    .wrap { max-width: 1040px; margin:0 auto; display:flex; flex-direction:column; gap:16px; }
-    .card { background:#fff; border:1px solid #e5e7eb; border-radius:14px; padding:18px; box-shadow:0 2px 8px rgba(0,0,0,0.04); }
-    h2, h3 { margin:0 0 10px; }
-    .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-    input, select { padding:8px 11px; border:1px solid #d1d5db; border-radius:8px; font-size:13px; }
-    .btn { padding:8px 14px; border-radius:8px; border:1px solid #d1d5db; background:#f9fafb; font-weight:600; cursor:pointer; font-size:13px; }
-    .btn-primary { background:#111827; color:#fff; border-color:#111827; }
-    .btn-green { background:#16a34a; color:#fff; border-color:#16a34a; }
-    table { width:100%; border-collapse:collapse; font-size:13px; }
-    th, td { text-align:left; padding:8px 10px; border-bottom:1px solid #e5e7eb; }
-    th { color:#6b7280; }
-    code { background:#f3f4f6; padding:2px 6px; border-radius:6px; font-weight:700; }
-    .badge { padding:3px 8px; border-radius:999px; font-size:12px; font-weight:600; background:#f3f4f6; }
-    .badge.paid { background:#dcfce7; color:#15803d; }
+    :root {
+      --bg: #f1f5f9;
+      --panel: #ffffff;
+      --panel-2: #f8fafc;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #0f172a;
+      --accent: #2563eb;
+      --green: #16a34a;
+      --amber: #d97706;
+      --red: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+    }
+    .sidebar {
+      width: 230px;
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 20px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 8px 16px;
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+      margin-bottom: 8px;
+    }
+    .brand-icon {
+      width: 36px; height: 36px; border-radius: 10px;
+      background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 800; color: #fff; font-size: 14px;
+    }
+    .nav-item {
+      padding: 10px 12px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: #94a3b8;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      border: none;
+      background: transparent;
+      text-align: left;
+      width: 100%;
+    }
+    .nav-item:hover { background: rgba(255,255,255,0.06); color: #fff; }
+    .nav-item.active { background: rgba(59,130,246,0.2); color: #fff; }
+    .main { flex: 1; padding: 22px 26px; overflow-y: auto; min-width: 0; }
+    .topbar {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+      margin-bottom: 18px;
+    }
+    .topbar h1 { margin: 0; font-size: 20px; font-weight: 800; }
+    .auth-bar { display: flex; gap: 8px; align-items: center; }
+    .input, select {
+      padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px;
+      background: var(--panel); color: var(--text); font-size: 13px; outline: none;
+    }
+    .input:focus, select:focus { border-color: var(--accent); }
+    .btn {
+      padding: 8px 13px; border-radius: 9px; border: 1px solid var(--border);
+      background: var(--panel); color: var(--text); font-weight: 600; cursor: pointer; font-size: 12.5px;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--panel-2); }
+    .btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .btn-primary:hover { opacity: 0.9; background: var(--primary); }
+    .btn-accent { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .btn-green { background: var(--green); color: #fff; border-color: var(--green); }
+    .btn-red { background: var(--red); color: #fff; border-color: var(--red); }
+
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 14px; margin-bottom: 18px;
+    }
+    .kpi-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px;
+      box-shadow: 0 1px 4px rgba(15,23,42,0.04);
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 6px; }
+    .kpi-val { font-size: 24px; font-weight: 800; }
+
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 18px;
+      box-shadow: 0 1px 4px rgba(15,23,42,0.04); margin-bottom: 18px;
+    }
+    .card-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+    .card-head h3 { margin: 0; font-size: 15.5px; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.3px; }
+    tr:hover td { background: var(--panel-2); }
+    code.key {
+      background: #f1f5f9; border: 1px solid #cbd5e1; padding: 4px 8px; border-radius: 7px;
+      font-family: ui-monospace, SFMono-Regular, monospace; font-weight: 700; font-size: 12px; cursor: pointer;
+    }
+    .pill {
+      display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+    }
+    .pill.active, .pill.paid { background: #dcfce7; color: #15803d; }
+    .pill.unused { background: #dbeafe; color: #1d4ed8; }
+    .pill.pending { background: #fef3c7; color: #b45309; }
+    .pill.revoked, .pill.expired { background: #fee2e2; color: #b91c1c; }
+    .actions-row { display: flex; gap: 5px; flex-wrap: wrap; }
+    @media (max-width: 860px) { .sidebar { display: none; } }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="card">
-      <h2>🔑 Web Quản Trị Key & Doanh Thu — Threads Video</h2>
-      <p style="margin:0 0 12px;color:#6b7280;font-size:13px;">Trang này chạy trên Server riêng của bạn. Khách dùng Desktop App sẽ không thấy trang này.</p>
-      <div class="row">
-        <input id="sec" type="password" placeholder="Nhập ADMIN_SECRET" style="width:220px;" />
-        <button class="btn btn-primary" onclick="loadAll()">Đăng nhập / Tải dữ liệu</button>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-icon">TV</div>
+      <div>
+        <div style="font-weight:800;font-size:14px;">Threads Video</div>
+        <div style="font-size:11px;color:#94a3b8;">Admin Portal v1.0.0</div>
+      </div>
+    </div>
+    <button class="nav-item active" onclick="scrollToSec('sec-kpi', this)">📊 Tổng quan Doanh thu</button>
+    <button class="nav-item" onclick="scrollToSec('sec-create', this)">➕ Tạo Key mới</button>
+    <button class="nav-item" onclick="scrollToSec('sec-orders', this)">💳 Đơn hàng chuyển khoản</button>
+    <button class="nav-item" onclick="scrollToSec('sec-keys', this)">🔑 Danh sách Key</button>
+    <div style="flex:1;"></div>
+    <div style="font-size:11.5px;color:#64748b;padding:8px;">Backend: <b id="dbTypeTag" style="color:#93c5fd;">...</b></div>
+  </aside>
+
+  <main class="main">
+    <div class="topbar" id="sec-kpi">
+      <div>
+        <h1>Quản trị Kinh doanh &amp; License Key</h1>
+        <div style="font-size:12.5px;color:var(--muted);">Theo dõi doanh thu, duyệt đơn tự động và quản lý bản quyền khách hàng</div>
+      </div>
+      <div class="auth-bar">
+        <input id="sec" type="password" class="input" placeholder="ADMIN_SECRET (nếu có)" style="width:200px;" />
+        <button class="btn btn-primary" onclick="loadAll()">🔄 Tải dữ liệu</button>
       </div>
     </div>
 
-    <div class="card">
-      <h3>Tạo License Key thủ công</h3>
-      <div class="row">
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">💰 Doanh thu đã thu</div>
+        <div class="kpi-val" id="kpiRev" style="color:var(--green);">0đ</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">✅ Key đang hoạt động</div>
+        <div class="kpi-val" id="kpiActive">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">🎟️ Key chưa sử dụng</div>
+        <div class="kpi-val" id="kpiUnused" style="color:var(--accent);">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">⏳ Đơn chờ chuyển khoản</div>
+        <div class="kpi-val" id="kpiPending" style="color:var(--amber);">0</div>
+      </div>
+    </div>
+
+    <div class="card" id="sec-create">
+      <div class="card-head">
+        <h3>➕ Tạo License Key mới</h3>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <select id="plan">
           <option value="trial_3d">Key 3 ngày (Free)</option>
           <option value="rent_30d" selected>Key 30 ngày (49.000đ)</option>
           <option value="lifetime">Key Vĩnh viễn (499.000đ)</option>
         </select>
-        <input id="count" type="number" min="1" max="50" value="1" style="width:80px;" />
-        <input id="note" placeholder="Ghi chú (tên khách / SĐT / Zalo)" style="width:240px;" />
-        <button class="btn btn-primary" onclick="genKeys()">+ Tạo Key</button>
+        <input id="count" type="number" class="input" min="1" max="50" value="1" style="width:80px;" title="Số lượng key" />
+        <input id="note" class="input" placeholder="Ghi chú khách hàng (Tên / Zalo / SĐT)" style="flex:1;min-width:220px;" />
+        <button class="btn btn-accent" onclick="genKeys()">+ Tạo Key ngay</button>
       </div>
       <div id="newKeys" style="margin-top:10px;font-size:13px;"></div>
     </div>
 
-    <div class="card">
-      <h3>Đơn hàng chuyển khoản gần đây</h3>
+    <div class="card" id="sec-orders">
+      <div class="card-head">
+        <h3>💳 Đơn hàng chuyển khoản gần đây</h3>
+        <span style="font-size:12px;color:var(--muted);">Tự động khớp Webhook SePay/Casso hoặc bấm xác nhận tay</span>
+      </div>
       <div style="overflow-x:auto;">
         <table>
           <thead><tr><th>Mã CK</th><th>Gói</th><th>Số tiền</th><th>Trạng thái</th><th>Key tự cấp</th><th>Thời gian</th><th>Thao tác</th></tr></thead>
@@ -104,77 +252,141 @@ ADMIN_HTML = r"""<!DOCTYPE html>
       </div>
     </div>
 
-    <div class="card">
-      <h3>Danh sách Key trong Database</h3>
+    <div class="card" id="sec-keys">
+      <div class="card-head">
+        <h3>🔑 Danh sách Key trong Database</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input id="searchKey" class="input" placeholder="Tìm Key / Ghi chú / Mã máy..." style="width:220px;" oninput="renderKeysTable()" />
+          <select id="filterStatus" onchange="renderKeysTable()">
+            <option value="all">Tất cả trạng thái</option>
+            <option value="active">Đang hoạt động</option>
+            <option value="unused">Chưa dùng</option>
+            <option value="expired">Hết hạn</option>
+            <option value="revoked">Đã khoá</option>
+          </select>
+        </div>
+      </div>
       <div style="overflow-x:auto;">
         <table>
-          <thead><tr><th>Key</th><th>Gói</th><th>Trạng thái</th><th>Mã máy</th><th>Hết hạn</th><th>Ghi chú</th><th>Thao tác (Sửa / Gia hạn / Xoá)</th></tr></thead>
+          <thead><tr><th>Key (Bấm để Copy)</th><th>Gói</th><th>Trạng thái</th><th>Mã máy</th><th>Hết hạn</th><th>Ghi chú</th><th>Thao tác</th></tr></thead>
           <tbody id="keysBody"></tbody>
         </table>
       </div>
     </div>
-  </div>
+  </main>
+
   <script>
+    let _allKeys = [];
+    function scrollToSec(id, btn) {
+      document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView({ behavior: 'smooth' });
+    }
     function hdrs() {
       const s = document.getElementById('sec').value.trim();
+      if (s) localStorage.setItem('tvm_admin_sec', s);
       return s ? { 'X-Admin-Secret': s, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' };
     }
+    function copyText(txt) {
+      navigator.clipboard.writeText(txt).then(() => {
+        const el = document.getElementById('newKeys');
+        el.innerHTML = '📋 Đã copy: <code class="key">' + txt + '</code>';
+      }).catch(() => {});
+    }
     async function loadAll() {
+      try {
+        const hRes = await fetch('/health').then(r => r.json()).catch(() => ({}));
+        if (hRes.db_backend) document.getElementById('dbTypeTag').textContent = hRes.db_backend.toUpperCase();
+      } catch {}
+
       const res = await fetch('/api/admin/keys', { headers: hdrs() });
       const data = await res.json();
       if (!res.ok) return alert(data.error || 'Sai ADMIN_SECRET');
+
+      const orders = data.orders || [];
+      _allKeys = data.keys || [];
+
+      const rev = orders.filter(o => o.status === 'paid').reduce((s, o) => s + Number(o.amount_vnd || 0), 0);
+      document.getElementById('kpiRev').textContent = rev.toLocaleString('vi-VN') + 'đ';
+      document.getElementById('kpiActive').textContent = _allKeys.filter(k => k.status === 'active').length;
+      document.getElementById('kpiUnused').textContent = _allKeys.filter(k => k.status === 'unused').length;
+      document.getElementById('kpiPending').textContent = orders.filter(o => o.status !== 'paid').length;
+
       const ob = document.getElementById('ordersBody');
       ob.innerHTML = '';
-      (data.orders || []).forEach(o => {
+      orders.forEach(o => {
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td><code>${o.payment_code}</code></td><td>${o.plan_name}</td><td>${Number(o.amount_vnd).toLocaleString('vi-VN')}đ</td>
-          <td><span class="badge ${o.status === 'paid' ? 'paid' : ''}">${o.status === 'paid' ? 'Đã TT' : 'Chờ TT'}</span></td>
-          <td>${o.issued_key ? `<code>${o.issued_key}</code>` : '-'}</td>
+        tr.innerHTML = `<td><code class="key" onclick="copyText('${o.payment_code}')">${o.payment_code}</code></td>
+          <td>${o.plan_name}</td>
+          <td><b>${Number(o.amount_vnd).toLocaleString('vi-VN')}đ</b></td>
+          <td><span class="pill ${o.status === 'paid' ? 'paid' : 'pending'}">${o.status === 'paid' ? 'Đã TT' : 'Chờ TT'}</span></td>
+          <td>${o.issued_key ? `<code class="key" onclick="copyText('${o.issued_key}')">${o.issued_key}</code>` : '-'}</td>
           <td>${o.paid_at_text || o.created_at_text || '-'}</td>
-          <td>${o.status !== 'paid' ? `<button class="btn btn-green" onclick="confirmOrd('${o.order_id}')">Xác nhận đã thu tiền</button>` : 'Xong'}</td>`;
+          <td>${o.status !== 'paid' ? `<button class="btn btn-green" onclick="confirmOrd('${o.order_id}')">✓ Xác nhận đã thu</button>` : 'Hoàn tất'}</td>`;
         ob.appendChild(tr);
       });
+      renderKeysTable();
+    }
+
+    function renderKeysTable() {
+      const q = (document.getElementById('searchKey').value || '').trim().toLowerCase();
+      const stFilter = document.getElementById('filterStatus').value;
       const kb = document.getElementById('keysBody');
       kb.innerHTML = '';
-      (data.keys || []).forEach(k => {
-        const tr = document.createElement('tr');
-        const extBtns = !k.is_lifetime
-          ? `<button class="btn" onclick="extendKey('${k.license_key}', 30, false)">+30 ngày</button> <button class="btn btn-green" onclick="extendKey('${k.license_key}', 0, true)">Vĩnh viễn</button>`
-          : `<span class="badge paid">Trọn đời</span>`;
-        const lockBtn = k.status === 'revoked'
-          ? `<button class="btn" onclick="editKey('${k.license_key}', {status:'active'})">Mở khoá</button>`
-          : `<button class="btn" onclick="editKey('${k.license_key}', {status:'revoked'})">Khoá</button>`;
-        const unbindBtn = k.bound_device_id
-          ? `<button class="btn" onclick="editKey('${k.license_key}', {unbind_device:true})" title="Gỡ khỏi máy cũ để chuyển sang máy mới">Gỡ máy</button>`
-          : '';
-        tr.innerHTML = `<td><code>${k.license_key}</code></td><td>${k.plan_name}</td><td>${k.status}</td>
-          <td>${k.bound_device_id || '-'}</td><td>${k.expires_at_text || '-'}</td><td>${k.note || ''}</td>
-          <td style="display:flex;gap:4px;flex-wrap:wrap;">
-            ${extBtns}
-            <button class="btn" onclick="promptEditNote('${k.license_key}', ${JSON.stringify(k.note || '')})">Sửa ghi chú</button>
-            ${unbindBtn}
-            ${lockBtn}
-            <button class="btn" style="background:#dc2626;color:#fff;border-color:#dc2626;" onclick="deleteKey('${k.license_key}')">Xoá</button>
-          </td>`;
-        kb.appendChild(tr);
+      _allKeys
+        .filter(k => stFilter === 'all' || k.status === stFilter)
+        .filter(k => !q || (k.license_key + ' ' + (k.note || '') + ' ' + (k.bound_device_id || '')).toLowerCase().includes(q))
+        .forEach(k => {
+          const tr = document.createElement('tr');
+          const extBtns = !k.is_lifetime
+            ? `<button class="btn" onclick="extendKey('${k.license_key}', 30, false)">+30 ngày</button><button class="btn btn-green" onclick="extendKey('${k.license_key}', 0, true)">Vĩnh viễn</button>`
+            : `<span class="pill active">Trọn đời</span>`;
+          const lockBtn = k.status === 'revoked'
+            ? `<button class="btn" onclick="editKey('${k.license_key}', {status:'active'})">Mở khoá</button>`
+            : `<button class="btn" onclick="editKey('${k.license_key}', {status:'revoked'})">Khoá</button>`;
+          const unbindBtn = k.bound_device_id
+            ? `<button class="btn" onclick="editKey('${k.license_key}', {unbind_device:true})">Gỡ máy</button>`
+            : '';
+          tr.innerHTML = `<td><code class="key" onclick="copyText('${k.license_key}')">${k.license_key}</code></td>
+            <td>${k.plan_name}</td>
+            <td><span class="pill ${k.status}">${k.status}</span></td>
+            <td><span style="font-size:12px;color:var(--muted);">${k.bound_device_id || '-'}</span></td>
+            <td>${k.expires_at_text || '-'}</td>
+            <td>${k.note || ''}</td>
+            <td><div class="actions-row">${extBtns}<button class="btn" onclick="promptEditNote('${k.license_key}', ${JSON.stringify(k.note || '')})">Sửa</button>${unbindBtn}${lockBtn}<button class="btn btn-red" onclick="deleteKey('${k.license_key}')">Xoá</button></div></td>`;
+          kb.appendChild(tr);
+        });
+    }
+
+    async function genKeys() {
+      const res = await fetch('/api/admin/keys/generate', {
+        method: 'POST', headers: hdrs(),
+        body: JSON.stringify({
+          plan: document.getElementById('plan').value,
+          count: parseInt(document.getElementById('count').value || '1', 10),
+          note: document.getElementById('note').value.trim(),
+        }),
       });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || 'Lỗi tạo key');
+      document.getElementById('newKeys').innerHTML = '✅ Key mới (bấm để copy): ' + (data.keys || []).map(k => `<code class="key" onclick="copyText('${k.license_key}')">${k.license_key}</code>`).join(' ');
+      loadAll();
+    }
+    async function confirmOrd(orderId) {
+      const res = await fetch('/api/admin/orders/confirm', { method: 'POST', headers: hdrs(), body: JSON.stringify({ order_id: orderId }) });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || 'Lỗi xác nhận');
+      loadAll();
     }
     async function extendKey(key, addDays, makeLifetime) {
-      const res = await fetch('/api/admin/keys/extend', {
-        method: 'POST',
-        headers: hdrs(),
-        body: JSON.stringify({ license_key: key, add_days: addDays, make_lifetime: makeLifetime }),
-      });
+      const res = await fetch('/api/admin/keys/extend', { method: 'POST', headers: hdrs(), body: JSON.stringify({ license_key: key, add_days: addDays, make_lifetime: makeLifetime }) });
       const data = await res.json();
       if (!res.ok) return alert(data.error || 'Lỗi gia hạn key');
       loadAll();
     }
     async function editKey(key, fields) {
-      const res = await fetch('/api/admin/keys/update', {
-        method: 'POST',
-        headers: hdrs(),
-        body: JSON.stringify({ license_key: key, ...fields }),
-      });
+      const res = await fetch('/api/admin/keys/update', { method: 'POST', headers: hdrs(), body: JSON.stringify({ license_key: key, ...fields }) });
       const data = await res.json();
       if (!res.ok) return alert(data.error || 'Lỗi sửa key');
       loadAll();
@@ -185,40 +397,17 @@ ADMIN_HTML = r"""<!DOCTYPE html>
     }
     async function deleteKey(key) {
       if (!confirm('Bạn chắc chắn muốn XOÁ vĩnh viễn Key ' + key + '?')) return;
-      const res = await fetch('/api/admin/keys/delete', {
-        method: 'POST',
-        headers: hdrs(),
-        body: JSON.stringify({ license_key: key }),
-      });
+      const res = await fetch('/api/admin/keys/delete', { method: 'POST', headers: hdrs(), body: JSON.stringify({ license_key: key }) });
       const data = await res.json();
       if (!res.ok) return alert(data.error || 'Lỗi xoá key');
       loadAll();
     }
-    async function genKeys() {
-      const res = await fetch('/api/admin/keys/generate', {
-        method: 'POST',
-        headers: hdrs(),
-        body: JSON.stringify({
-          plan: document.getElementById('plan').value,
-          count: parseInt(document.getElementById('count').value || '1', 10),
-          note: document.getElementById('note').value.trim(),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) return alert(data.error || 'Lỗi tạo key');
-      document.getElementById('newKeys').innerHTML = 'Key mới: ' + (data.keys || []).map(k => `<code>${k.license_key}</code>`).join(' ');
+
+    (function init() {
+      const saved = localStorage.getItem('tvm_admin_sec') || '';
+      if (saved) document.getElementById('sec').value = saved;
       loadAll();
-    }
-    async function confirmOrd(orderId) {
-      const res = await fetch('/api/admin/orders/confirm', {
-        method: 'POST',
-        headers: hdrs(),
-        body: JSON.stringify({ order_id: orderId }),
-      });
-      const data = await res.json();
-      if (!res.ok) return alert(data.error || 'Lỗi xác nhận');
-      loadAll();
-    }
+    })();
   </script>
 </body>
 </html>
