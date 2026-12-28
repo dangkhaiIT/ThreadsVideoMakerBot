@@ -863,14 +863,14 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- Video Detail & Publish Modal (Full-screen responsive 2 columns) -->
+  <!-- Video Detail & Publish Modal (2 columns: Player + Captions/Hashtags/Publish) -->
   <div id="postKitModal" class="modal-backdrop">
-    <div class="modal-box" style="max-width:96vw;width:96vw;height:92vh;max-height:92vh;display:flex;flex-direction:column;padding:18px 20px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-shrink:0;">
+    <div class="modal-box" style="max-width:1180px;width:96%;max-height:92vh;overflow-y:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;">
         <h3 style="margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" id="detailModalTitle">🎬 Chi tiết Video &amp; Đăng đa kênh</h3>
         <button class="btn" onclick="closeVideoDetailModal()">Đóng ✕</button>
       </div>
-      <div id="postKitModalBody" style="flex:1;min-height:0;overflow-y:auto;"></div>
+      <div id="postKitModalBody"></div>
     </div>
   </div>
 
@@ -1536,8 +1536,8 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         </div>`;
       };
       box.innerHTML = `
-        <div id="detailLayoutGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px;align-items:start;height:100%;">
-          <div style="max-width:340px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:8px;">
+        <div id="detailLayoutGrid" style="display:grid;grid-template-columns:clamp(240px, 28vw, 340px) 1fr;gap:18px;align-items:start;">
+          <div style="display:flex;flex-direction:column;gap:8px;">
             <div style="position:relative;border-radius:14px;background:#000;overflow:hidden;display:flex;align-items:center;justify-content:center;">
               <video id="detailVideoPlayer" src="${vurl}" controls autoplay playsinline ondblclick="toggleNativeFullscreen('${vurl}')" style="width:100%;aspect-ratio:9/16;object-fit:contain;"></video>
               <button onclick="toggleNativeFullscreen('${vurl}')" title="Xem toàn màn hình" style="position:absolute;top:10px;left:10px;width:34px;height:34px;border-radius:999px;border:none;background:rgba(0,0,0,0.58);color:#fff;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(4px);">⤢</button>
@@ -1556,7 +1556,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               <a class="btn" style="text-align:center;text-decoration:none;" href="${vurl}" download="${escapeHtml(fname)}">⬇️ Tải video về máy</a>
             </div>
           </div>
-          <div style="display:flex;flex-direction:column;gap:10px;font-size:13px;min-width:0;grid-column:span 2;">
+          <div style="display:flex;flex-direction:column;gap:10px;font-size:13px;min-width:0;">
             ${pk.recommended_label ? `<div style="padding:8px 12px;border-radius:10px;background:rgba(37,99,235,0.1);border:1px solid rgba(37,99,235,0.25);font-size:12.5px;word-break:break-word;"><b>🎯 Kênh đề xuất:</b> ${escapeHtml(pk.recommended_label)}<br/><span style="color:var(--muted);">${escapeHtml(pk.recommended_reason || '')}</span></div>` : ''}
             ${copyField('📱 Caption + Hashtag TikTok', pk.tiktok_caption || '')}
             ${copyField('▶️ Tiêu đề YouTube Shorts', pk.youtube_title || '')}
