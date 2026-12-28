@@ -863,6 +863,17 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     </div>
   </div>
 
+  <!-- Video Post Kit Detail Modal -->
+  <div id="postKitModal" class="modal-backdrop">
+    <div class="modal-box" style="max-width:640px;max-height:88vh;overflow-y:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <h3 style="margin:0;">📋 Nội dung đăng &amp; Hashtag</h3>
+        <button class="btn" onclick="document.getElementById('postKitModal').classList.remove('open')">Đóng ✕</button>
+      </div>
+      <div id="postKitModalBody" style="display:flex;flex-direction:column;gap:10px;font-size:13px;"></div>
+    </div>
+  </div>
+
   <script>
     let currentPost = null;
     let selectedCommentIds = new Set();
@@ -1410,9 +1421,10 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         const box = document.getElementById('videosGridBox');
         box.innerHTML = '';
         let list = res.videos || [];
-        if (currentVideoFilter === 'unpub') list = list.filter(v => !v.published);
-        if (currentVideoFilter === 'pub') list = list.filter(v => v.published);
-        list.slice(0, 40).forEach(v => {
+        window._libraryVideos = list;
+        if (currentVideoFilter === 'unpub') list = list.filter(v => !v.any_posted);
+        if (currentVideoFilter === 'pub') list = list.filter(v => v.any_posted);
+        list.slice(0, 40).forEach((v, vIdx) => {
           const fname = v.name || v.filename || '';
           const encName = encodeURIComponent(fname);
           const vurl = v.url || ('/videos/' + encName);
@@ -1426,9 +1438,10 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               ${thumbHtml}
               <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;">
                 <div style="font-weight:700;font-size:13px;word-break:break-word;">${escapeHtml(v.title || fname)}</div>
-                <div style="font-size:11.5px;color:var(--muted);">${v.size_mb || '?'} MB · ${v.published ? '✅ Đã đăng' : '⏳ Chưa đăng'}</div>
+                <div style="font-size:11.5px;color:var(--muted);">${v.size_mb || '?'} MB · ${v.any_posted ? '✅ Đã đăng' : '⏳ Chưa đăng'}</div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                   <button class="btn btn-primary" onclick="playLibraryVideo('${encodeURIComponent(vurl)}')">▶ Xem</button>
+                  <button class="btn" onclick="openPostKitModal('${encName}')">📋 Nội dung &amp; Hashtag</button>
                   <button class="btn" onclick="uploadVideoPlatform('youtube','${encName}')">▶️ YT</button>
                   <button class="btn" onclick="uploadVideoPlatform('tiktok','${encName}')">📱 TT</button>
                   <button class="btn" onclick="uploadVideoPlatform('facebook','${encName}')">📘 FB</button>
@@ -1441,6 +1454,39 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       } catch {}
     }
 
+    function openPostKitModal(encName) {
+      const fname = decodeURIComponent(encName);
+      const v = (window._libraryVideos || []).find(x => (x.name || x.filename) === fname);
+      if (!v) return;
+      const pk = v.post_kit || {};
+      const box = document.getElementById('postKitModalBody');
+      const copyField = (label, val) => {
+        const safe = escapeHtml(val || '');
+        const b64 = btoa(unescape(encodeURIComponent(val || '')));
+        return `<div style="border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--panel-2);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <b>${label}</b>
+            <button class="btn" style="padding:4px 9px;font-size:11.5px;" onclick="navigator.clipboard.writeText(decodeURIComponent(escape(atob('${b64}')))).then(()=>this.textContent='✅ Đã copy')">📋 Copy</button>
+          </div>
+          <div style="white-space:pre-wrap;line-height:1.45;color:var(--text);">${safe || '<i style=\"color:var(--muted)\">Chưa có dữ liệu</i>'}</div>
+        </div>`;
+      };
+      box.innerHTML = `
+        <div style="font-size:12.5px;color:var(--muted);">File: <b>${escapeHtml(fname)}</b></div>
+        ${copyField('📱 Caption + Hashtag TikTok', pk.tiktok_caption || '')}
+        ${copyField('▶️ Tiêu đề YouTube Shorts', pk.youtube_title || '')}
+        ${copyField('▶️ Mô tả + Hashtag YouTube', pk.youtube_description || '')}
+        ${copyField('📘 Nội dung Facebook Reels', pk.facebook_caption || '')}
+        ${copyField('💬 Bình luận ghim gợi ý', pk.pinned_comment || '')}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+          <button class="btn btn-primary" onclick="uploadVideoPlatform('youtube','${encName}')">▶️ Đăng YouTube</button>
+          <button class="btn btn-accent" onclick="uploadVideoPlatform('tiktok','${encName}')">📱 Đăng TikTok</button>
+          <button class="btn btn-green" onclick="uploadVideoPlatform('facebook','${encName}')">📘 Đăng FB Reels</button>
+        </div>
+      `;
+      document.getElementById('postKitModal').classList.add('open');
+    }
+
     function playLibraryVideo(encUrl) {
       lastRenderedVideoUrl = decodeURIComponent(encUrl);
       document.getElementById('watchVideoBtn').disabled = false;
@@ -1449,19 +1495,24 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     }
 
     async function uploadVideoPlatform(platform, encName) {
-      const filename = decodeURIComponent(encName);
+      const name = decodeURIComponent(encName);
       const endpoint = platform === 'youtube' ? '/api/videos/youtube-upload' : (platform === 'tiktok' ? '/api/videos/tiktok-upload' : '/api/videos/facebook-upload');
+      document.getElementById('bottomStatus').textContent = `Đang đẩy ${name} lên ${platform.toUpperCase()}...`;
       try {
-        await api(endpoint, 'POST', { filename });
-        alert(`Đã đẩy ${filename} lên ${platform.toUpperCase()}!`);
+        const res = await api(endpoint, 'POST', { name });
+        alert(`✅ Đã đẩy ${name} lên ${platform.toUpperCase()} thành công!`);
+        document.getElementById('bottomStatus').textContent = `✅ Đã đẩy ${name} lên ${platform.toUpperCase()}!`;
         loadVideosList();
-      } catch (e) { alert(e.message); }
+      } catch (e) {
+        alert('❌ ' + e.message);
+        document.getElementById('bottomStatus').textContent = 'Lỗi upload: ' + e.message;
+      }
     }
 
     async function deleteLibraryVideo(encName) {
-      const filename = decodeURIComponent(encName);
-      if (!confirm('Xoá video ' + filename + '?')) return;
-      await api('/api/videos/delete', 'POST', { filename }).catch(e => alert(e.message));
+      const name = decodeURIComponent(encName);
+      if (!confirm('Xoá video ' + name + '?')) return;
+      await api('/api/videos/delete', 'POST', { name }).catch(e => alert(e.message));
       loadVideosList();
     }
 
