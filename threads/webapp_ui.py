@@ -1359,16 +1359,25 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     function estimateJobProgress(logs, mode) {
       const txt = (logs || []).join('\n');
       if (mode === 'research') {
-        if (txt.includes('Done') || txt.includes('Đã lưu') || txt.includes('lọc')) return { pct: 90, label: 'Đang chấm điểm & lọc bài...', est: '~45s' };
-        if (txt.includes('Scrolling') || txt.includes('Quét') || txt.includes('Đang')) return { pct: 55, label: 'Đang quét bài viết trên Threads...', est: '~45s' };
-        return { pct: 20, label: 'Đang mở trình duyệt quét Trend...', est: '~45s' };
+        if (txt.includes('Saved ')) return { pct: 96, label: 'Đang lưu danh sách Trend...', est: '~1:30' };
+        if (txt.includes('Inspecting #')) {
+          const matches = txt.match(/Inspecting #(\d+)/g) || [];
+          const n = matches.length;
+          return { pct: Math.min(92, 62 + n * 3), label: `Đang đọc sâu bình luận bài #${n}...`, est: '~1:30' };
+        }
+        if (txt.includes('Found ')) return { pct: 60, label: 'Đã lọc ứng viên, chuẩn bị chấm điểm...', est: '~1:30' };
+        if (txt.includes('Scanning ')) {
+          const scans = (txt.match(/Scanning /g) || []).length;
+          return { pct: Math.min(55, 22 + scans * 5), label: `Đang quét nguồn từ khóa (${scans})...`, est: '~1:30' };
+        }
+        return { pct: 15, label: 'Đang mở trình duyệt quét Trend...', est: '~1:30' };
       }
       if (txt.includes('Done! Video saved')) return { pct: 100, label: 'Hoàn tất!', est: '' };
-      if (txt.includes('Music Agent') || txt.includes('Rendering final')) return { pct: 82, label: 'Đang ghép video & edit nhạc...', est: '~1:30' };
-      if (txt.includes('Generating Vietnamese voiceover') || txt.includes('TTS') || txt.includes('chỉnh chính tả')) return { pct: 52, label: 'Đang tạo giọng đọc AI...', est: '~1:30' };
-      if (txt.includes('Extracted post')) return { pct: 32, label: 'Đã lấy bài, chuẩn bị tạo giọng...', est: '~1:30' };
-      if (txt.includes('Fetching Threads')) return { pct: 16, label: 'Đang lấy bài & chụp thẻ Threads...', est: '~1:30' };
-      return { pct: 10, label: 'Đang khởi chạy...', est: '~1:30' };
+      if (txt.includes('Music Agent') || txt.includes('Rendering final')) return { pct: 84, label: 'Đang ghép video & edit nhạc...', est: '~2:00' };
+      if (txt.includes('Generating Vietnamese voiceover') || txt.includes('TTS') || txt.includes('chỉnh chính tả')) return { pct: 55, label: 'Đang tạo giọng đọc AI...', est: '~2:00' };
+      if (txt.includes('Extracted post')) return { pct: 34, label: 'Đã lấy bài, chuẩn bị tạo giọng...', est: '~2:00' };
+      if (txt.includes('Fetching Threads')) return { pct: 18, label: 'Đang lấy bài & chụp thẻ Threads...', est: '~2:00' };
+      return { pct: 10, label: 'Đang khởi chạy...', est: '~2:00' };
     }
 
     function fmtElapsed(ms) {
