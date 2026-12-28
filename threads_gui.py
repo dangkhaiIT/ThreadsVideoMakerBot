@@ -729,6 +729,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <button id="btnHeaderStop" class="btn btn-danger" style="display:none;" onclick="stopJob()">⏹ Dừng</button>
       <button class="btn btn-secondary" onclick="startLogin()">🔑 Đăng nhập Threads (1 lần)</button>
       <button class="btn btn-secondary" onclick="toggleCookiePanel()">🍪 Nhập Cookie sẵn</button>
+      <span id="licBadge" class="status-pill" style="cursor:pointer;" onclick="openLicenseModal()">🔐 Kiểm tra bản quyền...</span>
+      <button class="btn btn-primary" style="background:linear-gradient(135deg,#2563eb,#7c3aed);" onclick="openLicenseModal()">💎 Mua Key / Dùng thử</button>
     </div>
   </header>
 
@@ -1441,11 +1443,36 @@ HTML_PAGE = r"""<!DOCTYPE html>
     return applyChannelPreset('tiktok');
   }
 
+  function getDesktopDeviceId() {
+    const qs = new URLSearchParams(window.location.search);
+    const hw = (qs.get('hw_id') || '').trim();
+    if (hw) {
+      localStorage.setItem('tvm_device_id', hw);
+      return hw;
+    }
+    let id = localStorage.getItem('tvm_device_id');
+    if (!id) {
+      id = 'dev_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+      localStorage.setItem('tvm_device_id', id);
+    }
+    return id;
+  }
+
   async function api(path, method='GET', body=null) {
-    const opts = { method, headers: { 'Content-Type': 'application/json' } };
+    const opts = {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Device-Id': getDesktopDeviceId(),
+      },
+    };
     if (body) opts.body = JSON.stringify(body);
     const res = await fetch(path, opts);
-    return res.json();
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 402) {
+      openLicenseModal(data.error || 'Tài khoản đã hết hạn dùng thử 7 ngày. Vui lòng mua gói 30 ngày (49k) hoặc Key Vĩnh viễn (499k).');
+    }
+    return data;
   }
 
   let piperVoices = [];
@@ -2868,12 +2895,161 @@ HTML_PAGE = r"""<!DOCTYPE html>
     refreshStatus();
     loadVideos();
     loadTrends();
+    refreshLicenseBadge();
+  }
+
+  let _licOrderId = '';
+  let _licPayTimer = null;
+
+  async function refreshLicenseBadge() {
+    const devId = getDesktopDeviceId();
+    const el = document.getElementById('licBadge');
+    const devLbl = document.getElementById('licModalDevId');
+    if (devLbl) devLbl.textContent = devId;
+    try {
+      const st = await api('/api/license/status?device_id=' + encodeURIComponent(devId));
+      const detail = document.getElementById('licModalStatus');
+      const trialBtn = document.getElementById('btnModalTrial');
+      if (st.active) {
+        const left = st.is_lifetime ? 'Vĩnh viễn' : `còn ${st.days_left} ngày ${st.hours_left}h`;
+        el.textContent = `✅ ${st.plan_label} (${left})`;
+        el.style.color = '#4ade80';
+        if (detail) detail.innerHTML = `Gói hiện tại: <b>${st.plan_label}</b> · Key: <code>${st.key}</code> · Hạn: <b>${st.expires_at_text}</b>`;
+        if (trialBtn) { trialBtn.disabled = true; trialBtn.textContent = 'Đã kích hoạt'; }
+      } else {
+        el.textContent = st.trial_eligible ? '🎁 Chưa kích hoạt (Free 7 ngày)' : '🔒 Hết hạn — Mua Key';
+        el.style.color = st.trial_eligible ? '#fbbf24' : '#f87171';
+        if (detail) detail.textContent = st.locked_reason || 'Chưa kích hoạt bản quyền.';
+        if (trialBtn) {
+          trialBtn.disabled = !st.trial_eligible;
+          trialBtn.textContent = st.trial_eligible ? '🎁 Kích hoạt Dùng thử 7 ngày (0đ)' : 'Đã hết lượt Free 7 ngày';
+        }
+      }
+    } catch {}
+  }
+
+  function openLicenseModal(alertMsg = '') {
+    const modal = document.getElementById('licenseModalBackdrop');
+    const warn = document.getElementById('licModalWarn');
+    if (warn) {
+      warn.style.display = alertMsg ? 'block' : 'none';
+      warn.textContent = alertMsg;
+    }
+    modal.style.display = 'flex';
+    refreshLicenseBadge();
+  }
+
+  function closeLicenseModal() {
+    document.getElementById('licenseModalBackdrop').style.display = 'none';
+  }
+
+  async function startFreeTrialModal() {
+    const res = await api('/api/license/start-trial', 'POST', { device_id: getDesktopDeviceId() });
+    if (!res.ok) return alert(res.error || 'Không thể kích hoạt dùng thử');
+    await refreshLicenseBadge();
+    alert('Kích hoạt thành công gói Dùng thử 7 ngày miễn phí!');
+  }
+
+  async function activateKeyModal() {
+    const key = (document.getElementById('licModalKeyInput').value || '').trim();
+    if (!key) return alert('Vui lòng nhập mã Key!');
+    const res = await api('/api/license/activate', 'POST', { device_id: getDesktopDeviceId(), key });
+    if (!res.ok) return alert(res.error || 'Key không hợp lệ');
+    document.getElementById('licModalKeyInput').value = '';
+    await refreshLicenseBadge();
+    alert('Kích hoạt License Key thành công!');
+  }
+
+  async function createOrderModal(plan) {
+    const ord = await api('/api/payment/create-order', 'POST', { device_id: getDesktopDeviceId(), plan });
+    if (!ord.ok) return alert(ord.error || 'Không tạo được đơn hàng');
+    _licOrderId = ord.order_id;
+    document.getElementById('licPaymentBox').style.display = 'block';
+    document.getElementById('licQrImg').src = ord.bank.qr_url;
+    document.getElementById('licOrdPlan').textContent = ord.plan_name;
+    document.getElementById('licOrdAmt').textContent = Number(ord.amount_vnd).toLocaleString('vi-VN') + 'đ';
+    document.getElementById('licOrdBank').textContent = `${ord.bank.bank_id} · ${ord.bank.account_no} (${ord.bank.account_name})`;
+    document.getElementById('licOrdCode').textContent = ord.payment_code;
+    document.getElementById('licOrdStatus').textContent = 'Chờ thanh toán (tự động kiểm tra mỗi 3 giây...)';
+    if (_licPayTimer) clearInterval(_licPayTimer);
+    _licPayTimer = setInterval(() => checkOrderModal(true), 3000);
+  }
+
+  async function checkOrderModal(silent = false) {
+    if (!_licOrderId) return;
+    const ord = await api('/api/payment/order-status?order_id=' + encodeURIComponent(_licOrderId));
+    if (ord.status === 'paid') {
+      if (_licPayTimer) { clearInterval(_licPayTimer); _licPayTimer = null; }
+      document.getElementById('licOrdStatus').textContent = '✅ Đã thanh toán · Key: ' + (ord.issued_key || '');
+      if (ord.issued_key) {
+        await api('/api/license/activate', 'POST', { device_id: getDesktopDeviceId(), key: ord.issued_key }).catch(() => {});
+      }
+      await refreshLicenseBadge();
+      alert('Thanh toán thành công! Key ' + (ord.issued_key || '') + ' đã được tự động kích hoạt.');
+    } else if (!silent) {
+      document.getElementById('licOrdStatus').textContent = '⏳ Chưa nhận được chuyển khoản, vui lòng thử lại sau vài giây.';
+    }
   }
 
   loadConfig();
   refreshAll();
   setInterval(refreshStatus, 1800);
 </script>
+
+<!-- Modal Bản quyền & Thanh toán -->
+<div id="licenseModalBackdrop" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:9999;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#131b2e;border:1px solid #2a3958;border-radius:16px;max-width:760px;width:100%;max-height:90vh;overflow-y:auto;padding:22px;color:#e2e8f0;box-shadow:0 20px 60px rgba(0,0,0,0.5);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h2 style="margin:0;font-size:18px;">💎 Bản quyền &amp; Gia hạn Threads Video Maker</h2>
+      <button class="btn btn-secondary" style="padding:5px 12px;" onclick="closeLicenseModal()">Đóng ✕</button>
+    </div>
+    <div id="licModalWarn" style="display:none;background:rgba(239,68,68,0.16);border:1px solid rgba(239,68,68,0.45);color:#fca5a5;padding:10px 12px;border-radius:10px;font-size:13px;margin-bottom:12px;"></div>
+    <div style="background:#0f172a;border:1px solid #24324d;border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:13px;line-height:1.6;">
+      <div>ID thiết bị: <code id="licModalDevId"></code></div>
+      <div id="licModalStatus" style="color:#94a3b8;">Đang kiểm tra...</div>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+        <input id="licModalKeyInput" placeholder="Nhập License Key (TVM...)" style="flex:1;min-width:200px;padding:8px 10px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#fff;" />
+        <button class="btn btn-primary" onclick="activateKeyModal()">Kích hoạt Key</button>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:14px;">
+      <div style="background:#0f172a;border:1px solid #24324d;border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px;">
+        <div style="font-weight:700;">🎁 Dùng thử 7 ngày</div>
+        <div style="font-size:20px;font-weight:800;">0đ</div>
+        <div style="font-size:12px;color:#94a3b8;flex:1;">Mỗi máy được dùng thử miễn phí 7 ngày. Hết 7 ngày cần mua key.</div>
+        <button id="btnModalTrial" class="btn btn-secondary" onclick="startFreeTrialModal()">🎁 Kích hoạt Dùng thử 7 ngày (0đ)</button>
+      </div>
+      <div style="background:#0f172a;border:1px solid #2563eb;border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px;">
+        <div style="font-weight:700;">⚡ Thuê App 30 ngày</div>
+        <div style="font-size:20px;font-weight:800;color:#60a5fa;">49.000đ</div>
+        <div style="font-size:12px;color:#94a3b8;flex:1;">Sử dụng toàn bộ tính năng trong 30 ngày. Tự mở khóa ngay sau khi chuyển khoản.</div>
+        <button class="btn btn-primary" onclick="createOrderModal('rent_30d')">Thanh toán 49.000đ</button>
+      </div>
+      <div style="background:#0f172a;border:1px solid #16a34a;border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px;">
+        <div style="font-weight:700;">👑 Key Vĩnh viễn</div>
+        <div style="font-size:20px;font-weight:800;color:#4ade80;">499.000đ</div>
+        <div style="font-size:12px;color:#94a3b8;flex:1;">Mua 1 lần dùng trọn đời, không cần gia hạn hàng tháng.</div>
+        <button class="btn btn-primary" style="background:#16a34a;" onclick="createOrderModal('lifetime')">Mua Vĩnh viễn 499k</button>
+      </div>
+    </div>
+
+    <div id="licPaymentBox" style="display:none;background:#0f172a;border:1px solid #24324d;border-radius:12px;padding:14px;">
+      <div style="font-weight:700;margin-bottom:10px;">Chuyển khoản VietQR (Tự động cấp Key khi tiền vào)</div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;">
+        <img id="licQrImg" src="" alt="VietQR" style="width:185px;height:185px;border-radius:10px;background:#fff;" />
+        <div style="flex:1;min-width:220px;font-size:13px;line-height:1.7;">
+          <div>Gói: <b id="licOrdPlan"></b></div>
+          <div>Số tiền: <b id="licOrdAmt" style="color:#f87171;font-size:15px;"></b></div>
+          <div>Ngân hàng: <b id="licOrdBank"></b></div>
+          <div>Nội dung CK: <code id="licOrdCode" style="background:#1e293b;padding:2px 7px;border-radius:6px;color:#fde047;"></code></div>
+          <div id="licOrdStatus" style="color:#93c5fd;margin-top:4px;"></div>
+          <button class="btn btn-secondary" style="margin-top:8px;" onclick="checkOrderModal(false)">🔄 Kiểm tra thanh toán</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
 </body>
 </html>
 """
@@ -3367,6 +3543,15 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/run":
             data = self._read_json_body()
             mode = data.get("mode", "single")
+            if mode != "login" and (os.environ.get("THREADS_ENFORCE_LICENSE") == "1" or self.headers.get("X-Device-Id")):
+                dev_id = str(data.get("device_id") or self.headers.get("X-Device-Id") or "default-browser")
+                if _get_remote_license_server_url():
+                    _, lic = _call_license_backend("GET", f"/api/license/status?device_id={urllib.parse.quote(dev_id)}")
+                else:
+                    lic = get_license_status(dev_id)
+                if not lic.get("active"):
+                    self._send_json({"ok": False, "error": lic.get("locked_reason") or "Chưa kích hoạt bản quyền."}, status=402)
+                    return
             args: List[str] = []
 
             if mode == "login":

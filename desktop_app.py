@@ -75,6 +75,7 @@ def main() -> None:
         sys.path.insert(0, str(root_dir))
 
     os.environ.setdefault("THREADS_NO_BROWSER", "1")
+    os.environ.setdefault("THREADS_ENFORCE_LICENSE", "1")
     hw_id = get_hardware_device_id()
 
     port = 4500
@@ -88,7 +89,7 @@ def main() -> None:
         t.start()
         time.sleep(0.35)
 
-    app_url = f"http://127.0.0.1:{port}/app?hw_id={urllib.parse.quote(hw_id)}"
+    app_url = f"http://127.0.0.1:{port}/?hw_id={urllib.parse.quote(hw_id)}"
 
     try:
         import webview  # type: ignore
