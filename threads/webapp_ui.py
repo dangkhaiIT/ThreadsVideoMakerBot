@@ -1553,7 +1553,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               <button class="btn btn-primary" onclick="uploadVideoPlatform('youtube','${encName}')">▶️ Đăng YouTube Shorts</button>
               <button class="btn btn-accent" onclick="uploadVideoPlatform('tiktok','${encName}')">📱 Đăng TikTok Studio</button>
               <button class="btn btn-green" onclick="uploadVideoPlatform('facebook','${encName}')">📘 Đăng Facebook Reels</button>
-              <a class="btn" style="text-align:center;text-decoration:none;" href="${vurl}" download="${escapeHtml(fname)}">⬇️ Tải video về máy</a>
+              <button class="btn" onclick="openVideoInFolder('${encName}')">📂 Mở thư mục chứa video</button>
             </div>
           </div>
           <div style="display:flex;flex-direction:column;gap:10px;font-size:13px;min-width:0;">
@@ -1639,6 +1639,10 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     }
     async function openResultsFolder() {
       await api('/api/open-results', 'POST', {}).catch(() => {});
+    }
+    async function openVideoInFolder(encName) {
+      const name = decodeURIComponent(encName);
+      await api('/api/open-results', 'POST', { name }).catch(() => {});
     }
 
     (function init() {

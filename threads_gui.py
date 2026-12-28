@@ -3917,10 +3917,21 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/open-results":
+            data = self._read_json_body()
             RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-            if sys.platform == "darwin":
-                subprocess.Popen(["open", str(RESULTS_DIR)])
-            self._send_json({"ok": True})
+            vname = Path(str(data.get("name") or "")).name
+            target = (RESULTS_DIR / vname).resolve() if vname else RESULTS_DIR.resolve()
+            if vname and target.is_file() and target.parent == RESULTS_DIR.resolve():
+                if sys.platform == "darwin":
+                    subprocess.Popen(["open", "-R", str(target)])
+                elif sys.platform.startswith("win"):
+                    subprocess.Popen(["explorer", "/select,", str(target)])
+            else:
+                if sys.platform == "darwin":
+                    subprocess.Popen(["open", str(RESULTS_DIR)])
+                elif sys.platform.startswith("win"):
+                    os.startfile(str(RESULTS_DIR))  # type: ignore[attr-defined]
+            self._send_json({"ok": True, "path": str(target)})
             return
 
         if parsed.path == "/api/tiktok/analyze":
