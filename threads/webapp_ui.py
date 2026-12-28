@@ -1470,12 +1470,18 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           const fname = v.name || v.filename || '';
           const encName = encodeURIComponent(fname);
           const vurl = v.url || ('/videos/' + encName);
+          const hasYt = Boolean(v.youtube_posted || (v.yt_upload && v.yt_upload.video_id));
+          const hasTt = Boolean(v.tiktok_posted || (v.tt_upload && v.tt_upload.ok));
+          const hasFb = Boolean(v.fb_upload && v.fb_upload.ok);
           const posted = isPosted(v);
           const plats = [];
-          if (v.youtube_posted || (v.yt_upload && v.yt_upload.video_id)) plats.push('YT');
-          if (v.tiktok_posted || (v.tt_upload && v.tt_upload.ok)) plats.push('TT');
-          if (v.fb_upload && v.fb_upload.ok) plats.push('FB');
-          const statusTxt = posted ? `✅ Đã đăng${plats.length ? ' (' + plats.join(' · ') + ')' : ''}` : '⏳ Chưa đăng';
+          if (hasYt) plats.push('YT');
+          if (hasTt) plats.push('TT');
+          if (hasFb) plats.push('FB');
+          const statusTxt = posted ? `✅ Đã đăng (${plats.join(' · ')})` : '⏳ Chưa đăng';
+          const ytBtnCls = hasYt ? 'btn btn-green' : 'btn';
+          const fbBtnCls = hasFb ? 'btn btn-green' : 'btn';
+          const ttBtnCls = hasTt ? 'btn btn-green' : 'btn';
           const card = document.createElement('div');
           card.className = 'vid-card';
           const thumbHtml = v.thumb_url
@@ -1489,9 +1495,9 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
                 <div style="font-size:11.5px;color:${posted ? 'var(--green)' : 'var(--muted)'};font-weight:${posted ? '600' : '400'};">${v.size_mb || '?'} MB · ${statusTxt}</div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                   <button class="btn btn-primary" onclick="openPostKitModal('${encName}')">▶ Xem &amp; Chi tiết</button>
-                  <button class="btn" onclick="uploadVideoPlatform('youtube','${encName}')">▶️ YT</button>
-                  <button class="btn" onclick="uploadVideoPlatform('tiktok','${encName}')">📱 TT</button>
-                  <button class="btn" onclick="uploadVideoPlatform('facebook','${encName}')">📘 FB</button>
+                  <button class="${ytBtnCls}" onclick="uploadVideoPlatform('youtube','${encName}', this)">${hasYt ? '✓ YT' : '▶️ YT'}</button>
+                  <button class="${fbBtnCls}" onclick="uploadVideoPlatform('facebook','${encName}', this)">${hasFb ? '✓ FB' : '📘 FB'}</button>
+                  <button class="${ttBtnCls}" onclick="toggleTikTokPublished('${encName}')" title="Đổi trạng thái TikTok (đã/chưa đăng tay)">${hasTt ? '✓ TT (Tay)' : '☑️ Đã đăng TT'}</button>
                   <button class="btn btn-danger" onclick="deleteLibraryVideo('${encName}')">🗑️</button>
                 </div>
               </div>
@@ -1573,7 +1579,10 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           <div style="white-space:pre-wrap;word-break:break-word;line-height:1.45;color:var(--text);font-size:12.5px;">${safe || '<i style=\"color:var(--muted)\">Chưa có dữ liệu</i>'}</div>
         </div>`;
       };
-      const posted = Boolean(v.any_posted || (v.yt_upload && v.yt_upload.video_id) || (v.tt_upload && v.tt_upload.ok) || (v.fb_upload && v.fb_upload.ok));
+      const hasYt = Boolean(v.youtube_posted || (v.yt_upload && v.yt_upload.video_id));
+      const hasTt = Boolean(v.tiktok_posted || (v.tt_upload && v.tt_upload.ok));
+      const hasFb = Boolean(v.fb_upload && v.fb_upload.ok);
+      const posted = Boolean(v.any_posted || hasYt || hasTt || hasFb);
       box.innerHTML = `
         <div id="detailLayoutGrid" style="display:grid;grid-template-columns:clamp(240px, 28vw, 340px) 1fr;gap:18px;align-items:start;">
           <div style="display:flex;flex-direction:column;gap:8px;">
@@ -1589,9 +1598,10 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               <b>Dung lượng:</b> ${v.size_mb || '?'} MB · <b>Trạng thái:</b> ${posted ? '✅ Đã đăng' : '⏳ Chưa đăng'}
             </div>
             <div style="display:flex;flex-direction:column;gap:6px;">
-              <button class="btn btn-primary" onclick="uploadVideoPlatform('youtube','${encName}', this)">▶️ Đăng YouTube Shorts</button>
-              <button class="btn btn-accent" onclick="uploadVideoPlatform('tiktok','${encName}', this)">📱 Đăng TikTok Studio</button>
-              <button class="btn btn-green" onclick="uploadVideoPlatform('facebook','${encName}', this)">📘 Đăng Facebook Reels</button>
+              <button class="btn ${hasYt ? 'btn-green' : 'btn-primary'}" onclick="uploadVideoPlatform('youtube','${encName}', this)">${hasYt ? '✓ Đã upload YouTube' : '▶️ Đăng YouTube Shorts'}</button>
+              <button class="btn ${hasFb ? 'btn-green' : 'btn-green'}" onclick="uploadVideoPlatform('facebook','${encName}', this)">${hasFb ? '✓ Đã upload Facebook' : '📘 Đăng Facebook Reels'}</button>
+              <button class="btn ${hasTt ? 'btn-green' : 'btn-accent'}" onclick="toggleTikTokPublished('${encName}', true)">${hasTt ? '✓ Đã đăng TikTok (Bấm để hoàn tác)' : '☑️ Đánh dấu đã đăng TikTok (Tay)'}</button>
+              <button class="btn" onclick="uploadVideoPlatform('tiktok','${encName}', this)">📱 Đẩy lên TikTok Studio</button>
               <button class="btn" onclick="openVideoInFolder('${encName}')">📂 Mở thư mục chứa video</button>
             </div>
           </div>
@@ -1641,6 +1651,18 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         if (btnEl) { btnEl.disabled = false; btnEl.textContent = oldTxt; }
       } finally {
         _uploadingKeys.delete(lockKey);
+      }
+    }
+
+    async function toggleTikTokPublished(encName, reopenModal = false) {
+      const name = decodeURIComponent(encName);
+      try {
+        const res = await api('/api/videos/mark-published', 'POST', { name, platform: 'tiktok' });
+        showToast(res.tiktok_posted ? `✓ Đã đánh dấu Đã đăng TikTok: ${name}` : `↺ Đã chuyển về Chưa đăng TikTok: ${name}`, 'ok');
+        await loadVideosList();
+        if (reopenModal) openPostKitModal(encName);
+      } catch (e) {
+        showToast('❌ ' + e.message, 'err');
       }
     }
 
