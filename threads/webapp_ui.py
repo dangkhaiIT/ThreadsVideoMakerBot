@@ -640,10 +640,21 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
 
           <div class="panel-box">
             <h3 style="margin:0 0 6px;">🔗 Kết nối Kênh Đăng (YouTube • TikTok • Facebook)</h3>
-            <p style="margin:0 0 10px;font-size:12.5px;color:var(--muted);">Kết nối để bấm 1 nút đẩy video lên YouTube Shorts, TikTok Studio hoặc Facebook Reels từ Kho Video.</p>
+            <p style="margin:0 0 10px;font-size:12.5px;color:var(--muted);">Kết nối để bấm 1 nút đẩy video lên YouTube Shorts, TikTok Studio hoặc Facebook Reels từ Kho Video (xem hướng dẫn chi tiết ở tab <b>📘 Hướng dẫn</b>).</p>
+            <div class="grid-2" style="margin-bottom:10px;">
+              <div class="field-group">
+                <label>Facebook Page ID</label>
+                <input id="cfgFbPageId" class="input" placeholder="Ví dụ: 1501306853071558" />
+              </div>
+              <div class="field-group">
+                <label>Facebook Page Access Token</label>
+                <input id="cfgFbToken" class="input" type="password" placeholder="Dán Token từ Graph API Explorer..." />
+              </div>
+            </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn" onclick="connectYoutubeAuth()">▶️ Kết nối YouTube OAuth</button>
               <button class="btn" onclick="connectTiktokAuth()">📱 Đăng nhập TikTok Studio</button>
+              <button class="btn" onclick="testFacebookConn()">📘 Lưu &amp; Kiểm tra Facebook</button>
             </div>
           </div>
 
@@ -702,6 +713,43 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
                 <li>Tab <b>🎞️ Kho Video</b>: xem lại video đã xuất, đẩy thẳng lên <b>YouTube Shorts, TikTok Studio, Facebook Reels</b>.</li>
                 <li>Tab <b>⚙️ Cài đặt</b>: gắn API Key Gemini (sửa chính tả thông minh), Telegram Bot nhận video tự động về điện thoại.</li>
               </ul>
+            </div>
+          </div>
+
+          <div class="panel-box">
+            <h4 style="margin:0 0 10px;">5. Hướng dẫn Kết nối Kênh Đăng &amp; API</h4>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;font-size:13px;line-height:1.6;">
+              <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
+                <b>▶️ YouTube Shorts (OAuth)</b>
+                <ol style="margin:6px 0 0;padding-left:18px;">
+                  <li>Vào <b>Google Cloud Console</b> -&gt; tạo Project -&gt; bật <b>YouTube Data API v3</b>.</li>
+                  <li>Vào <b>Credentials</b> -&gt; tạo <b>OAuth client ID (Desktop app)</b> -&gt; tải file JSON đổi tên thành <code>client_secret.json</code> đặt vào thư mục gốc app.</li>
+                  <li>Vào tab <b>⚙️ Cài đặt</b> -&gt; bấm <b>▶️ Kết nối YouTube OAuth</b> và đăng nhập Gmail kênh YouTube của bạn.</li>
+                </ol>
+              </div>
+              <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
+                <b>📱 TikTok Studio</b>
+                <ol style="margin:6px 0 0;padding-left:18px;">
+                  <li>Vào tab <b>⚙️ Cài đặt</b> -&gt; bấm <b>📱 Đăng nhập TikTok Studio</b>.</li>
+                  <li>Trình duyệt sẽ mở trang TikTok -&gt; bạn quét QR hoặc đăng nhập nick TikTok của mình.</li>
+                  <li>Đăng nhập xong hệ thống tự lưu phiên để bạn bấm 1 nút đẩy video lên mục Nháp / Đăng ngay từ <b>Kho Video</b>.</li>
+                </ol>
+              </div>
+              <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
+                <b>📘 Facebook Reels (Fanpage)</b>
+                <ol style="margin:6px 0 0;padding-left:18px;">
+                  <li>Vào <b>developers.facebook.com</b> -&gt; tạo App -&gt; mở <b>Graph API Explorer</b>.</li>
+                  <li>Chọn Fanpage của bạn và cấp quyền <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_posts</code> -&gt; lấy <b>Page Access Token</b> &amp; <b>Page ID</b>.</li>
+                  <li>Dán vào tab <b>⚙️ Cài đặt</b> -&gt; bấm <b>Lưu &amp; Kiểm tra Facebook</b>.</li>
+                </ol>
+              </div>
+              <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
+                <b>🤖 Gemini AI &amp; Telegram Bot</b>
+                <ol style="margin:6px 0 0;padding-left:18px;">
+                  <li><b>Gemini API Key:</b> lấy miễn phí tại <code>aistudio.google.com</code> để sửa chính tả và đọc tiếng Anh theo âm Việt.</li>
+                  <li><b>Telegram Bot:</b> nhắn <code>/newbot</code> cho <b>@BotFather</b> lấy Token, dán vào tab Cài đặt để nhận video tự động về điện thoại.</li>
+                </ol>
+              </div>
             </div>
           </div>
 
@@ -1403,6 +1451,8 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         document.getElementById('cfgPixabayKey').value = cfg.pixabay_api_key || '';
         document.getElementById('cfgTgToken').value = cfg.telegram_bot_token || '';
         document.getElementById('cfgTgChatId').value = cfg.telegram_chat_id || '';
+        if (document.getElementById('cfgFbPageId')) document.getElementById('cfgFbPageId').value = cfg.fb_page_id || '';
+        if (document.getElementById('cfgFbToken')) document.getElementById('cfgFbToken').value = cfg.fb_page_access_token || '';
       } catch {}
     }
 
@@ -1413,8 +1463,18 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         cfg.pixabay_api_key = document.getElementById('cfgPixabayKey').value.trim();
         cfg.telegram_bot_token = document.getElementById('cfgTgToken').value.trim();
         cfg.telegram_chat_id = document.getElementById('cfgTgChatId').value.trim();
+        if (document.getElementById('cfgFbPageId')) cfg.fb_page_id = document.getElementById('cfgFbPageId').value.trim();
+        if (document.getElementById('cfgFbToken')) cfg.fb_page_access_token = document.getElementById('cfgFbToken').value.trim();
         await api('/api/config', 'POST', cfg);
         alert('Đã lưu cài đặt thành công!');
+      } catch (e) { alert(e.message); }
+    }
+
+    async function testFacebookConn() {
+      await saveAdvancedSettings();
+      try {
+        const res = await api('/api/facebook/test', 'POST', {});
+        alert(res.ok ? ('✅ Kết nối Facebook thành công: ' + (res.page_name || res.page_id || 'OK')) : (res.error || 'Lỗi kết nối Facebook'));
       } catch (e) { alert(e.message); }
     }
 

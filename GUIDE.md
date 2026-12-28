@@ -43,8 +43,11 @@
 ### 🎞️ Tab Kho Video
 - Xem lại toàn bộ video đã tạo, lọc theo trạng thái **Chưa đăng / Đã đăng**, đẩy thẳng lên **YouTube Shorts, TikTok Studio, Facebook Reels**.
 
-### ⚙️ Tab Cài đặt
-- Gắn API Key Gemini (sửa chính tả & đọc tiếng Anh theo âm Việt chuẩn hơn), Pixabay API Key (tự săn video nền sạch), Telegram Bot (tự gửi video về điện thoại sau khi render xong).
+### ⚙️ Tab Cài đặt & Kết nối Kênh Đăng (YouTube • TikTok • Facebook)
+- **YouTube Shorts:** Tạo OAuth Client ID (Desktop App) trên Google Cloud Console -> tải file `client_secret.json` đặt vào thư mục gốc app -> vào **Cài đặt** bấm **Kết nối YouTube OAuth**.
+- **TikTok Studio:** Vào **Cài đặt** bấm **Đăng nhập TikTok Studio** -> đăng nhập trên trình duyệt để lưu phiên tự động đẩy video lên TikTok.
+- **Facebook Reels:** Lấy **Page ID** và **Page Access Token** từ `developers.facebook.com` (Graph API Explorer, quyền `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`) -> dán vào tab **Cài đặt** -> bấm **Lưu & Kiểm tra Facebook**.
+- **Gemini AI & Telegram Bot:** Gắn API Key Gemini (lấy miễn phí tại `aistudio.google.com`) và Token Telegram Bot từ `@BotFather` để nhận video tự động về điện thoại sau khi render xong.
 
 ---
 
