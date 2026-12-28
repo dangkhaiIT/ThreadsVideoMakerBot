@@ -557,17 +557,11 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       <button class="nav-btn" onclick="switchTab('billing', this)">
         <span class="ico">🔑</span><span>Mua Key</span>
       </button>
-      <button class="nav-btn" onclick="switchTab('admin', this)">
-        <span class="ico">⚙️</span><span>Quản trị</span>
-      </button>
 
       <div class="sidebar-spacer"></div>
       <div id="sidebarLicensePill" class="license-pill warn" onclick="switchTab('billing')">Đang kiểm tra...</div>
       <button class="nav-btn" onclick="toggleTheme()" title="Đổi giao diện Sáng/Tối">
         <span class="ico">🌓</span><span>Giao diện</span>
-      </button>
-      <button class="nav-btn" onclick="window.location.href='/'" title="Mở Dashboard nâng cao">
-        <span class="ico">🧰</span><span>Dashboard</span>
       </button>
     </aside>
 
@@ -807,42 +801,6 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         </div>
       </section>
 
-      <!-- TAB 4: ADMIN KEY & ORDER MANAGEMENT -->
-      <section id="tab-admin" class="tab-view">
-        <div class="page-container">
-          <div class="panel-box">
-            <h3 style="margin:0 0 10px;">Quản trị Tạo Key & Duyệt Đơn hàng (Chủ Shop)</h3>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
-              <input id="adminSecretInput" class="input" type="password" style="width:200px;" placeholder="Admin Secret (nếu có)" />
-              <select id="adminGenPlan" style="width:180px;">
-                <option value="trial_7d">Key 7 ngày (Free)</option>
-                <option value="rent_30d">Key 30 ngày (49k)</option>
-                <option value="lifetime">Key Vĩnh viễn (499k)</option>
-              </select>
-              <input id="adminGenCount" class="input" type="number" min="1" max="50" value="1" style="width:80px;" />
-              <input id="adminGenNote" class="input" style="width:180px;" placeholder="Ghi chú khách hàng" />
-              <button class="btn btn-primary" onclick="adminGenerateKeys()">+ Tạo Key</button>
-              <button class="btn" onclick="loadAdminData()">↻ Tải lại</button>
-            </div>
-            <div id="adminNewKeys" style="margin-bottom:12px;font-size:13px;"></div>
-            <h4 style="margin:12px 0 6px;">Đơn hàng thanh toán gần đây</h4>
-            <div style="overflow-x:auto;">
-              <table>
-                <thead><tr><th>Mã CK</th><th>Gói</th><th>Số tiền</th><th>Trạng thái</th><th>Key cấp</th><th>Thao tác</th></tr></thead>
-                <tbody id="adminOrdersBody"></tbody>
-              </table>
-            </div>
-            <h4 style="margin:16px 0 6px;">Danh sách License Key</h4>
-            <div style="overflow-x:auto;">
-              <table>
-                <thead><tr><th>Key</th><th>Gói</th><th>Trạng thái</th><th>Thiết bị</th><th>Hết hạn</th><th>Ghi chú</th></tr></thead>
-                <tbody id="adminKeysBody"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </section>
-
       <!-- Bottom status bar -->
       <footer class="bottom-bar">
         <div id="bottomStatus" class="bottom-status">Sẵn sàng. Hãy dán link Threads và bấm Lấy bài.</div>
@@ -875,6 +833,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     let lastRenderedVideoUrl = '';
     let currentOrderId = '';
     let statusPollTimer = null;
+    let paymentPollTimer = null;
 
     function getDeviceId() {
       const qs = new URLSearchParams(window.location.search);
@@ -996,30 +955,36 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         document.getElementById('ordBankAcc').textContent = ord.bank.account_no;
         document.getElementById('ordBankOwner').textContent = ord.bank.account_name;
         document.getElementById('ordCode').textContent = ord.payment_code;
-        document.getElementById('ordStatus').textContent = 'Chờ thanh toán';
+        document.getElementById('ordStatus').textContent = 'Chờ thanh toán (tự động kiểm tra mỗi 3 giây...)';
         document.getElementById('ordStatus').className = 'badge';
         document.getElementById('paymentBox').scrollIntoView({ behavior: 'smooth' });
+        if (paymentPollTimer) clearInterval(paymentPollTimer);
+        paymentPollTimer = setInterval(() => checkCurrentOrderStatus(true), 3000);
       } catch (e) {
         alert(e.message);
       }
     }
 
-    async function checkCurrentOrderStatus() {
+    async function checkCurrentOrderStatus(silent = false) {
       if (!currentOrderId) return;
       try {
         const ord = await api('/api/payment/order-status?order_id=' + encodeURIComponent(currentOrderId));
         const stEl = document.getElementById('ordStatus');
         if (ord.status === 'paid') {
+          if (paymentPollTimer) { clearInterval(paymentPollTimer); paymentPollTimer = null; }
           stEl.textContent = 'Đã thanh toán · Key: ' + (ord.issued_key || '');
           stEl.className = 'badge green';
+          if (ord.issued_key) {
+            await api('/api/license/activate', 'POST', { device_id: getDeviceId(), key: ord.issued_key }).catch(() => {});
+          }
           await refreshLicenseStatus();
           alert('Thanh toán thành công! Key ' + ord.issued_key + ' đã được tự động kích hoạt.');
-        } else {
+        } else if (!silent) {
           stEl.textContent = 'Chưa nhận được chuyển khoản (Pending)';
           stEl.className = 'badge';
         }
       } catch (e) {
-        alert(e.message);
+        if (!silent) alert(e.message);
       }
     }
 

@@ -2879,6 +2879,34 @@ HTML_PAGE = r"""<!DOCTYPE html>
 """
 
 
+def _get_remote_license_server_url() -> str:
+    cfg = _read_auto_config()
+    return str(os.environ.get("LICENSE_SERVER_URL") or cfg.get("license_server_url") or "").strip().rstrip("/")
+
+
+def _call_license_backend(method: str, path: str, body: Optional[Dict[str, Any]] = None) -> tuple[int, Dict[str, Any]]:
+    remote = _get_remote_license_server_url()
+    if not remote:
+        return 0, {}
+    url = f"{remote}{path}"
+    raw = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(
+        url,
+        data=raw,
+        headers={"Content-Type": "application/json"},
+        method=method.upper(),
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as he:
+        try:
+            payload = json.loads(he.read().decode("utf-8"))
+        except Exception:
+            payload = {"ok": False, "error": str(he)}
+        return he.code, payload
+
+
 class ThreadsGUIHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         return
@@ -2984,14 +3012,26 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/license/status":
             qs = urllib.parse.parse_qs(parsed.query or "")
             dev_id = (qs.get("device_id") or ["default-browser"])[0]
+            if _get_remote_license_server_url():
+                code, res = _call_license_backend("GET", f"/api/license/status?device_id={urllib.parse.quote(dev_id)}")
+                self._send_json(res, status=code or 200)
+                return
             self._send_json(get_license_status(dev_id))
             return
         if parsed.path == "/api/payment/plans":
+            if _get_remote_license_server_url():
+                code, res = _call_license_backend("GET", "/api/payment/plans")
+                self._send_json(res, status=code or 200)
+                return
             self._send_json({"ok": True, "plans": LICENSE_PLANS})
             return
         if parsed.path == "/api/payment/order-status":
             qs = urllib.parse.parse_qs(parsed.query or "")
             order_id = (qs.get("order_id") or [""])[0]
+            if _get_remote_license_server_url():
+                code, res = _call_license_backend("GET", f"/api/payment/order-status?order_id={urllib.parse.quote(order_id)}")
+                self._send_json(res, status=code or 200)
+                return
             try:
                 self._send_json(get_order_status(order_id, bank_cfg=_read_auto_config()))
             except Exception as exc:
@@ -3128,6 +3168,10 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/license/start-trial":
             data = self._read_json_body()
+            if _get_remote_license_server_url():
+                code, res = _call_license_backend("POST", "/api/license/start-trial", data)
+                self._send_json(res, status=code or 200)
+                return
             try:
                 res = start_free_trial(str(data.get("device_id") or ""))
                 self._send_json(res)
@@ -3138,6 +3182,10 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/license/activate":
             data = self._read_json_body()
+            if _get_remote_license_server_url():
+                code, res = _call_license_backend("POST", "/api/license/activate", data)
+                self._send_json(res, status=code or 200)
+                return
             try:
                 res = activate_license_key(str(data.get("device_id") or ""), str(data.get("key") or ""))
                 self._send_json(res)
@@ -3148,6 +3196,10 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/payment/create-order":
             data = self._read_json_body()
+            if _get_remote_license_server_url():
+                code, res = _call_license_backend("POST", "/api/payment/create-order", data)
+                self._send_json(res, status=code or 200)
+                return
             try:
                 res = create_payment_order(
                     device_id=str(data.get("device_id") or ""),
@@ -3195,7 +3247,10 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/webapp/fetch-thread":
             data = self._read_json_body()
             dev_id = str(data.get("device_id") or "default-browser")
-            lic = get_license_status(dev_id)
+            if _get_remote_license_server_url():
+                _, lic = _call_license_backend("GET", f"/api/license/status?device_id={urllib.parse.quote(dev_id)}")
+            else:
+                lic = get_license_status(dev_id)
             if not lic.get("active"):
                 self._send_json({"ok": False, "error": lic.get("locked_reason") or "Chưa kích hoạt bản quyền."}, status=402)
                 return
@@ -3220,7 +3275,10 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/webapp/render":
             data = self._read_json_body()
             dev_id = str(data.get("device_id") or "default-browser")
-            lic = get_license_status(dev_id)
+            if _get_remote_license_server_url():
+                _, lic = _call_license_backend("GET", f"/api/license/status?device_id={urllib.parse.quote(dev_id)}")
+            else:
+                lic = get_license_status(dev_id)
             if not lic.get("active"):
                 self._send_json({"ok": False, "error": lic.get("locked_reason") or "Chưa kích hoạt bản quyền."}, status=402)
                 return
