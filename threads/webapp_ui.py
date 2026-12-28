@@ -1456,14 +1456,26 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         const res = await api('/api/videos');
         const box = document.getElementById('videosGridBox');
         box.innerHTML = '';
+        const isPosted = (v) => Boolean(
+          v.any_posted
+          || (v.yt_upload && v.yt_upload.video_id)
+          || (v.tt_upload && v.tt_upload.ok)
+          || (v.fb_upload && v.fb_upload.ok)
+        );
         let list = res.videos || [];
         window._libraryVideos = list;
-        if (currentVideoFilter === 'unpub') list = list.filter(v => !v.any_posted);
-        if (currentVideoFilter === 'pub') list = list.filter(v => v.any_posted);
+        if (currentVideoFilter === 'unpub') list = list.filter(v => !isPosted(v));
+        if (currentVideoFilter === 'pub') list = list.filter(v => isPosted(v));
         list.slice(0, 40).forEach((v, vIdx) => {
           const fname = v.name || v.filename || '';
           const encName = encodeURIComponent(fname);
           const vurl = v.url || ('/videos/' + encName);
+          const posted = isPosted(v);
+          const plats = [];
+          if (v.youtube_posted || (v.yt_upload && v.yt_upload.video_id)) plats.push('YT');
+          if (v.tiktok_posted || (v.tt_upload && v.tt_upload.ok)) plats.push('TT');
+          if (v.fb_upload && v.fb_upload.ok) plats.push('FB');
+          const statusTxt = posted ? `✅ Đã đăng${plats.length ? ' (' + plats.join(' · ') + ')' : ''}` : '⏳ Chưa đăng';
           const card = document.createElement('div');
           card.className = 'vid-card';
           const thumbHtml = v.thumb_url
@@ -1474,7 +1486,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               ${thumbHtml}
               <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;">
                 <div style="font-weight:700;font-size:13px;word-break:break-word;cursor:pointer;" onclick="openPostKitModal('${encName}')">${escapeHtml(v.title || fname)}</div>
-                <div style="font-size:11.5px;color:var(--muted);">${v.size_mb || '?'} MB · ${v.any_posted ? '✅ Đã đăng' : '⏳ Chưa đăng'}</div>
+                <div style="font-size:11.5px;color:${posted ? 'var(--green)' : 'var(--muted)'};font-weight:${posted ? '600' : '400'};">${v.size_mb || '?'} MB · ${statusTxt}</div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                   <button class="btn btn-primary" onclick="openPostKitModal('${encName}')">▶ Xem &amp; Chi tiết</button>
                   <button class="btn" onclick="uploadVideoPlatform('youtube','${encName}')">▶️ YT</button>
@@ -1561,6 +1573,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           <div style="white-space:pre-wrap;word-break:break-word;line-height:1.45;color:var(--text);font-size:12.5px;">${safe || '<i style=\"color:var(--muted)\">Chưa có dữ liệu</i>'}</div>
         </div>`;
       };
+      const posted = Boolean(v.any_posted || (v.yt_upload && v.yt_upload.video_id) || (v.tt_upload && v.tt_upload.ok) || (v.fb_upload && v.fb_upload.ok));
       box.innerHTML = `
         <div id="detailLayoutGrid" style="display:grid;grid-template-columns:clamp(240px, 28vw, 340px) 1fr;gap:18px;align-items:start;">
           <div style="display:flex;flex-direction:column;gap:8px;">
@@ -1573,7 +1586,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
             </div>
             <div style="font-size:12px;color:var(--muted);word-break:break-all;">
               <b>File:</b> ${escapeHtml(fname)}<br/>
-              <b>Dung lượng:</b> ${v.size_mb || '?'} MB · <b>Trạng thái:</b> ${v.any_posted ? '✅ Đã đăng' : '⏳ Chưa đăng'}
+              <b>Dung lượng:</b> ${v.size_mb || '?'} MB · <b>Trạng thái:</b> ${posted ? '✅ Đã đăng' : '⏳ Chưa đăng'}
             </div>
             <div style="display:flex;flex-direction:column;gap:6px;">
               <button class="btn btn-primary" onclick="uploadVideoPlatform('youtube','${encName}', this)">▶️ Đăng YouTube Shorts</button>

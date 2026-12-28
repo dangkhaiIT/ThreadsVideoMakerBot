@@ -515,7 +515,12 @@ def _list_videos() -> List[Dict[str, Any]]:
                 "channel_hint": tr.get("channel_hint") or "youtube",
                 "tiktok_posted": bool(tr.get("tiktok_posted", False)),
                 "youtube_posted": bool(tr.get("youtube_posted", False)),
-                "any_posted": bool(tr.get("any_posted", False)),
+                "any_posted": bool(
+                    tr.get("any_posted", False)
+                    or (isinstance(yt_info, dict) and yt_info.get("video_id"))
+                    or (isinstance(tt_info, dict) and tt_info.get("ok"))
+                    or (isinstance(fb_info, dict) and fb_info.get("ok"))
+                ),
             }
         )
     return videos
