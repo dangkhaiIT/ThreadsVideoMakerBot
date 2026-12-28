@@ -44,9 +44,15 @@
 - Xem lại toàn bộ video đã tạo, lọc theo trạng thái **Chưa đăng / Đã đăng**, đẩy thẳng lên **YouTube Shorts, TikTok Studio, Facebook Reels**.
 
 ### ⚙️ Tab Cài đặt & Kết nối Kênh Đăng (YouTube • TikTok • Facebook)
-- **YouTube Shorts:** Tạo OAuth Client ID (Desktop App) trên Google Cloud Console -> tải file `client_secret.json` đặt vào thư mục gốc app -> vào **Cài đặt** bấm **Kết nối YouTube OAuth**.
+- **YouTube Shorts (Token vĩnh viễn):**
+  1. Tạo Project trên Google Cloud Console, bật **YouTube Data API v3**.
+  2. Vào **OAuth consent screen** -> bấm **PUBLISH APP** (chuyển từ *Testing* sang *In production* để Token dùng **vĩnh viễn**, không bị hết hạn sau 7 ngày).
+  3. Tạo OAuth Client ID (*Desktop app*), tải JSON đổi tên thành `client_secret.json` đặt vào thư mục gốc app -> vào **Cài đặt** bấm **Kết nối YouTube OAuth**.
 - **TikTok Studio:** Vào **Cài đặt** bấm **Đăng nhập TikTok Studio** -> đăng nhập trên trình duyệt để lưu phiên tự động đẩy video lên TikTok.
-- **Facebook Reels:** Lấy **Page ID** và **Page Access Token** từ `developers.facebook.com` (Graph API Explorer, quyền `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`) -> dán vào tab **Cài đặt** -> bấm **Lưu & Kiểm tra Facebook**.
+- **Facebook Reels (Page Token vĩnh viễn):**
+  1. Vào `developers.facebook.com` -> Graph API Explorer, cấp quyền `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`.
+  2. Vào **Access Token Debugger** bấm **Extend Access Token** (60 ngày), sau đó gọi `GET /me/accounts` trên Graph Explorer để lấy **Page Access Token** (loại này dùng **vĩnh viễn / Never expire**).
+  3. Dán **Page ID** và **Page Token** vào tab **Cài đặt** -> bấm **Lưu & Kiểm tra Facebook**.
 - **Gemini AI & Telegram Bot:** Gắn API Key Gemini (lấy miễn phí tại `aistudio.google.com`) và Token Telegram Bot từ `@BotFather` để nhận video tự động về điện thoại sau khi render xong.
 
 ---

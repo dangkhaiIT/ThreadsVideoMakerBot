@@ -720,11 +720,12 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
             <h4 style="margin:0 0 10px;">5. Hướng dẫn Kết nối Kênh Đăng &amp; API</h4>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;font-size:13px;line-height:1.6;">
               <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
-                <b>▶️ YouTube Shorts (OAuth)</b>
+                <b>▶️ YouTube Shorts (OAuth Vĩnh viễn)</b>
                 <ol style="margin:6px 0 0;padding-left:18px;">
                   <li>Vào <b>Google Cloud Console</b> -&gt; tạo Project -&gt; bật <b>YouTube Data API v3</b>.</li>
-                  <li>Vào <b>Credentials</b> -&gt; tạo <b>OAuth client ID (Desktop app)</b> -&gt; tải file JSON đổi tên thành <code>client_secret.json</code> đặt vào thư mục gốc app.</li>
-                  <li>Vào tab <b>⚙️ Cài đặt</b> -&gt; bấm <b>▶️ Kết nối YouTube OAuth</b> và đăng nhập Gmail kênh YouTube của bạn.</li>
+                  <li>Vào <b>OAuth consent screen</b> -&gt; bấm <b>PUBLISH APP</b> (chuyển từ <i>Testing</i> sang <i>In production</i> để Token <b>không bao giờ bị hết hạn sau 7 ngày</b>).</li>
+                  <li>Vào <b>Credentials</b> -&gt; tạo <b>OAuth client ID (Desktop app)</b> -&gt; tải JSON đổi tên thành <code>client_secret.json</code> đặt vào thư mục gốc app.</li>
+                  <li>Vào tab <b>⚙️ Cài đặt</b> -&gt; bấm <b>▶️ Kết nối YouTube OAuth</b> và đăng nhập Gmail kênh YouTube.</li>
                 </ol>
               </div>
               <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
@@ -736,11 +737,11 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
                 </ol>
               </div>
               <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
-                <b>📘 Facebook Reels (Fanpage)</b>
+                <b>📘 Facebook Reels (Page Token Vĩnh viễn)</b>
                 <ol style="margin:6px 0 0;padding-left:18px;">
-                  <li>Vào <b>developers.facebook.com</b> -&gt; tạo App -&gt; mở <b>Graph API Explorer</b>.</li>
-                  <li>Chọn Fanpage của bạn và cấp quyền <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_posts</code> -&gt; lấy <b>Page Access Token</b> &amp; <b>Page ID</b>.</li>
-                  <li>Dán vào tab <b>⚙️ Cài đặt</b> -&gt; bấm <b>Lưu &amp; Kiểm tra Facebook</b>.</li>
+                  <li>Vào <b>developers.facebook.com</b> -&gt; tạo App -&gt; mở <b>Graph API Explorer</b>, cấp quyền <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_posts</code>.</li>
+                  <li><b>Để lấy Token Vĩnh viễn (Never expire):</b> dán User Token vào <b>Access Token Debugger</b> (<code>/tools/debug/accesstoken</code>) -&gt; bấm <b>Extend Access Token</b>, rồi gọi <code>GET /me/accounts</code> trên Graph Explorer để lấy <b>Page Access Token</b> của Fanpage (loại này dùng vĩnh viễn không hết hạn).</li>
+                  <li>Dán <b>Page ID</b> &amp; <b>Page Token</b> vào tab <b>⚙️ Cài đặt</b> -&gt; bấm <b>Lưu &amp; Kiểm tra Facebook</b>.</li>
                 </ol>
               </div>
               <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
