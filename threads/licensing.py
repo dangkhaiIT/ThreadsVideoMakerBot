@@ -69,12 +69,15 @@ def _mysql_params() -> Optional[Dict[str, Any]]:
     mysql_url = str(os.environ.get("MYSQL_URL") or cfg.get("mysql_url") or "").strip()
     if mysql_url:
         u = urllib.parse.urlparse(mysql_url)
+        qs = urllib.parse.parse_qs(u.query or "")
+        use_ssl = "ssl-mode" in qs or "ssl" in qs or "aivencloud.com" in (u.hostname or "")
         return {
             "host": u.hostname or "127.0.0.1",
             "port": int(u.port or 3306),
             "user": urllib.parse.unquote(u.username or "root"),
             "password": urllib.parse.unquote(u.password or ""),
             "database": (u.path or "/threads_licensing").lstrip("/") or "threads_licensing",
+            "ssl": use_ssl,
         }
 
     host = str(os.environ.get("MYSQL_HOST") or cfg.get("mysql_host") or "").strip()
@@ -120,16 +123,19 @@ def _get_conn() -> _CompatConn:
         import pymysql  # type: ignore
         import pymysql.cursors  # type: ignore
 
-        conn = pymysql.connect(
-            host=mp["host"],
-            port=mp["port"],
-            user=mp["user"],
-            password=mp["password"],
-            database=mp["database"],
-            charset="utf8mb4",
-            cursorclass=pymysql.cursors.DictCursor,
-            autocommit=False,
-        )
+        conn_kwargs: Dict[str, Any] = {
+            "host": mp["host"],
+            "port": mp["port"],
+            "user": mp["user"],
+            "password": mp["password"],
+            "database": mp["database"],
+            "charset": "utf8mb4",
+            "cursorclass": pymysql.cursors.DictCursor,
+            "autocommit": False,
+        }
+        if mp.get("ssl"):
+            conn_kwargs["ssl"] = {"ssl": {}}
+        conn = pymysql.connect(**conn_kwargs)
         return _CompatConn(conn, is_mysql=True)
 
     LICENSING_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
