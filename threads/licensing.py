@@ -57,54 +57,171 @@ def _iso_from_ts(ts: Optional[int]) -> Optional[str]:
     return datetime.fromtimestamp(int(ts), tz=timezone(timedelta(hours=7))).strftime("%d/%m/%Y %H:%M")
 
 
-def _get_conn() -> sqlite3.Connection:
+def _mysql_params() -> Optional[Dict[str, Any]]:
+    cfg_path = Path("threads_auto.json")
+    cfg = {}
+    if cfg_path.is_file():
+        try:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except Exception:
+            cfg = {}
+
+    mysql_url = str(os.environ.get("MYSQL_URL") or cfg.get("mysql_url") or "").strip()
+    if mysql_url:
+        u = urllib.parse.urlparse(mysql_url)
+        return {
+            "host": u.hostname or "127.0.0.1",
+            "port": int(u.port or 3306),
+            "user": urllib.parse.unquote(u.username or "root"),
+            "password": urllib.parse.unquote(u.password or ""),
+            "database": (u.path or "/threads_licensing").lstrip("/") or "threads_licensing",
+        }
+
+    host = str(os.environ.get("MYSQL_HOST") or cfg.get("mysql_host") or "").strip()
+    if not host:
+        return None
+    return {
+        "host": host,
+        "port": int(os.environ.get("MYSQL_PORT") or cfg.get("mysql_port") or 3306),
+        "user": str(os.environ.get("MYSQL_USER") or cfg.get("mysql_user") or "root").strip(),
+        "password": str(os.environ.get("MYSQL_PASSWORD") or cfg.get("mysql_password") or "").strip(),
+        "database": str(os.environ.get("MYSQL_DATABASE") or cfg.get("mysql_database") or "threads_licensing").strip(),
+    }
+
+
+def get_db_backend_name() -> str:
+    return "mysql" if _mysql_params() else "sqlite"
+
+
+class _CompatConn:
+    """Unified DB wrapper supporting both SQLite and MySQL (pymysql)."""
+
+    def __init__(self, conn: Any, is_mysql: bool) -> None:
+        self._conn = conn
+        self.is_mysql = is_mysql
+
+    def execute(self, sql: str, params: tuple = ()) -> Any:
+        if self.is_mysql:
+            cur = self._conn.cursor()
+            cur.execute(sql.replace("?", "%s"), params)
+            return cur
+        return self._conn.execute(sql, params)
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+def _get_conn() -> _CompatConn:
+    mp = _mysql_params()
+    if mp:
+        import pymysql  # type: ignore
+        import pymysql.cursors  # type: ignore
+
+        conn = pymysql.connect(
+            host=mp["host"],
+            port=mp["port"],
+            user=mp["user"],
+            password=mp["password"],
+            database=mp["database"],
+            charset="utf8mb4",
+            cursorclass=pymysql.cursors.DictCursor,
+            autocommit=False,
+        )
+        return _CompatConn(conn, is_mysql=True)
+
     LICENSING_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(LICENSING_DB_PATH), check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    return conn
+    return _CompatConn(conn, is_mysql=False)
 
 
 def init_licensing_db() -> None:
     with _DB_LOCK:
         conn = _get_conn()
         try:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS licenses (
-                    license_key TEXT PRIMARY KEY,
-                    plan TEXT NOT NULL,
-                    duration_days INTEGER,
-                    is_lifetime INTEGER NOT NULL DEFAULT 0,
-                    status TEXT NOT NULL DEFAULT 'unused',
-                    bound_device_id TEXT,
-                    activated_at INTEGER,
-                    expires_at INTEGER,
-                    note TEXT DEFAULT '',
-                    created_at INTEGER NOT NULL
-                );
+            if conn.is_mysql:
+                stmts = [
+                    """
+                    CREATE TABLE IF NOT EXISTS licenses (
+                        license_key VARCHAR(64) PRIMARY KEY,
+                        plan VARCHAR(32) NOT NULL,
+                        duration_days INT NULL,
+                        is_lifetime TINYINT(1) NOT NULL DEFAULT 0,
+                        status VARCHAR(24) NOT NULL DEFAULT 'unused',
+                        bound_device_id VARCHAR(128) NULL,
+                        activated_at BIGINT NULL,
+                        expires_at BIGINT NULL,
+                        note TEXT,
+                        created_at BIGINT NOT NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    """,
+                    """
+                    CREATE TABLE IF NOT EXISTS devices (
+                        device_id VARCHAR(128) PRIMARY KEY,
+                        trial_used TINYINT(1) NOT NULL DEFAULT 0,
+                        active_key VARCHAR(64) NULL,
+                        first_seen_at BIGINT NOT NULL,
+                        last_seen_at BIGINT NOT NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    """,
+                    """
+                    CREATE TABLE IF NOT EXISTS orders (
+                        order_id VARCHAR(64) PRIMARY KEY,
+                        payment_code VARCHAR(32) UNIQUE NOT NULL,
+                        device_id VARCHAR(128) NOT NULL,
+                        plan VARCHAR(32) NOT NULL,
+                        amount_vnd INT NOT NULL,
+                        status VARCHAR(24) NOT NULL DEFAULT 'pending',
+                        issued_key VARCHAR(64) NULL,
+                        tx_ref VARCHAR(128) NULL,
+                        created_at BIGINT NOT NULL,
+                        paid_at BIGINT NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    """,
+                ]
+                for s in stmts:
+                    conn.execute(s)
+            else:
+                conn._conn.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS licenses (
+                        license_key TEXT PRIMARY KEY,
+                        plan TEXT NOT NULL,
+                        duration_days INTEGER,
+                        is_lifetime INTEGER NOT NULL DEFAULT 0,
+                        status TEXT NOT NULL DEFAULT 'unused',
+                        bound_device_id TEXT,
+                        activated_at INTEGER,
+                        expires_at INTEGER,
+                        note TEXT DEFAULT '',
+                        created_at INTEGER NOT NULL
+                    );
 
-                CREATE TABLE IF NOT EXISTS devices (
-                    device_id TEXT PRIMARY KEY,
-                    trial_used INTEGER NOT NULL DEFAULT 0,
-                    active_key TEXT,
-                    first_seen_at INTEGER NOT NULL,
-                    last_seen_at INTEGER NOT NULL
-                );
+                    CREATE TABLE IF NOT EXISTS devices (
+                        device_id TEXT PRIMARY KEY,
+                        trial_used INTEGER NOT NULL DEFAULT 0,
+                        active_key TEXT,
+                        first_seen_at INTEGER NOT NULL,
+                        last_seen_at INTEGER NOT NULL
+                    );
 
-                CREATE TABLE IF NOT EXISTS orders (
-                    order_id TEXT PRIMARY KEY,
-                    payment_code TEXT UNIQUE NOT NULL,
-                    device_id TEXT NOT NULL,
-                    plan TEXT NOT NULL,
-                    amount_vnd INTEGER NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'pending',
-                    issued_key TEXT,
-                    tx_ref TEXT,
-                    created_at INTEGER NOT NULL,
-                    paid_at INTEGER
-                );
-                """
-            )
+                    CREATE TABLE IF NOT EXISTS orders (
+                        order_id TEXT PRIMARY KEY,
+                        payment_code TEXT UNIQUE NOT NULL,
+                        device_id TEXT NOT NULL,
+                        plan TEXT NOT NULL,
+                        amount_vnd INTEGER NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'pending',
+                        issued_key TEXT,
+                        tx_ref TEXT,
+                        created_at INTEGER NOT NULL,
+                        paid_at INTEGER
+                    );
+                    """
+                )
             conn.commit()
         finally:
             conn.close()

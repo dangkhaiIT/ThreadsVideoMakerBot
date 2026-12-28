@@ -33,6 +33,7 @@ from threads.licensing import (
     delete_license_key,
     extend_license_key,
     generate_keys,
+    get_db_backend_name,
     get_license_status,
     get_order_status,
     handle_payment_webhook,
@@ -255,7 +256,7 @@ class LicenseServerHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/health":
-            self._send_json({"ok": True, "service": "threads-license-server"})
+            self._send_json({"ok": True, "service": "threads-license-server", "db_backend": get_db_backend_name()})
             return
         if parsed.path in ("/", "/admin"):
             body = ADMIN_HTML.encode("utf-8")
