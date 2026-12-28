@@ -334,6 +334,68 @@ def activate_license_key(device_id: str, raw_key: str) -> Dict[str, Any]:
     return get_license_status(clean_dev)
 
 
+def update_license_key(
+    raw_key: str,
+    note: Optional[str] = None,
+    status: Optional[str] = None,
+    unbind_device: bool = False,
+) -> Dict[str, Any]:
+    """Edit note/status or unbind a license key from its device."""
+    init_licensing_db()
+    key = (raw_key or "").strip().upper()
+    if not key:
+        raise ValueError("Thiếu mã License Key.")
+
+    with _DB_LOCK:
+        conn = _get_conn()
+        try:
+            lic = conn.execute("SELECT * FROM licenses WHERE license_key = ?", (key,)).fetchone()
+            if lic is None:
+                raise ValueError("Không tìm thấy License Key này.")
+
+            new_note = lic["note"] if note is None else note.strip()
+            new_status = lic["status"] if not status else status.strip()
+            if new_status not in ("unused", "active", "expired", "revoked"):
+                raise ValueError("Trạng thái không hợp lệ.")
+
+            new_bound = lic["bound_device_id"]
+            if unbind_device:
+                if new_bound:
+                    conn.execute("UPDATE devices SET active_key = NULL WHERE device_id = ? AND active_key = ?", (new_bound, key))
+                new_bound = None
+                if new_status == "active" and not status:
+                    new_status = "unused"
+
+            conn.execute(
+                "UPDATE licenses SET note = ?, status = ?, bound_device_id = ? WHERE license_key = ?",
+                (new_note, new_status, new_bound, key),
+            )
+            conn.commit()
+            return {"ok": True, "license_key": key, "note": new_note, "status": new_status, "bound_device_id": new_bound}
+        finally:
+            conn.close()
+
+
+def delete_license_key(raw_key: str) -> Dict[str, Any]:
+    """Delete a license key permanently from database."""
+    init_licensing_db()
+    key = (raw_key or "").strip().upper()
+    if not key:
+        raise ValueError("Thiếu mã License Key.")
+
+    with _DB_LOCK:
+        conn = _get_conn()
+        try:
+            cur = conn.execute("DELETE FROM licenses WHERE license_key = ?", (key,))
+            conn.execute("UPDATE devices SET active_key = NULL WHERE active_key = ?", (key,))
+            conn.commit()
+            if cur.rowcount == 0:
+                raise ValueError("Không tìm thấy License Key để xoá.")
+            return {"ok": True, "deleted_key": key}
+        finally:
+            conn.close()
+
+
 def extend_license_key(raw_key: str, add_days: int = 30, make_lifetime: bool = False) -> Dict[str, Any]:
     """Extend an existing license key by add_days or upgrade it to lifetime."""
     init_licensing_db()

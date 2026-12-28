@@ -30,6 +30,7 @@ from threads.licensing import (
     activate_license_key,
     confirm_payment_order,
     create_payment_order,
+    delete_license_key,
     extend_license_key,
     generate_keys,
     get_license_status,
@@ -39,6 +40,7 @@ from threads.licensing import (
     list_all_keys,
     list_recent_orders,
     start_free_trial,
+    update_license_key,
 )
 
 ADMIN_HTML = r"""<!DOCTYPE html>
@@ -105,7 +107,7 @@ ADMIN_HTML = r"""<!DOCTYPE html>
       <h3>Danh sách Key trong Database</h3>
       <div style="overflow-x:auto;">
         <table>
-          <thead><tr><th>Key</th><th>Gói</th><th>Trạng thái</th><th>Mã máy</th><th>Hết hạn</th><th>Ghi chú</th><th>Gia hạn</th></tr></thead>
+          <thead><tr><th>Key</th><th>Gói</th><th>Trạng thái</th><th>Mã máy</th><th>Hết hạn</th><th>Ghi chú</th><th>Thao tác (Sửa / Gia hạn / Xoá)</th></tr></thead>
           <tbody id="keysBody"></tbody>
         </table>
       </div>
@@ -135,9 +137,24 @@ ADMIN_HTML = r"""<!DOCTYPE html>
       kb.innerHTML = '';
       (data.keys || []).forEach(k => {
         const tr = document.createElement('tr');
+        const extBtns = !k.is_lifetime
+          ? `<button class="btn" onclick="extendKey('${k.license_key}', 30, false)">+30 ngày</button> <button class="btn btn-green" onclick="extendKey('${k.license_key}', 0, true)">Vĩnh viễn</button>`
+          : `<span class="badge paid">Trọn đời</span>`;
+        const lockBtn = k.status === 'revoked'
+          ? `<button class="btn" onclick="editKey('${k.license_key}', {status:'active'})">Mở khoá</button>`
+          : `<button class="btn" onclick="editKey('${k.license_key}', {status:'revoked'})">Khoá</button>`;
+        const unbindBtn = k.bound_device_id
+          ? `<button class="btn" onclick="editKey('${k.license_key}', {unbind_device:true})" title="Gỡ khỏi máy cũ để chuyển sang máy mới">Gỡ máy</button>`
+          : '';
         tr.innerHTML = `<td><code>${k.license_key}</code></td><td>${k.plan_name}</td><td>${k.status}</td>
           <td>${k.bound_device_id || '-'}</td><td>${k.expires_at_text || '-'}</td><td>${k.note || ''}</td>
-          <td>${!k.is_lifetime ? `<button class="btn" onclick="extendKey('${k.license_key}', 30, false)">+30 ngày</button> <button class="btn btn-green" onclick="extendKey('${k.license_key}', 0, true)">Lên Vĩnh viễn</button>` : 'Trọn đời'}</td>`;
+          <td style="display:flex;gap:4px;flex-wrap:wrap;">
+            ${extBtns}
+            <button class="btn" onclick="promptEditNote('${k.license_key}', ${JSON.stringify(k.note || '')})">Sửa ghi chú</button>
+            ${unbindBtn}
+            ${lockBtn}
+            <button class="btn" style="background:#dc2626;color:#fff;border-color:#dc2626;" onclick="deleteKey('${k.license_key}')">Xoá</button>
+          </td>`;
         kb.appendChild(tr);
       });
     }
@@ -149,6 +166,31 @@ ADMIN_HTML = r"""<!DOCTYPE html>
       });
       const data = await res.json();
       if (!res.ok) return alert(data.error || 'Lỗi gia hạn key');
+      loadAll();
+    }
+    async function editKey(key, fields) {
+      const res = await fetch('/api/admin/keys/update', {
+        method: 'POST',
+        headers: hdrs(),
+        body: JSON.stringify({ license_key: key, ...fields }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || 'Lỗi sửa key');
+      loadAll();
+    }
+    function promptEditNote(key, oldNote) {
+      const n = prompt('Nhập ghi chú mới cho Key ' + key + ':', oldNote);
+      if (n !== null) editKey(key, { note: n });
+    }
+    async function deleteKey(key) {
+      if (!confirm('Bạn chắc chắn muốn XOÁ vĩnh viễn Key ' + key + '?')) return;
+      const res = await fetch('/api/admin/keys/delete', {
+        method: 'POST',
+        headers: hdrs(),
+        body: JSON.stringify({ license_key: key }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || 'Lỗi xoá key');
       loadAll();
     }
     async function genKeys() {
@@ -316,6 +358,31 @@ class LicenseServerHandler(BaseHTTPRequestHandler):
                     add_days=int(data.get("add_days") or 30),
                     make_lifetime=bool(data.get("make_lifetime", False)),
                 )
+                self._send_json(res)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/admin/keys/update":
+            if not self._check_admin():
+                return
+            try:
+                res = update_license_key(
+                    raw_key=str(data.get("license_key") or data.get("key") or ""),
+                    note=data.get("note") if "note" in data else None,
+                    status=data.get("status") if "status" in data else None,
+                    unbind_device=bool(data.get("unbind_device", False)),
+                )
+                self._send_json(res)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/admin/keys/delete":
+            if not self._check_admin():
+                return
+            try:
+                res = delete_license_key(str(data.get("license_key") or data.get("key") or ""))
                 self._send_json(res)
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
