@@ -1043,7 +1043,12 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         const grid = document.getElementById('voicesGrid');
         sel.innerHTML = ''; grid.innerHTML = '';
         const list = [];
-        (vData.vieneu || []).forEach(v => list.push({ val: 'vieneu:' + v, label: 'VieNeu: ' + v }));
+        (vData.vieneu || []).forEach(v => {
+          const vid = Array.isArray(v) ? v[0] : (v && v.id ? v.id : String(v));
+          const vlabel = Array.isArray(v) ? (v[1] || vid) : (v && v.label ? v.label : vid);
+          list.push({ val: 'vieneu:' + vid, label: vlabel });
+        });
+        (vData.piper || []).forEach(v => list.push({ val: 'piper:' + v, label: 'Piper: ' + v }));
         list.push({ val: 'edgetts:vi-VN-HoaiMyNeural', label: 'Nữ (Hoài My - EdgeTTS)' });
         list.push({ val: 'edgetts:vi-VN-NamMinhNeural', label: 'Nam (Nam Minh - EdgeTTS)' });
         list.forEach(item => {
