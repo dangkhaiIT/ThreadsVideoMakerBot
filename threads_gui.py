@@ -494,6 +494,9 @@ def _list_videos() -> List[Dict[str, Any]]:
         aff_report = load_affiliate_report_for_video(p)
         tr = tracked_map.get(p.name, {})
         post_id = extract_post_id_from_stem(p.stem)
+        yt_up = yt_map.get(post_id) or yt_map.get(p.stem)
+        tt_up = tt_map.get(post_id) or tt_map.get(p.stem)
+        fb_up = fb_map.get(post_id) or fb_map.get(p.stem)
         videos.append(
             {
                 "name": p.name,
@@ -507,9 +510,9 @@ def _list_videos() -> List[Dict[str, Any]]:
                 "thumb_url": f"/thumbs/{urllib.parse.quote(thumb_path.name)}",
                 "affiliate": aff_report,
                 "post_kit": _build_post_kit_for_video(p, aff_report, is_ad_video=bool(tr.get("is_ad_video", False))),
-                "yt_upload": yt_map.get(post_id) or yt_map.get(p.stem),
-                "tt_upload": tt_map.get(post_id) or tt_map.get(p.stem),
-                "fb_upload": fb_map.get(post_id) or fb_map.get(p.stem),
+                "yt_upload": yt_up,
+                "tt_upload": tt_up,
+                "fb_upload": fb_up,
                 "is_ad_video": bool(tr.get("is_ad_video", False)),
                 "title": tr.get("title") or p.stem,
                 "channel_hint": tr.get("channel_hint") or "youtube",
@@ -517,9 +520,9 @@ def _list_videos() -> List[Dict[str, Any]]:
                 "youtube_posted": bool(tr.get("youtube_posted", False)),
                 "any_posted": bool(
                     tr.get("any_posted", False)
-                    or (isinstance(yt_info, dict) and yt_info.get("video_id"))
-                    or (isinstance(tt_info, dict) and tt_info.get("ok"))
-                    or (isinstance(fb_info, dict) and fb_info.get("ok"))
+                    or (isinstance(yt_up, dict) and yt_up.get("video_id"))
+                    or (isinstance(tt_up, dict) and tt_up.get("ok"))
+                    or (isinstance(fb_up, dict) and fb_up.get("ok"))
                 ),
             }
         )
