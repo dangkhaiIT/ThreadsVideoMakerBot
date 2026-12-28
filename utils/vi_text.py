@@ -168,19 +168,26 @@ def normalize_vietnamese_for_tts(text: str) -> str:
     # 1. Collapse stretched characters ("trờiiii" -> "trời", "buồnnn" -> "buồn")
     result = _collapse_stretched_letters(result)
 
-    # 2. Strip trailing Threads multi-part badge (e.g. "...cho lắm... 1/2") and convert only genuine dates
+    # 2. Strip leading/trailing Threads multi-part badge (e.g. "1/7", "1 / 2", "(2/7)", "1\n/\n2")
+    def _strip_part_badge(m: re.Match[str], full_txt: str) -> str:
+        cur_n, tot_n = int(m.group(1)), int(m.group(2))
+        if not (1 <= cur_n <= tot_n <= 20 and tot_n >= 2):
+            return m.group(0)
+        if re.search(
+            r"(?i)\b(?:ngày|hôm|mùng|mồng|tỉ lệ|tỷ lệ|chấm|điểm|đạt|được|mất|giảm|tăng|còn|khoảng|tầm)\s*$",
+            full_txt[: m.start()],
+        ):
+            return m.group(0)
+        return ""
+
     result = re.sub(
-        r"(?:\s+|(?<=[.!?…]))(\d{1,2})/(\d{1,2})\s*$",
-        lambda m: ""
-        if (
-            1 <= int(m.group(1)) <= int(m.group(2)) <= 20
-            and int(m.group(2)) >= 2
-            and not re.search(
-                r"(?i)\b(?:ngày|hôm|mùng|mồng|tỉ lệ|tỷ lệ|chấm|điểm|đạt|được|mất|giảm|tăng|còn|khoảng|tầm)\s*$",
-                result[: m.start()],
-            )
-        )
-        else m.group(0),
+        r"(?:\s+|(?<=[.!?…]))\(?\s*(\d{1,2})\s*/\s*(\d{1,2})\s*\)?\s*$",
+        lambda m: _strip_part_badge(m, result),
+        result,
+    ).strip()
+    result = re.sub(
+        r"^\s*\(?\s*(\d{1,2})\s*/\s*(\d{1,2})\s*\)?\s+",
+        lambda m: _strip_part_badge(m, result),
         result,
     ).strip()
 
@@ -285,7 +292,7 @@ def normalize_vietnamese_for_tts(text: str) -> str:
 
 
 AI_SPELLCHECK_DEFAULTS: Dict[str, str] = {
-    "gemini": "gemini-2.5-flash-lite",
+    "gemini": "gemini-3.5-flash-lite",
     "groq": "llama-3.3-70b-versatile",
     "openai": "gpt-4o-mini",
     "ollama": "qwen2.5:3b",
@@ -352,7 +359,7 @@ def _call_ai_chat(
     chosen_model = (model or "").strip() or AI_SPELLCHECK_DEFAULTS.get(prov, "")
     if prov == "gemini":
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{chosen_model}:generateContent?key={resolved_key}"
-        gen_cfg: Dict[str, Any] = {"temperature": temperature}
+        gen_cfg: Dict[str, Any] = {"temperature": temperature, "maxOutputTokens": 1024}
         if json_mode:
             gen_cfg["responseMimeType"] = "application/json"
         body = {
@@ -367,7 +374,8 @@ def _call_ai_chat(
         resp = requests.post(url, json=body, timeout=timeout)
         resp.raise_for_status()
         data = resp.json()
-        return str(data["candidates"][0]["content"]["parts"][0]["text"])
+        parts = data["candidates"][0]["content"].get("parts") or []
+        return "".join(str(p.get("text") or "") for p in parts if not p.get("thought")).strip()
 
     if prov in ("groq", "openai"):
         url = (
@@ -437,6 +445,17 @@ def ai_generate_short_text(
         return None
 
 
+_LAST_AI_ERROR: str = ""
+
+
+def consume_last_ai_error() -> str:
+    """Return and clear the most recent AI spellcheck error (e.g. 429 quota/rate limit)."""
+    global _LAST_AI_ERROR
+    err = _LAST_AI_ERROR
+    _LAST_AI_ERROR = ""
+    return err
+
+
 def ai_correct_batch_for_tts(
     texts: List[str],
     provider: str = "none",
@@ -477,6 +496,10 @@ def ai_correct_batch_for_tts(
                 final_list.append(fallback_results[idx])
         return final_list
     except Exception as exc:
+        global _LAST_AI_ERROR
+        err_str = str(exc)
+        if "429" in err_str or "quota" in err_str.lower() or "403" in err_str or "401" in err_str:
+            _LAST_AI_ERROR = err_str[:160]
         print(f"[AI Spellcheck] Bỏ qua AI, dùng bộ quy tắc sẵn có ({exc}).")
         return fallback_results
 

@@ -25,7 +25,9 @@ DEFAULT_YT_UPLOADS_FILE = Path("video_creation/data/youtube_uploads.json")
 _GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 _YT_CHANNELS_URL = "https://www.googleapis.com/youtube/v3/channels"
+_YT_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
 _YT_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
+_YT_THUMBNAIL_URL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
 
 _YT_SCOPES = " ".join(
     [
@@ -39,6 +41,18 @@ _UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024  # 8 MiB (multiple of 256 KiB required by 
 
 
 def _load_json(path: Path) -> Dict[str, Any]:
+    env_map = {
+        DEFAULT_YT_CLIENT_FILE: "YOUTUBE_CLIENT_SECRET_JSON",
+        DEFAULT_YT_TOKEN_FILE: "YOUTUBE_TOKEN_JSON",
+    }
+    env_key = env_map.get(path)
+    if env_key and os.environ.get(env_key, "").strip():
+        try:
+            obj = json.loads(os.environ[env_key])
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
     if not path.is_file():
         return {}
     try:
@@ -326,42 +340,151 @@ def authenticate_youtube_oauth(
     }
 
 
-def compute_next_schedule_iso(
-    schedule_hhmm: str = "20:00",
+def build_youtube_auth_url(
+    redirect_uri: str = "http://localhost",
+    client_file: Path = DEFAULT_YT_CLIENT_FILE,
+) -> Dict[str, str]:
+    """Build a Google OAuth2 authorization URL for headless/remote VPS users."""
+    cid, _ = load_youtube_client_config(client_file)
+    auth_url = f"{_GOOGLE_AUTH_URL}?" + urllib.parse.urlencode(
+        {
+            "client_id": cid,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": _YT_SCOPES,
+            "access_type": "offline",
+            "prompt": "consent select_account",
+        }
+    )
+    return {"auth_url": auth_url, "redirect_uri": redirect_uri}
+
+
+def exchange_youtube_auth_code(
+    code_or_url: str,
+    redirect_uri: str = "http://localhost",
+    client_file: Path = DEFAULT_YT_CLIENT_FILE,
+    token_file: Path = DEFAULT_YT_TOKEN_FILE,
+) -> Dict[str, Any]:
+    """Exchange a pasted OAuth code or full redirect URL for a persisted YouTube token."""
+    raw = str(code_or_url or "").strip()
+    if not raw:
+        raise ValueError("Thiếu mã OAuth code hoặc URL redirect.")
+    code = raw
+    if raw.startswith("http://") or raw.startswith("https://") or "code=" in raw:
+        parsed = urllib.parse.urlparse(raw if "://" in raw else f"http://localhost/?{raw}")
+        qs = urllib.parse.parse_qs(parsed.query)
+        code = str((qs.get("code") or [""])[0]).strip()
+    if not code:
+        raise ValueError("Không tìm thấy tham số ?code= trong URL bạn dán.")
+
+    cid, csec = load_youtube_client_config(client_file)
+    resp = requests.post(
+        _GOOGLE_TOKEN_URL,
+        data={
+            "code": code,
+            "client_id": cid,
+            "client_secret": csec,
+            "redirect_uri": redirect_uri,
+            "grant_type": "authorization_code",
+        },
+        timeout=25,
+    )
+    tok_data = resp.json() if resp.content else {}
+    if not resp.ok or not tok_data.get("access_token"):
+        err = tok_data.get("error_description") or tok_data.get("error") or resp.text[:200]
+        raise RuntimeError(f"Đổi OAuth code lấy token thất bại: {err}")
+
+    access_token = str(tok_data["access_token"])
+    saved_tok: Dict[str, Any] = {
+        "client_id": cid,
+        "client_secret": csec,
+        "access_token": access_token,
+        "refresh_token": str(tok_data.get("refresh_token") or ""),
+        "expires_at": time.time() + int(tok_data.get("expires_in") or 3600),
+        "scope": str(tok_data.get("scope") or _YT_SCOPES),
+    }
+    saved_tok.update(_fetch_channel_info(access_token))
+    _save_json(token_file, saved_tok)
+    return {
+        "authenticated": True,
+        "channel_title": saved_tok.get("channel_title", ""),
+        "channel_id": saved_tok.get("channel_id", ""),
+        "channel_handle": saved_tok.get("channel_handle", ""),
+    }
+
+
+def _parse_schedule_slots(schedule_hhmm: str = "11:00,20:00") -> List[tuple[int, int]]:
+    slots: List[tuple[int, int]] = []
+    for part in str(schedule_hhmm or "11:00,20:00").split(","):
+        p = part.strip()
+        if not p or ":" not in p:
+            continue
+        try:
+            hh_s, mm_s = p.split(":", 1)
+            hh = max(0, min(23, int(hh_s)))
+            mm = max(0, min(59, int(mm_s)))
+            if (hh, mm) not in slots:
+                slots.append((hh, mm))
+        except Exception:
+            continue
+    if not slots:
+        slots = [(11, 0), (20, 0)]
+    return sorted(slots)
+
+
+def compute_next_free_schedule_dt(
+    schedule_hhmm: str = "11:00,20:00",
     uploads_file: Path = DEFAULT_YT_UPLOADS_FILE,
     now: Optional[datetime] = None,
-) -> str:
-    """Compute the next free daily `HH:MM` ISO-8601 timestamp (local tz) not yet scheduled."""
-    try:
-        hh_s, mm_s = (schedule_hhmm or "20:00").strip().split(":", 1)
-        hour, minute = max(0, min(23, int(hh_s))), max(0, min(59, int(mm_s)))
-    except Exception:
-        hour, minute = 20, 0
-
+) -> datetime:
+    """Pick the next free schedule slot (e.g. 11:00, 20:00; +1 day when full) not yet taken."""
+    slots = _parse_schedule_slots(schedule_hhmm)
     local_now = now or datetime.now().astimezone()
     tz = local_now.tzinfo
-    candidate = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if candidate <= local_now + timedelta(minutes=15):
-        candidate += timedelta(days=1)
 
     uploads_data = _load_json(uploads_file)
-    taken_dates: set[str] = set()
+    taken_slots: set[str] = set()
     for rec in (uploads_data.get("items") or {}).values():
         if not isinstance(rec, dict):
             continue
         pub_at = str(rec.get("publish_at") or "").strip()
-        if pub_at:
-            taken_dates.add(pub_at[:10])
+        if len(pub_at) >= 16:
+            # Normalize "YYYY-MM-DDTHH:MM..." or "YYYY-MM-DD HH:MM" -> "YYYY-MM-DD HH:MM"
+            taken_slots.add(f"{pub_at[:10]} {pub_at[11:16]}")
 
-    for _ in range(90):
-        day_str = candidate.strftime("%Y-%m-%d")
-        if day_str not in taken_dates:
+    base_today = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    chosen = None
+    for day_offset in range(90):
+        day_dt = base_today + timedelta(days=day_offset)
+        for hour, minute in slots:
+            candidate = day_dt.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if candidate <= local_now + timedelta(minutes=15):
+                continue
+            slot_key = candidate.strftime("%Y-%m-%d %H:%M")
+            if slot_key not in taken_slots:
+                chosen = candidate
+                break
+        if chosen is not None:
             break
-        candidate += timedelta(days=1)
 
+    if chosen is None:
+        chosen = base_today + timedelta(days=1, hours=slots[0][0], minutes=slots[0][1])
     if tz is None:
-        candidate = candidate.astimezone()
-    return candidate.isoformat(timespec="seconds")
+        chosen = chosen.astimezone()
+    return chosen
+
+
+def compute_next_schedule_iso(
+    schedule_hhmm: str = "11:00,20:00",
+    uploads_file: Path = DEFAULT_YT_UPLOADS_FILE,
+    now: Optional[datetime] = None,
+) -> str:
+    """Compute the next free schedule slot ISO-8601 timestamp (local tz) not yet scheduled."""
+    return compute_next_free_schedule_dt(
+        schedule_hhmm=schedule_hhmm,
+        uploads_file=uploads_file,
+        now=now,
+    ).isoformat(timespec="seconds")
 
 
 def _clean_youtube_tags(raw_tags: Optional[List[str]]) -> List[str]:
@@ -437,6 +560,154 @@ def _perform_resumable_upload(
     return final_resp.json()
 
 
+def resolve_video_thumbnail(
+    mp4_path: Path,
+    thumb_path: Optional[Path] = None,
+) -> Optional[Path]:
+    """Locate the matching thumbnail image (`*_thumb.jpg/png`) for a rendered video."""
+    if thumb_path is not None:
+        candidate = Path(thumb_path)
+        if candidate.is_file():
+            return candidate
+    mp4 = Path(mp4_path)
+    for ext in (".jpg", ".jpeg", ".png"):
+        cand = mp4.with_name(f"{mp4.stem}_thumb{ext}")
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _wait_for_video_processing(
+    video_id: str,
+    access_token: str,
+    max_wait_seconds: float = 90.0,
+    poll_interval: float = 4.0,
+) -> str:
+    """Poll YouTube Data API until `processingDetails.processingStatus` reaches `succeeded`."""
+    deadline = time.monotonic() + max(0.0, float(max_wait_seconds))
+    last_status = "processing"
+    while True:
+        try:
+            resp = requests.get(
+                _YT_VIDEOS_URL,
+                params={"part": "processingDetails", "id": video_id},
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=15,
+            )
+            if resp.ok:
+                items = (resp.json() or {}).get("items") or []
+                if items:
+                    proc = items[0].get("processingDetails") or {}
+                    status = str(proc.get("processingStatus") or "").strip().lower()
+                    if status:
+                        last_status = status
+                    if status in ("succeeded", "failed", "terminated"):
+                        return status
+        except Exception:
+            pass
+        if time.monotonic() >= deadline:
+            return "timeout" if last_status == "processing" else last_status
+        time.sleep(min(poll_interval, max(0.5, deadline - time.monotonic())))
+
+
+def _prepare_thumbnail_payload(thumb_path: Path, max_bytes: int = 2 * 1024 * 1024) -> Tuple[bytes, str]:
+    """Read thumbnail bytes and compress JPEG via Pillow only if exceeding YouTube's 2 MiB limit."""
+    suffix = thumb_path.suffix.lower()
+    mime_type = "image/png" if suffix == ".png" else "image/jpeg"
+    data = thumb_path.read_bytes()
+    if len(data) <= max_bytes:
+        return data, mime_type
+    try:
+        from io import BytesIO
+        from PIL import Image
+
+        with Image.open(thumb_path) as im:
+            rgb = im.convert("RGB")
+            for quality in (88, 78, 68, 55):
+                buf = BytesIO()
+                rgb.save(buf, format="JPEG", quality=quality, optimize=True)
+                raw = buf.getvalue()
+                if len(raw) <= max_bytes:
+                    return raw, "image/jpeg"
+    except Exception:
+        pass
+    raise ValueError(f"Ảnh thumbnail vượt quá giới hạn 2MB của YouTube ({len(data) / (1024 * 1024):.2f}MB).")
+
+
+def upload_youtube_thumbnail(
+    video_id: str,
+    thumb_path: Path,
+    access_token: Optional[str] = None,
+    wait_processing: bool = True,
+    max_wait_seconds: float = 90.0,
+    client_file: Path = DEFAULT_YT_CLIENT_FILE,
+    token_file: Path = DEFAULT_YT_TOKEN_FILE,
+    cfg: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Upload a custom thumbnail image via `thumbnails.set` after video processing completes."""
+    vid = str(video_id or "").strip()
+    thumb = Path(thumb_path)
+    if not vid:
+        return {"ok": False, "note": "Thiếu video_id để gắn thumbnail."}
+    if not thumb.is_file():
+        return {"ok": False, "note": f"Không tìm thấy ảnh thumbnail: {thumb.name}"}
+
+    token = access_token or get_valid_access_token(client_file=client_file, token_file=token_file, cfg=cfg)
+    proc_status = "skipped"
+    if wait_processing:
+        proc_status = _wait_for_video_processing(vid, token, max_wait_seconds=max_wait_seconds)
+        if proc_status in ("failed", "terminated"):
+            return {
+                "ok": False,
+                "processing_status": proc_status,
+                "note": f"YouTube xử lý video chưa thành công ({proc_status}), bỏ qua gắn thumbnail.",
+            }
+
+    payload, mime_type = _prepare_thumbnail_payload(thumb)
+    resp = requests.post(
+        _YT_THUMBNAIL_URL,
+        params={"videoId": vid, "uploadType": "media"},
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": mime_type,
+            "Content-Length": str(len(payload)),
+        },
+        data=payload,
+        timeout=45,
+    )
+    if resp.ok:
+        body = resp.json() if resp.content else {}
+        return {
+            "ok": True,
+            "processing_status": proc_status,
+            "thumb_file": thumb.name,
+            "items": body.get("items") or [],
+        }
+
+    err_msg = ""
+    try:
+        err_json = resp.json() or {}
+        err_obj = err_json.get("error") or {}
+        err_msg = str(err_obj.get("message") or resp.text[:220])
+    except Exception:
+        err_msg = resp.text[:220]
+
+    low = err_msg.lower()
+    if resp.status_code == 403 and ("thumbnail" in low or "forbidden" in low or "permission" in low or "verify" in low):
+        note = (
+            "Video đã lên thành công nhưng API chưa gắn được thumbnail "
+            "(kênh YouTube cần xác minh SĐT 'Tính năng trung cấp' trong Studio)."
+        )
+    else:
+        note = f"Video đã lên thành công nhưng gắn thumbnail lỗi (HTTP {resp.status_code}): {err_msg}"
+    return {
+        "ok": False,
+        "status_code": resp.status_code,
+        "processing_status": proc_status,
+        "note": note,
+    }
+
+
 def upload_video_to_youtube(
     mp4_path: Path,
     title: str,
@@ -444,12 +715,15 @@ def upload_video_to_youtube(
     tags: Optional[List[str]] = None,
     privacy_mode: str = "schedule",
     schedule_hhmm: str = "20:00",
+    thumb_path: Optional[Path] = None,
+    upload_thumbnail: bool = True,
+    wait_thumbnail_processing: bool = True,
     client_file: Path = DEFAULT_YT_CLIENT_FILE,
     token_file: Path = DEFAULT_YT_TOKEN_FILE,
     uploads_file: Path = DEFAULT_YT_UPLOADS_FILE,
     cfg: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Upload an MP4 file to the authenticated YouTube channel with title/description & optional publishAt."""
+    """Upload an MP4 file to the authenticated YouTube channel with title/description, optional publishAt & thumbnail."""
     mp4 = Path(mp4_path)
     if not mp4.is_file():
         raise FileNotFoundError(f"Không tìm thấy file video để upload: {mp4}")
@@ -514,6 +788,30 @@ def upload_video_to_youtube(
     actual_privacy = str(res_status.get("privacyStatus") or "private")
     actual_publish_at = str(res_status.get("publishAt") or target_publish_at or "")
 
+    thumb_uploaded = False
+    thumb_file_name = ""
+    thumb_note = ""
+    if upload_thumbnail and video_id:
+        resolved_thumb = resolve_video_thumbnail(mp4, thumb_path=thumb_path)
+        if resolved_thumb:
+            try:
+                t_res = upload_youtube_thumbnail(
+                    video_id=video_id,
+                    thumb_path=resolved_thumb,
+                    access_token=access_token,
+                    wait_processing=wait_thumbnail_processing,
+                    client_file=client_file,
+                    token_file=token_file,
+                    cfg=cfg,
+                )
+                thumb_uploaded = bool(t_res.get("ok"))
+                thumb_file_name = resolved_thumb.name if thumb_uploaded else ""
+                thumb_note = str(t_res.get("note") or "")
+            except Exception as exc:
+                thumb_note = f"Video đã lên nhưng gắn thumbnail lỗi: {exc}"
+
+    combined_note = " ".join(p for p in (fallback_reason, thumb_note) if p).strip()
+
     uploads_data = _load_json(uploads_file)
     items_map = uploads_data.setdefault("items", {})
     record = {
@@ -522,10 +820,12 @@ def upload_video_to_youtube(
         "title": safe_title,
         "privacy_status": actual_privacy,
         "publish_at": actual_publish_at,
+        "thumbnail_uploaded": thumb_uploaded,
+        "thumbnail_file": thumb_file_name,
         "studio_url": f"https://studio.youtube.com/video/{video_id}/edit" if video_id else "",
         "watch_url": f"https://www.youtube.com/shorts/{video_id}" if video_id else "",
         "uploaded_at": int(time.time()),
-        "note": fallback_reason,
+        "note": combined_note,
     }
     from threads.publish_tracker import extract_post_id_from_stem
 

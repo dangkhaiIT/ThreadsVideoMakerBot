@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -16,6 +17,8 @@ from threads.discovery import (
 from threads.scraper import extract_threads_post, parse_threads_url, save_threads_login_state
 from threads.story_sources import _rebuild_story_pngs
 from threads.telegram_bot import (
+    TelegramBotClient,
+    _deliver_rendered_video_to_telegram,
     build_social_post_kit,
     push_trends_to_telegram,
     render_story_from_config,
@@ -23,6 +26,7 @@ from threads.telegram_bot import (
     run_telegram_bot_loop,
 )
 from threads.trend_agent import DEFAULT_TRENDS_FILE, research_threads_trends
+from threads.music_agent import is_youtube_target
 from threads.youtube_uploader import authenticate_youtube_oauth, upload_video_to_youtube
 from utils.console import print_step, print_substep
 from video_creation.threads_video import (
@@ -150,6 +154,21 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Upload a rendered MP4 video directly to YouTube Studio using stored OAuth2 token.",
     )
     parser.add_argument(
+        "--tt-login",
+        action="store_true",
+        help="Open browser once to sign into TikTok Studio and save session cookies.",
+    )
+    parser.add_argument(
+        "--tt-upload",
+        default=None,
+        help="Upload a rendered MP4 video directly to TikTok Studio.",
+    )
+    parser.add_argument(
+        "--fb-upload",
+        default=None,
+        help="Upload a rendered MP4 video directly to Facebook Page Reels via Meta Graph API.",
+    )
+    parser.add_argument(
         "--login",
         action="store_true",
         help="Open a browser window to log into Threads once and save session cookies.",
@@ -221,6 +240,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Optional separate voice for comments (e.g. clone:nho-ngot-ngao).",
     )
     parser.add_argument(
+        "--alternate-voices",
+        action="store_true",
+        help="Alternate primary and comment voices card-by-card (2-speaker dialogue style).",
+    )
+    parser.add_argument(
         "--ai-spellcheck",
         choices=["none", "gemini", "groq", "openai", "ollama"],
         default="none",
@@ -258,6 +282,43 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=float,
         default=0.32,
         help="Silence pause between cards in seconds (default: 0.32).",
+    )
+    parser.add_argument(
+        "--product-image",
+        default="",
+        help="Optional product image URL or path to show as an end-card for Affiliate compliance.",
+    )
+    parser.add_argument(
+        "--product-title",
+        default="",
+        help="Optional short product title on the end-card.",
+    )
+    parser.add_argument(
+        "--product-pitch",
+        default="",
+        help="Optional voiceover ad script read over the product end-card.",
+    )
+    parser.add_argument(
+        "--product-url",
+        default="",
+        help="Optional TikTok Shop / product link (used to resolve og:image if --product-image is omitted).",
+    )
+    parser.add_argument(
+        "--video-goal",
+        choices=["view", "affiliate_ad", "affiliate_reviews"],
+        default="view",
+        help="Video mode: 'view' (engagement), 'affiliate_ad' (product ad end-card), or 'affiliate_reviews' (positive Threads + 5-star reviews + product ad).",
+    )
+    parser.add_argument(
+        "--extra-reviews-json",
+        default="",
+        help="Optional JSON list of 5-star buyer reviews ({author, variant, text, image}) for affiliate_reviews mode.",
+    )
+    parser.add_argument(
+        "--product-duration",
+        type=float,
+        default=3.5,
+        help="Duration in seconds to display the product end-card (default: 3.5).",
     )
     parser.add_argument(
         "--bg-video",
@@ -437,6 +498,14 @@ def _process_single_thread(
         outro_text=getattr(args, "outro_text", "") or "",
         card_theme=str(getattr(args, "card_theme", "light")),
         layout=str(getattr(args, "layout", "overlay")),
+        alternate_voices=bool(getattr(args, "alternate_voices", False)),
+        product_image=str(getattr(args, "product_image", "") or ""),
+        product_title=str(getattr(args, "product_title", "") or ""),
+        product_pitch=str(getattr(args, "product_pitch", "") or ""),
+        product_url=str(getattr(args, "product_url", "") or ""),
+        product_duration=float(getattr(args, "product_duration", 3.5) or 3.5),
+        video_goal=str(getattr(args, "video_goal", "view") or "view"),
+        extra_reviews_json=str(getattr(args, "extra_reviews_json", "") or ""),
     )
 
     bg_video_path = resolve_background_video(
@@ -446,12 +515,17 @@ def _process_single_thread(
         topic_hint=getattr(args, "topic", "") or "",
         director_prompt=getattr(args, "director_prompt", "") or "",
     )
+    yt_safe = bool(getattr(args, "yt_upload", None)) or is_youtube_target(
+        str(getattr(args, "story_channel", "") or ""),
+        {"youtube_auto_upload": bool(getattr(args, "youtube_auto_upload", False))},
+    )
     bg_audio_path = resolve_background_audio(
         args.bg_audio,
         preset=args.bg_audio_preset,
         threads_obj=threads_obj,
         topic_hint=getattr(args, "topic", "") or "",
         director_prompt=getattr(args, "director_prompt", "") or "",
+        youtube_safe=yt_safe,
     )
 
     final_path = render_threads_video(
@@ -470,11 +544,14 @@ def _process_single_thread(
         grid_bg=not args.no_grid,
         topic_hint=getattr(args, "topic", "") or "",
         director_prompt=getattr(args, "director_prompt", "") or "",
+        youtube_safe=yt_safe,
     )
     return threads_obj, final_path
 
 
 def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
+    if argv is None:
+        argv = sys.argv[1:]
     parser = build_arg_parser()
     args = parser.parse_args(argv)
     cfg = _load_auto_config(args.config)
@@ -509,6 +586,57 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
             cfg=cfg,
         )
         print_step(f"✅ Đã upload {mp4_p.name} lên YouTube: {rec.get('studio_url')} ({rec.get('publish_at') or rec.get('privacy_status')})")
+        return None
+
+    if getattr(args, "tt_login", False):
+        from threads.tiktok_uploader import save_tiktok_login_state
+
+        save_tiktok_login_state(cdp_url=args.cdp or cfg.get("cdp_url") or None)
+        if not args.url and not args.auto and not args.research and not args.telegram_bot and not args.push_telegram and args.auto_channels is None and not getattr(args, "tt_upload", None):
+            return None
+
+    if getattr(args, "tt_upload", None):
+        from threads.publish_tracker import extract_post_id_from_stem
+        from threads.tiktok_uploader import upload_tiktok_video
+
+        mp4_p = Path(args.tt_upload)
+        post_id = extract_post_id_from_stem(mp4_p.stem)
+        data_file = Path("assets/temp") / post_id / "threads_data.json"
+        tdata = json.loads(data_file.read_text(encoding="utf-8")) if data_file.is_file() else {}
+        cmts = [{"text": str(c.get("comment_body") or "")} for c in (tdata.get("comments") or []) if isinstance(c, dict)]
+        kit = build_social_post_kit(title=str(tdata.get("thread_title") or mp4_p.stem), top_comments=cmts)
+        rec = upload_tiktok_video(
+            video_path=mp4_p,
+            caption=kit["tiktok_caption"],
+            tags=kit["hashtags"],
+            privacy_mode=str(cfg.get("tiktok_privacy_mode", "draft") or "draft"),
+            schedule_hhmm=str(cfg.get("tiktok_schedule_time", "20:00") or "20:00"),
+            cdp_url=args.cdp or cfg.get("cdp_url") or None,
+            headless=not args.headed,
+            cfg=cfg,
+        )
+        print_step(f"✅ Đã upload {mp4_p.name} lên TikTok Studio: {rec.get('studio_url')} ({rec.get('privacy_mode')})")
+        return None
+
+    if getattr(args, "fb_upload", None):
+        from threads.publish_tracker import extract_post_id_from_stem
+        from threads.facebook_uploader import upload_facebook_reel
+
+        mp4_p = Path(args.fb_upload)
+        post_id = extract_post_id_from_stem(mp4_p.stem)
+        data_file = Path("assets/temp") / post_id / "threads_data.json"
+        tdata = json.loads(data_file.read_text(encoding="utf-8")) if data_file.is_file() else {}
+        cmts = [{"text": str(c.get("comment_body") or "")} for c in (tdata.get("comments") or []) if isinstance(c, dict)]
+        kit = build_social_post_kit(title=str(tdata.get("thread_title") or mp4_p.stem), top_comments=cmts)
+        rec = upload_facebook_reel(
+            video_path=mp4_p,
+            caption=kit.get("facebook_caption") or kit["tiktok_caption"],
+            tags=kit.get("facebook_hashtags") or ["#reelsfb", "#tiemnhameo"],
+            privacy_mode=str(cfg.get("fb_privacy_mode", "schedule") or "schedule"),
+            schedule_hhmm=str(cfg.get("fb_schedule_time", "20:00") or "20:00"),
+            cfg=cfg,
+        )
+        print_step(f"✅ Đã upload {mp4_p.name} lên Facebook Reels: {rec.get('studio_url')} ({rec.get('privacy_mode')})")
         return None
 
     if getattr(args, "story", None):
@@ -621,6 +749,55 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
             storage_state=args.auth_file,
         )
         return None
+
+    if cfg:
+        if args.bg_video is None and cfg.get("bg_video"):
+            args.bg_video = cfg["bg_video"]
+        if not args.bg_video_preset and cfg.get("bg_video_preset"):
+            args.bg_video_preset = cfg["bg_video_preset"]
+        if args.bg_audio is None and cfg.get("bg_audio"):
+            args.bg_audio = cfg["bg_audio"]
+        if "bg_audio_preset" in cfg and "--bg-audio-preset" not in (argv or []):
+            args.bg_audio_preset = cfg["bg_audio_preset"]
+        if "bg_volume" in cfg and "--bg-volume" not in (argv or []):
+            args.bg_volume = float(cfg["bg_volume"])
+        if "max_duration" in cfg and args.max_duration == 60.0:
+            args.max_duration = float(cfg["max_duration"])
+        if "max_comments" in cfg and args.max_comments == 8:
+            args.max_comments = int(cfg["max_comments"])
+        if cfg.get("tts") and "--tts" not in (argv or []):
+            args.tts = str(cfg["tts"])
+        if cfg.get("voice") and "--voice" not in (argv or []):
+            args.voice = str(cfg["voice"])
+        if cfg.get("comment_tts") is not None and "--comment-tts" not in (argv or []):
+            args.comment_tts = str(cfg["comment_tts"] or "")
+        if cfg.get("comment_voice") is not None and "--comment-voice" not in (argv or []):
+            args.comment_voice = str(cfg["comment_voice"] or "")
+        if "alternate_voices" in cfg and "--alternate-voices" not in (argv or []):
+            args.alternate_voices = bool(cfg.get("alternate_voices"))
+        if "speed" in cfg and "--speed" not in (argv or []):
+            args.speed = float(cfg["speed"])
+        if cfg.get("ai_spellcheck_provider") and "--ai-spellcheck" not in (argv or []):
+            args.ai_spellcheck = str(cfg["ai_spellcheck_provider"])
+        if cfg.get("ai_spellcheck_api_key") and "--ai-api-key" not in (argv or []):
+            args.ai_api_key = str(cfg["ai_spellcheck_api_key"])
+        if cfg.get("ai_spellcheck_model") and "--ai-model" not in (argv or []):
+            args.ai_model = str(cfg["ai_spellcheck_model"])
+        if cfg.get("hide_author") and "--hide-author" not in (argv or []):
+            args.hide_author = True
+        if cfg.get("layout") and "--layout" not in (argv or []):
+            args.layout = str(cfg["layout"])
+        if cfg.get("card_theme") and "--card-theme" not in (argv or []):
+            args.card_theme = str(cfg["card_theme"])
+        if cfg.get("sort") and "--sort" not in (argv or []):
+            args.sort = str(cfg["sort"])
+        if cfg.get("no_grid") and "--no-grid" not in (argv or []):
+            args.no_grid = True
+        if "outro_text" in cfg and "--outro-text" not in (argv or []):
+            args.outro_text = str(cfg.get("outro_text") or "")
+        if args.cdp is None and cfg.get("cdp_url"):
+            args.cdp = str(cfg["cdp_url"])
+        args.vietnamese_only_comments = (not args.all_languages) and bool(cfg.get("vietnamese_only", True))
 
     if args.auto:
         keywords = (
@@ -752,12 +929,43 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
         raise ValueError("Threads URL is required.")
 
     output_path = Path(args.output) if args.output else None
-    _, final_path = _process_single_thread(
+    threads_obj, final_path = _process_single_thread(
         url=url,
         args=args,
         blocked_words=blocked_words,
         output_path=output_path,
     )
+
+    try:
+        cfg_file = Path(getattr(args, "auto_config", "") or "threads_auto.json")
+        tg_cfg = json.loads(cfg_file.read_text(encoding="utf-8")) if cfg_file.is_file() else {}
+        bot_token = str(tg_cfg.get("telegram_bot_token") or "").strip()
+        chat_id = str(tg_cfg.get("telegram_chat_id") or "").strip()
+        if bot_token and chat_id and final_path and Path(final_path).is_file():
+            print_substep("📤 Đang gửi video & bộ caption qua Telegram...", style="cyan")
+            prod_title = str(getattr(args, "product_title", "") or "").strip()
+            prod_url = str(getattr(args, "product_url", "") or "").strip()
+            aff_info = (
+                {"product_title": prod_title, "product_url": prod_url}
+                if (prod_title or prod_url)
+                else None
+            )
+            _deliver_rendered_video_to_telegram(
+                client=TelegramBotClient(bot_token),
+                chat_id=chat_id,
+                mp4_path=Path(final_path),
+                title=str(threads_obj.get("thread_title") or ""),
+                topic=str(getattr(args, "topic", "") or tg_cfg.get("topic") or "all"),
+                author=str(threads_obj.get("thread_author") or ""),
+                top_comments=threads_obj.get("comments") or [],
+                threads_comments=threads_obj.get("comments") or [],
+                affiliate_research=aff_info,
+                thread_url=str(threads_obj.get("thread_url") or url),
+            )
+            print_substep("✅ Đã gửi video qua Telegram!", style="bold green")
+    except Exception as exc:
+        print_substep(f"⚠️ Không thể tự động gửi Telegram: {exc}", style="yellow")
+
     return final_path
 
 

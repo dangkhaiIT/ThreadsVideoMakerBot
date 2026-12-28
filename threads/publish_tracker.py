@@ -303,6 +303,11 @@ def list_tracked_videos(
         yt_studio_url = str((yt_auto or {}).get("studio_url") or yt_manual.get("post_url") or "")
 
         channel_hint = _infer_channel_hint(title, stored_hint=str(pub_entry.get("channel_hint") or ""))
+        stem_low = stem.lower()
+        is_ad_video = (
+            any(tok in stem_low for tok in ("affiliate_ad", "affiliate_reviews", "product_endcard", "_qc_", "qc_"))
+            or str(pub_entry.get("video_goal") or "").lower() in ("affiliate_ad", "affiliate_reviews")
+        )
         thumb_path = results_dir / f"{stem}_thumb.jpg"
         videos.append(
             {
@@ -317,6 +322,8 @@ def list_tracked_videos(
                 "title": title or stem,
                 "author": author,
                 "channel_hint": channel_hint,
+                "is_ad_video": is_ad_video,
+                "video_category_label": "📢 Video Q/C" if is_ad_video else "🔥 Kéo View",
                 "tiktok_posted": tt_posted,
                 "tiktok_posted_at": tt_posted_at,
                 "youtube_posted": yt_posted,
@@ -389,10 +396,16 @@ def format_publish_report_telegram(
         ),
     ]
 
+    from threads.channel_config import get_channel_branding
+
+    branding = get_channel_branding()
+    tt_handle = branding["tiktok_handle"]
+    yt_handle = branding["youtube_handle"]
+
     if mode in ("all", "unposted", "chuadang", "tiktok"):
         tt_queue = report.get("unposted_tiktok") or []
         lines.append("")
-        lines.append(f"📱 <b>CHƯA ĐĂNG — TikTok @tiemnhameo.rcm ({len(tt_queue)}):</b>")
+        lines.append(f"📱 <b>CHƯA ĐĂNG — TikTok {html.escape(tt_handle)} ({len(tt_queue)}):</b>")
         if not tt_queue:
             lines.append("<i>(Trống — đã đăng hết video gợi ý cho TikTok)</i>")
         else:
@@ -408,7 +421,7 @@ def format_publish_report_telegram(
     if mode in ("all", "unposted", "chuadang", "youtube", "ytb"):
         yt_queue = report.get("unposted_youtube") or []
         lines.append("")
-        lines.append(f"▶️ <b>CHƯA ĐĂNG — YouTube Shorts @nhameochill ({len(yt_queue)}):</b>")
+        lines.append(f"▶️ <b>CHƯA ĐĂNG — YouTube Shorts {html.escape(yt_handle)} ({len(yt_queue)}):</b>")
         if not yt_queue:
             lines.append("<i>(Trống — đã đẩy hết video gợi ý cho YouTube)</i>")
         else:
@@ -488,10 +501,13 @@ def format_video_visual_card_caption(v: Dict[str, Any], index: int) -> str:
     if v.get("youtube_posted"):
         badges.append(f"▶️ ĐÃ LÊN YT ({_fmt_ts(int(v.get('youtube_posted_at') or v['mtime']))})")
 
+    from threads.channel_config import get_channel_branding
+
+    branding = get_channel_branding()
     status_line = " • ".join(badges) if badges else (
-        "⏳ <b>CHƯA ĐĂNG</b> — 📱 TikTok @tiemnhameo.rcm"
+        f"⏳ <b>CHƯA ĐĂNG</b> — 📱 TikTok {html.escape(branding['tiktok_handle'])}"
         if v.get("channel_hint") == "tiktok"
-        else "⏳ <b>CHƯA ĐĂNG</b> — ▶️ YouTube Shorts @nhameochill"
+        else f"⏳ <b>CHƯA ĐĂNG</b> — ▶️ YouTube Shorts {html.escape(branding['youtube_handle'])}"
     )
     dt = _fmt_ts(int(v.get("mtime") or 0))
     title_clean = _short_title(str(v.get("title") or v.get("stem") or ""), 180)

@@ -131,12 +131,11 @@ def _pick_voice_from_brief(
     if lang_mood == "mixed_en":
         return ("edgetts", "vi-VN-HoaiMyNeural", f"{lang_label} -> tự chọn EdgeTTS Hoài Mỹ đọc chuẩn Anh-Việt")
 
-    # Explicit user prompt or post topic mood decides between Vịt Kể Chuyện and Nhỏ Ngọt Ngào
-    if music_mood == "lofi_chill":
-        why = f"Theo yêu cầu '{director_prompt}'" if director_prompt.strip() else lang_label
-        return ("vieneu", "clone:nho-ngot-ngao", f"{why} -> tự chọn 🎙️ Nhỏ Ngọt Ngào")
+    if "vịt" in (director_prompt or "").lower() or "vitkechuyen" in (director_prompt or "").lower():
+        why = f"Theo yêu cầu '{director_prompt}'"
+        return ("vieneu", "clone:vitkechuyen", f"{why} -> tự chọn 🎙️ Vịt Kể Chuyện")
     why = f"Theo yêu cầu '{director_prompt}'" if director_prompt.strip() else lang_label
-    return ("vieneu", "clone:vitkechuyen", f"{why} -> tự chọn 🎙️ Vịt Kể Chuyện")
+    return ("vieneu", "clone:nho-ngot-ngao", f"{why} -> tự chọn 🎙️ Nhỏ Ngọt Ngào")
 
 
 def build_video_edit_plan(

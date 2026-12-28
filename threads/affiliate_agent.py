@@ -10,6 +10,7 @@ this agent extracts:
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import time
@@ -321,6 +322,77 @@ def load_affiliate_report_for_video(video_path: Path) -> Optional[Dict[str, Any]
         return None
 
 
+def _extract_product_from_images_with_gemini(
+    image_paths: List[Path],
+    post_text: str = "",
+) -> Optional[Dict[str, str]]:
+    """Use Gemini Vision (from threads_auto.json or env) to read exact product name/brand from Threads card images."""
+    valid_imgs = [p for p in image_paths if p.is_file()][:2]
+    if not valid_imgs:
+        return None
+    try:
+        import os
+        import requests
+        from threads.channel_config import load_runtime_config
+        from utils.vi_text import AI_SPELLCHECK_DEFAULTS
+
+        cfg = load_runtime_config()
+        api_key = str(cfg.get("ai_spellcheck_api_key") or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            return None
+        model = str(cfg.get("ai_spellcheck_model") or "").strip() or AI_SPELLCHECK_DEFAULTS["gemini"]
+        parts: List[Dict[str, Any]] = [
+            {
+                "text": (
+                    "Bạn là trợ lý nhận diện sản phẩm thương mại điện tử Việt Nam.\n"
+                    "Hãy nhìn vào ảnh chụp bài Threads đính kèm (nếu có ảnh sản phẩm thật ở trong thẻ). "
+                    "Trích xuất chính xác tên sản phẩm, thương hiệu, dòng/màu/dung tích để tìm trên TikTok Shop.\n"
+                    "Trả về JSON đúng schema:\n"
+                    '{"product_name": "tên đầy đủ sản phẩm nếu thấy rõ hoặc rỗng", '
+                    '"brand": "thương hiệu hoặc rỗng", '
+                    '"search_keyword": "từ khoá ngắn 3-7 từ chuẩn nhất để tìm trên TikTok Shop hoặc rỗng"}\n'
+                    f"Ngữ cảnh bài viết: {(post_text or '')[:300]}"
+                )
+            }
+        ]
+        for img_p in valid_imgs:
+            raw_b = img_p.read_bytes()
+            if len(raw_b) > 4_000_000:
+                continue
+            mime = "image/png" if img_p.suffix.lower() == ".png" else "image/jpeg"
+            parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(raw_b).decode("ascii")}})
+
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        resp = requests.post(
+            url,
+            json={
+                "contents": [{"role": "user", "parts": parts}],
+                "generationConfig": {
+                    "temperature": 0.2,
+                    "maxOutputTokens": 220,
+                    "responseMimeType": "application/json",
+                },
+            },
+            timeout=20,
+        )
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        txt = (
+            data.get("candidates", [{}])[0]
+            .get("content", {})
+            .get("parts", [{}])[0]
+            .get("text", "")
+            .strip()
+        )
+        if not txt or "{" not in txt:
+            return None
+        parsed, _ = json.JSONDecoder().raw_decode(txt[txt.find("{"):])
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
 def create_affiliate_report_for_video(
     video_path: Path,
     threads_obj: Optional[Dict[str, Any]] = None,
@@ -348,6 +420,36 @@ def create_affiliate_report_for_video(
     raw_title = str(threads_obj.get("thread_title") or "")
     comments = threads_obj.get("comments") if isinstance(threads_obj.get("comments"), list) else []
     res = research_affiliate_products(raw_title, comments)
+
+    # Use Gemini Vision on attached Threads card PNGs to read exact product names/brands on packaging
+    png_dir = temp_dir / "png"
+    candidate_imgs: List[Path] = []
+    if (png_dir / "title.png").is_file():
+        candidate_imgs.append(png_dir / "title.png")
+    for idx in range(min(4, len(comments))):
+        cp = png_dir / f"comment_{idx}.png"
+        if cp.is_file() and (comments[idx].get("has_media") or len(candidate_imgs) < 2):
+            candidate_imgs.append(cp)
+        if len(candidate_imgs) >= 2:
+            break
+    vision_info = _extract_product_from_images_with_gemini(candidate_imgs, raw_title)
+    if vision_info and vision_info.get("search_keyword"):
+        v_kw = str(vision_info["search_keyword"]).strip()
+        v_name = str(vision_info.get("product_name") or v_kw).strip()
+        v_brand = str(vision_info.get("brand") or "").strip()
+        kws = [v_kw] + [k for k in (res.get("keywords") or []) if k.lower() != v_kw.lower()]
+        res["keywords"] = kws[:4]
+        res["primary_keyword"] = v_kw
+        res["vision_product_name"] = v_name
+        if v_brand and v_brand.lower() not in {b.lower() for b in (res.get("brands") or [])}:
+            res["brands"] = [v_brand] + list(res.get("brands") or [])
+        res["summary"] = f"👁️ AI đọc ảnh: {v_name}"
+        res["tiktok_shop_tip"] = f"Vào TikTok Shop → Sàn sản phẩm → tìm: \"{v_kw}\""
+        res["tiktok_search_url"] = _tiktok_search_url(v_kw)
+        res["tiktok_search_urls"] = [{"keyword": k, "url": _tiktok_search_url(k)} for k in res["keywords"][:3]]
+        res["shopee_url"] = f"https://shopee.vn/search?keyword={urllib.parse.quote(v_kw)}"
+        res["google_url"] = f"https://www.google.com/search?tbm=shop&q={urllib.parse.quote(v_kw)}"
+        res["has_product"] = True
 
     existing = load_affiliate_report_for_video(video_path) or {}
     tiktok_videos = existing.get("tiktok_videos") if isinstance(existing.get("tiktok_videos"), list) else []

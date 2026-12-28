@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import argparse
+import base64
+import hmac
 import json
 import mimetypes
+import os
 import subprocess
 import sys
 import threading
@@ -21,6 +25,7 @@ from threads.affiliate_agent import (
     research_affiliate_products,
 )
 from threads.bg_video_agent import hunt_background_videos
+from threads.channel_config import load_runtime_config, mask_secret
 from threads.music_agent import edit_background_music, research_track_for_plan
 from threads.publish_tracker import (
     build_publish_report_keyboard,
@@ -35,6 +40,7 @@ from threads.scraper import has_valid_threads_session, import_threads_cookies
 from threads.story_sources import REDDIT_STORY_PRESETS, research_reddit_stories
 from threads.telegram_bot import (
     TelegramBotClient,
+    _deliver_rendered_video_to_telegram,
     build_social_post_kit,
     detect_telegram_chat_id,
     read_telegram_gui_status,
@@ -77,8 +83,14 @@ PREVIEW_AUDIO_PATH = ROOT_DIR / "assets" / "temp" / "_preview_voice.mp3"
 DIRECTOR_PREVIEW_AUDIO_PATH = ROOT_DIR / "assets" / "temp" / "_director_preview.mp3"
 DIRECTOR_PREVIEW_VIDEO_PATH = ROOT_DIR / "assets" / "temp" / "_director_preview.mp4"
 
-HOST = "127.0.0.1"
-PORT = 4500
+HOST = os.environ.get("THREADS_GUI_HOST", "127.0.0.1")
+PORT = int(os.environ.get("THREADS_GUI_PORT") or os.environ.get("PORT") or 4500)
+_SECRET_CONFIG_KEYS = (
+    "telegram_bot_token",
+    "ai_spellcheck_api_key",
+    "reddit_client_secret",
+    "gui_password",
+)
 
 
 class JobManager:
@@ -102,6 +114,12 @@ class JobManager:
             self.mode = mode
 
         def _worker() -> None:
+            watch_modes = {"single", "story", "auto"}
+            start_ts = time.time()
+            before_mp4s: set[str] = set()
+            if mode in watch_modes and RESULTS_DIR.is_dir():
+                before_mp4s = {p.name for p in RESULTS_DIR.glob("*.mp4")}
+
             cmd = [sys.executable, "-u", str(ROOT_DIR / "threads_maker.py"), *args]
             proc = subprocess.Popen(
                 cmd,
@@ -128,6 +146,28 @@ class JobManager:
                 self.running = False
                 self.process = None
                 self.logs.append(f"[Hoàn tất với mã thoát: {code}]")
+
+            if code == 0 and mode in watch_modes and RESULTS_DIR.is_dir():
+                new_mp4s = [
+                    p for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime)
+                    if not p.name.startswith(".")
+                    and not p.stem.startswith("_")
+                    and (p.name not in before_mp4s or p.stat().st_mtime >= start_ts - 1)
+                ]
+                if new_mp4s:
+                    cfg_now = _read_auto_config()
+                    if str(cfg_now.get("telegram_bot_token") or "").strip() and str(cfg_now.get("telegram_chat_id") or "").strip():
+                        def _bg_sync() -> None:
+                            for mp4_p in new_mp4s:
+                                try:
+                                    _sync_video_to_telegram(mp4_p, cfg=cfg_now)
+                                    with self._lock:
+                                        self.logs.append(f"[📲 Đã đồng bộ video sang Telegram: {mp4_p.name}]")
+                                except Exception as exc:
+                                    with self._lock:
+                                        self.logs.append(f"[⚠️ Lỗi đồng bộ Telegram ({mp4_p.name}): {exc}]")
+
+                        threading.Thread(target=_bg_sync, daemon=True).start()
 
         threading.Thread(target=_worker, daemon=True).start()
         return True
@@ -238,6 +278,7 @@ def _read_auto_config() -> Dict[str, Any]:
         "voice": "auto",
         "comment_tts": "",
         "comment_voice": "",
+        "alternate_voices": False,
         "ai_spellcheck_provider": "none",
         "ai_spellcheck_api_key": "",
         "ai_spellcheck_model": "",
@@ -271,7 +312,16 @@ def _read_auto_config() -> Dict[str, Any]:
         "telegram_limit": 5,
         "youtube_auto_upload": False,
         "youtube_privacy_mode": "schedule",
-        "youtube_schedule_time": "20:00",
+        "youtube_schedule_time": "11:00,20:00",
+        "tiktok_auto_upload": False,
+        "tiktok_privacy_mode": "draft",
+        "tiktok_schedule_time": "20:00",
+        "fb_page_id": "",
+        "fb_page_access_token": "",
+        "fb_app_id": "1084619297370640",
+        "fb_app_secret": "",
+        "fb_privacy_mode": "schedule",
+        "fb_schedule_time": "11:00,20:00",
     }
     if not AUTO_CONFIG_PATH.exists():
         return defaults
@@ -281,7 +331,19 @@ def _read_auto_config() -> Dict[str, Any]:
     return defaults
 
 
-def _build_post_kit_for_video(video_path: Path, aff_report: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _write_auto_config(data: Dict[str, Any]) -> None:
+    """Persist GUI runtime configuration to AUTO_CONFIG_PATH."""
+    AUTO_CONFIG_PATH.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def _build_post_kit_for_video(
+    video_path: Path,
+    aff_report: Optional[Dict[str, Any]],
+    is_ad_video: bool = False,
+) -> Optional[Dict[str, Any]]:
     post_id = extract_post_id_from_stem(video_path.stem)
     data_file = ROOT_DIR / "assets" / "temp" / post_id / "threads_data.json"
     if not data_file.is_file():
@@ -300,7 +362,8 @@ def _build_post_kit_for_video(video_path: Path, aff_report: Optional[Dict[str, A
             topic="all",
             author=str(tdata.get("thread_author") or ""),
             top_comments=top_cmts,
-            affiliate_research=aff_report,
+            affiliate_research=aff_report if is_ad_video else None,
+            is_ad_video=bool(is_ad_video),
         )
         return {
             "recommended_channel": kit["recommended_channel"],
@@ -310,6 +373,8 @@ def _build_post_kit_for_video(video_path: Path, aff_report: Optional[Dict[str, A
             "youtube_description": kit["youtube_description"],
             "tiktok_caption": kit["tiktok_caption"],
             "tiktok_hashtags": kit["tiktok_hashtags"],
+            "facebook_caption": kit["facebook_caption"],
+            "facebook_hashtags": kit["facebook_hashtags"],
             "youtube_hashtags": kit["youtube_hashtags"],
             "youtube_tags_csv": kit["youtube_tags_csv"],
             "pinned_comment": kit["pinned_comment"],
@@ -330,11 +395,83 @@ def _load_youtube_uploads_map() -> Dict[str, Any]:
         return {}
 
 
+def _sync_video_to_telegram(mp4_path: Path, cfg: Optional[Dict[str, Any]] = None) -> None:
+    """Send a rendered video alongside its Post Kit and thumbnail to the configured Telegram chat."""
+    cfg_now = cfg if isinstance(cfg, dict) else _read_auto_config()
+    token = str(cfg_now.get("telegram_bot_token") or "").strip()
+    chat_id = str(cfg_now.get("telegram_chat_id") or "").strip()
+    if not token or not chat_id:
+        raise ValueError("Chưa cấu hình Telegram Bot Token / Chat ID.")
+
+    pid = extract_post_id_from_stem(mp4_path.stem)
+    title = mp4_path.stem
+    author = "threads"
+    topic = str(cfg_now.get("telegram_topic") or "all")
+    top_comments: List[Dict[str, Any]] = []
+    thread_url = ""
+
+    tdata_path = ROOT_DIR / "assets" / "temp" / pid / "threads_data.json"
+    if tdata_path.is_file():
+        try:
+            td = json.loads(tdata_path.read_text(encoding="utf-8"))
+            if isinstance(td, dict):
+                title = str(td.get("post_text") or td.get("title") or title)
+                author = str(td.get("post_author") or td.get("author") or author)
+                topic = str(td.get("topic") or topic)
+                thread_url = str(td.get("thread_url") or "")
+                raw_cmts = td.get("comments") or []
+                if isinstance(raw_cmts, list):
+                    top_comments = [c for c in raw_cmts if isinstance(c, dict)]
+        except Exception:
+            pass
+
+    pending_path = ROOT_DIR / "video_creation" / "data" / "telegram_pending.json"
+    if pending_path.is_file():
+        try:
+            pend = json.loads(pending_path.read_text(encoding="utf-8"))
+            p_item = pend.get(pid) if isinstance(pend, dict) else None
+            if isinstance(p_item, dict):
+                if title == mp4_path.stem and p_item.get("text"):
+                    title = str(p_item["text"])
+                if author == "threads" and p_item.get("author"):
+                    author = str(p_item["author"])
+                if p_item.get("topic"):
+                    topic = str(p_item["topic"])
+                if not thread_url and p_item.get("url"):
+                    thread_url = str(p_item["url"])
+                if not top_comments and isinstance(p_item.get("top_comments"), list):
+                    top_comments = p_item["top_comments"]
+        except Exception:
+            pass
+
+    aff_report = load_affiliate_report_for_video(mp4_path)
+    yt_map = _load_youtube_uploads_map()
+    yt_res = yt_map.get(pid) or yt_map.get(mp4_path.stem)
+
+    _deliver_rendered_video_to_telegram(
+        TelegramBotClient(token),
+        chat_id,
+        mp4_path,
+        title=title,
+        topic=topic,
+        author=author,
+        top_comments=top_comments,
+        threads_comments=top_comments,
+        affiliate_research=aff_report,
+        yt_upload_result=yt_res,
+        thread_url=thread_url,
+    )
+
+
 def _list_videos() -> List[Dict[str, Any]]:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     yt_map = _load_youtube_uploads_map()
     tracked_map = {t["name"]: t for t in list_tracked_videos(results_dir=RESULTS_DIR)}
     videos: List[Dict[str, Any]] = []
+    from threads.tiktok_uploader import load_tiktok_uploads_map
+    from threads.facebook_uploader import load_facebook_uploads_map
+    tt_map = load_tiktok_uploads_map()
+    fb_map = load_facebook_uploads_map()
     for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True):
         if p.name.startswith(".") or p.stem.startswith("_"):
             continue
@@ -355,8 +492,11 @@ def _list_videos() -> List[Dict[str, Any]]:
                 "has_thumb": thumb_path.is_file(),
                 "thumb_url": f"/thumbs/{urllib.parse.quote(thumb_path.name)}",
                 "affiliate": aff_report,
-                "post_kit": _build_post_kit_for_video(p, aff_report),
+                "post_kit": _build_post_kit_for_video(p, aff_report, is_ad_video=bool(tr.get("is_ad_video", False))),
                 "yt_upload": yt_map.get(post_id) or yt_map.get(p.stem),
+                "tt_upload": tt_map.get(post_id) or tt_map.get(p.stem),
+                "fb_upload": fb_map.get(post_id) or fb_map.get(p.stem),
+                "is_ad_video": bool(tr.get("is_ad_video", False)),
                 "title": tr.get("title") or p.stem,
                 "channel_hint": tr.get("channel_hint") or "youtube",
                 "tiktok_posted": bool(tr.get("tiktok_posted", False)),
@@ -715,6 +855,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
               <option value="gen_z">⚡ Trend Gen Z &amp; Hỏi đáp</option>
               <option value="goc_nhin">🗣️ Góc nhìn &amp; Tranh luận</option>
               <option value="affiliate">🛒 Săn Đồ / Xin Link Affiliate</option>
+              <option value="tiem_nha_meo">🐱 Đúng gu kênh @tiemnhameo (Phối đồ / Làm đẹp / Tình yêu)</option>
             </select>
           </div>
           <div>
@@ -823,8 +964,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
               </select>
             </div>
             <div>
-              <label>Giờ hẹn đăng YouTube mỗi ngày (HH:MM)</label>
-              <input id="yt_schedule_time" type="text" value="20:00" placeholder="20:00" />
+              <label>Các khung giờ hẹn đăng YouTube mỗi ngày (cách nhau dấu phẩy)</label>
+              <input id="yt_schedule_time" type="text" value="11:00,20:00" placeholder="11:00,20:00" />
             </div>
           </div>
 
@@ -835,6 +976,73 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <div class="actions" style="margin-top:10px;">
             <button type="button" class="btn btn-secondary" onclick="saveYouTubeClientSecret()">💾 Lưu Client Secret</button>
             <button id="btnYtConnect" type="button" class="btn btn-primary" onclick="connectYouTubeOAuth()">🔑 Kết nối Google / YouTube</button>
+          </div>
+
+          <div style="margin-top:14px; padding-top:12px; border-top:1px dashed var(--border);">
+            <div style="font-size:13px; font-weight:600; margin-bottom:6px;">🎵 Tự động Upload lên TikTok Studio (Playwright • An toàn qua phiên đăng nhập)</div>
+            <div class="row">
+              <div>
+                <label>Chế độ khi đẩy lên TikTok Studio</label>
+                <select id="tt_privacy_mode">
+                  <option value="draft">📝 Lưu Bản nháp (Draft — khuyên dùng, tự kiểm tra &amp; gắn nhạc/giỏ)</option>
+                  <option value="self_only">🔒 Chỉ mình tôi / Only me</option>
+                  <option value="schedule">📅 Tự động lên lịch giờ vàng</option>
+                  <option value="public">🌍 Đăng Công khai ngay</option>
+                </select>
+              </div>
+              <div>
+                <label>Giờ hẹn đăng TikTok mỗi ngày (HH:MM)</label>
+                <input id="tt_schedule_time" type="text" value="20:00" placeholder="20:00" />
+              </div>
+            </div>
+            <div class="checks">
+              <label><input id="tt_auto_upload" type="checkbox" /> 📱 Tự động upload video TikTok lên TikTok Studio sau khi dựng xong</label>
+            </div>
+            <div class="actions" style="margin-top:8px;">
+              <button id="btnTtConnect" type="button" class="btn btn-primary" onclick="connectTikTokStudio()">📱 Kết nối TikTok (Quét QR)</button>
+            </div>
+          </div>
+
+          <div style="margin-top:14px; padding-top:12px; border-top:1px dashed var(--border);">
+            <div style="font-size:13px; font-weight:600; margin-bottom:6px;">📘 Tự động Upload lên Facebook Reels (Meta Graph API chính thức • Fanpage)</div>
+            <div class="row">
+              <div>
+                <label>Facebook Page ID</label>
+                <input id="fb_page_id" type="text" placeholder="Ví dụ: 1501306853071558" />
+              </div>
+              <div>
+                <label>Page Access Token (Meta Graph API)</label>
+                <input id="fb_page_access_token" type="password" placeholder="Dán Token từ Graph API Explorer..." />
+              </div>
+            </div>
+            <div class="row">
+              <div>
+                <label>Meta App ID (để đổi Token vĩnh viễn)</label>
+                <input id="fb_app_id" type="text" placeholder="1084619297370640" />
+              </div>
+              <div>
+                <label>Meta App Secret (Cài đặt ứng dụng → Thông tin cơ bản)</label>
+                <input id="fb_app_secret" type="password" placeholder="Dán App Secret để đổi Token không hết hạn..." />
+              </div>
+            </div>
+            <div class="row">
+              <div>
+                <label>Chế độ khi đẩy lên Facebook Reels</label>
+                <select id="fb_privacy_mode">
+                  <option value="schedule">📅 Hẹn giờ đăng tự động (khuyên dùng — giống YouTube)</option>
+                  <option value="draft">📝 Lưu Bản nháp (Draft)</option>
+                  <option value="public">🌍 Đăng Công khai ngay</option>
+                </select>
+              </div>
+              <div>
+                <label>Các khung giờ hẹn đăng FB Reels mỗi ngày (cách nhau dấu phẩy)</label>
+                <input id="fb_schedule_time" type="text" value="11:00,20:00" placeholder="11:00,20:00" />
+              </div>
+            </div>
+            <div class="actions" style="margin-top:8px;">
+              <button id="btnFbTest" type="button" class="btn btn-secondary" onclick="testFacebookConnection()">🔌 Kiểm tra kết nối FB Page</button>
+              <button id="btnFbPerm" type="button" class="btn btn-primary" onclick="exchangeFacebookPermanentToken()">♾️ Đổi sang Token Vĩnh Viễn</button>
+            </div>
           </div>
         </div>
       </div>
@@ -970,6 +1178,58 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <label>💬 Câu kết thảo luận cuối video (gõ <code>auto</code> = tự viết sát nội dung từng bài • bỏ trống = tắt)</label>
       <input id="v_outro_text" type="text" placeholder="auto (tự viết câu kết theo từng bài, hoặc tự gõ câu cố định)" />
 
+      <label>🎯 Chọn luồng tạo video (2 mục riêng biệt)</label>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+        <button id="btnGoalView" type="button" class="btn btn-primary" style="flex:1; min-width:210px;" onclick="selectVideoGoal('view')">🔥 Mục 1: Làm Video Viral (Flow cũ)</button>
+        <button id="btnGoalQc" type="button" class="btn btn-secondary" style="flex:1; min-width:210px; border-color:#ea580c; color:#fdba74;" onclick="selectVideoGoal('affiliate_reviews')">📢 Mục 2: Làm Video Q/C (Bán hàng)</button>
+      </div>
+      <select id="v_video_goal" onchange="toggleAffiliateFields()">
+        <option value="view">1) 🔥 Kéo View &amp; Tương tác (thuần nội dung, không gắn giỏ)</option>
+        <option value="affiliate_reviews">2) ⭐ Review Tích Cực Threads + Đánh giá 5 Sao TikTok/Shopee + Quảng cáo SP</option>
+      </select>
+
+      <div id="v_affiliate_box" style="display:none; margin-top:10px; padding:12px; border-radius:10px; border:1px solid #2b3a4f; background:#0f1724;">
+        <div class="row">
+          <div>
+            <label>🔗 Link sản phẩm TikTok Shop (để đối chiếu giỏ hàng)</label>
+            <input id="v_product_url" type="text" placeholder="Dán link sản phẩm TikTok Shop / Shopee..." />
+          </div>
+          <div>
+            <label>🖼️ Link ảnh sản phẩm (khớp đúng ảnh trong giỏ hàng)</label>
+            <input id="v_product_image" type="text" placeholder="Dán link ảnh https://... (để hiện rõ SP cuối video)" />
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <label>🏷️ Tên ngắn sản phẩm</label>
+            <input id="v_product_title" type="text" placeholder="VD: Áo sơ mi KATHOLIC form rộng" />
+          </div>
+          <div>
+            <label>🎙️ Đoạn văn quảng cáo SP cuối video (bỏ trống = AI tự viết đoạn PR 2 câu)</label>
+            <input id="v_product_pitch" type="text" placeholder="Bỏ trống để AI tự viết đoạn quảng cáo theo tên SP..." />
+          </div>
+        </div>
+        <div id="v_reviews_box" style="display:none; margin-top:10px; padding-top:10px; border-top:1px dashed #2b3a4f;">
+          <label>⭐ 4 thẻ đánh giá 5 sao thực tế từ TikTok / Shopee (ưu tiên đánh giá có ảnh — tự bỏ qua mọi comment nhắc Shopee/link trên Threads)</label>
+          <div class="row">
+            <div><input id="v_rev1_text" type="text" placeholder="Đánh giá 5 sao #1 (VD: Vừa vặn như mong đợi, thấm nhanh...)" /></div>
+            <div><input id="v_rev1_img" type="text" placeholder="Link ảnh feedback 5 sao #1 (ưu tiên có ảnh)" /></div>
+          </div>
+          <div class="row" style="margin-top:6px;">
+            <div><input id="v_rev2_text" type="text" placeholder="Đánh giá 5 sao #2 (tuỳ chọn)" /></div>
+            <div><input id="v_rev2_img" type="text" placeholder="Link ảnh feedback 5 sao #2 (tuỳ chọn)" /></div>
+          </div>
+          <div class="row" style="margin-top:6px;">
+            <div><input id="v_rev3_text" type="text" placeholder="Đánh giá 5 sao #3 (tuỳ chọn)" /></div>
+            <div><input id="v_rev3_img" type="text" placeholder="Link ảnh feedback 5 sao #3 (tuỳ chọn)" /></div>
+          </div>
+          <div class="row" style="margin-top:6px;">
+            <div><input id="v_rev4_text" type="text" placeholder="Đánh giá 5 sao #4 (tuỳ chọn)" /></div>
+            <div><input id="v_rev4_img" type="text" placeholder="Link ảnh feedback 5 sao #4 (tuỳ chọn)" /></div>
+          </div>
+        </div>
+      </div>
+
       <div class="row">
         <div>
           <label>Giọng 1 - Bài chính (TTS)</label>
@@ -1011,6 +1271,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
       </div>
       <div id="v_comment_voice_preview_wrap" style="display:none; margin-top:8px;">
         <audio id="v_comment_voice_player" controls style="width:100%; height:34px;"></audio>
+      </div>
+      <div class="checkbox-row" style="margin-top:8px;">
+        <input id="v_alternate_voices" type="checkbox" />
+        <label for="v_alternate_voices" style="margin:0; font-size:13px;">🎙️ Luân phiên 2 giọng kể qua kể về (Nam ↔ Nữ từng thẻ, kiểu @taphoathreads)</label>
       </div>
 
       <div class="row">
@@ -1080,15 +1344,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div style="margin-top:18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <strong>🎥 Video đã tạo (<span id="vidCount">0</span>)</strong>
         <div style="display:flex; gap:6px;">
+          <button id="btnSyncYtFb" type="button" class="btn btn-primary" style="padding:5px 10px; font-size:12px;" onclick="syncYtToFb(this)">🔄 Đồng bộ YT → FB</button>
           <button type="button" class="btn btn-secondary" style="padding:5px 10px; font-size:12px;" onclick="sendPublishReportTelegram()">📊 Báo cáo Telegram</button>
           <button class="btn btn-secondary" style="padding:5px 10px; font-size:12px;" onclick="openFolder()">📂 Mở thư mục</button>
         </div>
       </div>
       <div class="chips" style="margin-top:8px;">
         <button id="vf_unposted" type="button" class="chip" onclick="setVideoFilter('unposted')">⏳ Chưa đăng (<span id="cntUnposted">0</span>)</button>
+        <button id="vf_qc" type="button" class="chip" onclick="setVideoFilter('qc')">📢 Video Q/C (<span id="cntQC">0</span>)</button>
         <button id="vf_posted" type="button" class="chip" onclick="setVideoFilter('posted')">✅ Đã đăng (<span id="cntPosted">0</span>)</button>
-        <button id="vf_tiktok" type="button" class="chip" onclick="setVideoFilter('tiktok')">📱 Đã đăng TT (<span id="cntTT">0</span>)</button>
-        <button id="vf_youtube" type="button" class="chip" onclick="setVideoFilter('youtube')">▶️ Đã lên YT (<span id="cntYT">0</span>)</button>
         <button id="vf_all" type="button" class="chip" onclick="setVideoFilter('all')">📋 Tất cả (<span id="cntAll">0</span>)</button>
       </div>
       <div id="videoList" class="video-list"></div>
@@ -1429,6 +1693,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       voice: document.getElementById('v_voice').value,
       comment_tts: document.getElementById('v_comment_tts').value,
       comment_voice: document.getElementById('v_comment_voice').value,
+      alternate_voices: document.getElementById('v_alternate_voices').checked,
       ai_spellcheck_provider: document.getElementById('v_ai_provider').value,
       ai_spellcheck_api_key: document.getElementById('v_ai_key').value.trim(),
       ai_spellcheck_model: document.getElementById('v_ai_model').value.trim(),
@@ -1440,6 +1705,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
       bg_volume: Number(document.getElementById('v_bg_volume').value || 0.28),
       director_prompt: document.getElementById('v_director_prompt').value.trim(),
       outro_text: document.getElementById('v_outro_text').value.trim(),
+      video_goal: document.getElementById('v_video_goal')?.value || 'view',
+      product_image: (document.getElementById('v_video_goal')?.value || 'view') !== 'view' ? (document.getElementById('v_product_image')?.value || '').trim() : '',
+      product_title: (document.getElementById('v_video_goal')?.value || 'view') !== 'view' ? (document.getElementById('v_product_title')?.value || '').trim() : '',
+      product_pitch: (document.getElementById('v_video_goal')?.value || 'view') !== 'view' ? (document.getElementById('v_product_pitch')?.value || '').trim() : '',
+      product_url: (document.getElementById('v_video_goal')?.value || 'view') !== 'view' ? (document.getElementById('v_product_url')?.value || '').trim() : '',
+      extra_reviews: (document.getElementById('v_video_goal')?.value || 'view') === 'affiliate_reviews' ? [
+        { text: (document.getElementById('v_rev1_text')?.value || '').trim(), image: (document.getElementById('v_rev1_img')?.value || '').trim() },
+        { text: (document.getElementById('v_rev2_text')?.value || '').trim(), image: (document.getElementById('v_rev2_img')?.value || '').trim() },
+        { text: (document.getElementById('v_rev3_text')?.value || '').trim(), image: (document.getElementById('v_rev3_img')?.value || '').trim() },
+        { text: (document.getElementById('v_rev4_text')?.value || '').trim(), image: (document.getElementById('v_rev4_img')?.value || '').trim() }
+      ].filter(r => r.text || r.image) : [],
       pixabay_api_key: (document.getElementById('v_pixabay_api_key')?.value || '').trim(),
       bg_hunt_portrait_only: Boolean(document.getElementById('v_bg_portrait_only')?.checked),
       hide_author: document.getElementById('v_hide_author').checked,
@@ -1458,6 +1734,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
       youtube_auto_upload: Boolean(document.getElementById('yt_auto_upload')?.checked),
       youtube_privacy_mode: document.getElementById('yt_privacy_mode')?.value || 'schedule',
       youtube_schedule_time: (document.getElementById('yt_schedule_time')?.value || '20:00').trim(),
+      tiktok_auto_upload: Boolean(document.getElementById('tt_auto_upload')?.checked),
+      tiktok_privacy_mode: document.getElementById('tt_privacy_mode')?.value || 'draft',
+      tiktok_schedule_time: (document.getElementById('tt_schedule_time')?.value || '20:00').trim(),
+      fb_page_id: (document.getElementById('fb_page_id')?.value || '').trim(),
+      fb_page_access_token: (document.getElementById('fb_page_access_token')?.value || '').trim(),
+      fb_app_id: (document.getElementById('fb_app_id')?.value || '').trim(),
+      fb_app_secret: (document.getElementById('fb_app_secret')?.value || '').trim(),
+      fb_privacy_mode: document.getElementById('fb_privacy_mode')?.value || 'schedule',
+      fb_schedule_time: (document.getElementById('fb_schedule_time')?.value || '20:00').trim(),
     };
   }
 
@@ -1518,10 +1803,46 @@ HTML_PAGE = r"""<!DOCTYPE html>
       document.getElementById('yt_privacy_mode').value = cfg.youtube_privacy_mode || 'schedule';
       document.getElementById('yt_schedule_time').value = cfg.youtube_schedule_time || '20:00';
     }
+    if (document.getElementById('tt_auto_upload')) {
+      document.getElementById('tt_auto_upload').checked = Boolean(cfg.tiktok_auto_upload);
+      document.getElementById('tt_privacy_mode').value = cfg.tiktok_privacy_mode || 'draft';
+      document.getElementById('tt_schedule_time').value = cfg.tiktok_schedule_time || '20:00';
+    }
+    if (document.getElementById('fb_page_id')) {
+      document.getElementById('fb_page_id').value = cfg.fb_page_id || '';
+      document.getElementById('fb_page_access_token').value = cfg.fb_page_access_token || '';
+      if (document.getElementById('fb_app_id')) document.getElementById('fb_app_id').value = cfg.fb_app_id || '1084619297370640';
+      if (document.getElementById('fb_app_secret')) document.getElementById('fb_app_secret').value = cfg.fb_app_secret || '';
+      document.getElementById('fb_privacy_mode').value = cfg.fb_privacy_mode || 'schedule';
+      document.getElementById('fb_schedule_time').value = cfg.fb_schedule_time || '11:00,20:00';
+    }
     if (cfg.telegram_topic) document.getElementById('t_topic').value = cfg.telegram_topic;
+    if (document.getElementById('v_alternate_voices')) {
+      document.getElementById('v_alternate_voices').checked = Boolean(cfg.alternate_voices);
+    }
     syncVoiceOptions(cfg.voice || null, cfg.comment_voice || null);
     syncAiSpellcheckUi();
     syncAudioChoiceOptions(cfg.bg_audio || '', cfg.bg_audio_preset ?? 'auto');
+  }
+
+  function selectVideoGoal(goal) {
+    const sel = document.getElementById('v_video_goal');
+    if (sel) sel.value = goal;
+    toggleAffiliateFields();
+  }
+
+  function toggleAffiliateFields() {
+    const goal = document.getElementById('v_video_goal')?.value || 'view';
+    const box = document.getElementById('v_affiliate_box');
+    const revBox = document.getElementById('v_reviews_box');
+    const bView = document.getElementById('btnGoalView');
+    const bQc = document.getElementById('btnGoalQc');
+    if (box) box.style.display = (goal !== 'view') ? 'block' : 'none';
+    if (revBox) revBox.style.display = (goal === 'affiliate_reviews') ? 'block' : 'none';
+    if (bView && bQc) {
+      bView.className = (goal === 'view') ? 'btn btn-primary' : 'btn btn-secondary';
+      bQc.className = (goal !== 'view') ? 'btn btn-primary' : 'btn btn-secondary';
+    }
   }
 
   async function saveAutoConfig() {
@@ -1658,6 +1979,149 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
   }
 
+  async function connectTikTokStudio() {
+    const btn = document.getElementById('btnTtConnect');
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang mở trình duyệt quét QR TikTok...';
+    try {
+      await api('/api/config', 'POST', collectSharedConfig());
+      const res = await api('/api/tiktok/auth', 'POST', {});
+      if (!res.ok) {
+        alert(res.error || 'Kết nối TikTok Studio thất bại');
+        return;
+      }
+      alert('✅ Đã lưu phiên đăng nhập TikTok Studio thành công!');
+      refreshStatus();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '📱 Kết nối TikTok (Quét QR)';
+    }
+  }
+
+  async function testFacebookConnection() {
+    const btn = document.getElementById('btnFbTest');
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang kiểm tra FB Page...';
+    try {
+      await api('/api/config', 'POST', collectSharedConfig());
+      const res = await api('/api/facebook/test', 'POST', {});
+      if (!res.ok) {
+        alert('❌ ' + (res.error || 'Không kết nối được Facebook Page'));
+        return;
+      }
+      alert(`✅ Kết nối thành công!\nFanpage: ${res.name} (ID: ${res.id})`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  }
+
+  async function exchangeFacebookPermanentToken() {
+    const btn = document.getElementById('btnFbPerm');
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang đổi sang Token Vĩnh Viễn...';
+    try {
+      await api('/api/config', 'POST', collectSharedConfig());
+      const res = await api('/api/facebook/exchange-token', 'POST', {});
+      if (!res.ok) {
+        alert('❌ ' + (res.error || 'Không đổi được token'));
+        return;
+      }
+      if (res.page_id) document.getElementById('fb_page_id').value = res.page_id;
+      if (res.access_token) document.getElementById('fb_page_access_token').value = res.access_token;
+      alert(`✅ Đã đổi & lưu Page Token VĨNH VIỄN thành công!\nFanpage: ${res.page_name} (ID: ${res.page_id})\nTừ giờ không bị hết hạn nữa nhé!`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  }
+
+  async function syncYtToFb(btnEl) {
+    if (!confirm('Tự động tìm các video sạch đã lên YouTube nhưng chưa có trên Facebook Reels để hẹn giờ đăng dần (11:00 & 20:00)?')) return;
+    const old = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Đang đồng bộ YT → FB...';
+    try {
+      const res = await api('/api/videos/sync-yt-to-fb', 'POST', { limit: 10 });
+      if (!res.ok) {
+        alert('❌ ' + (res.error || 'Đồng bộ YT → FB thất bại'));
+        return;
+      }
+      const lines = (res.scheduled || []).map(x => `• ${x.name} → ${x.publish_at}`);
+      alert(`✅ Đã hẹn giờ ${res.count || 0} video từ YouTube sang Facebook Reels!\n` + (lines.join('\n') || 'Tất cả video sạch trên YouTube đều đã có trên Facebook.'));
+      await loadVideos();
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = old;
+    }
+  }
+
+  async function uploadVideoYtAndFb(videoName, btnEl) {
+    const old = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Đang up YT + FB...';
+    try {
+      await api('/api/config', 'POST', collectSharedConfig());
+      const [ytRes, fbRes] = await Promise.all([
+        api('/api/videos/youtube-upload', 'POST', { name: videoName }).catch(e => ({ ok: false, error: String(e) })),
+        api('/api/videos/facebook-upload', 'POST', { name: videoName }).catch(e => ({ ok: false, error: String(e) })),
+      ]);
+      const ytMsg = ytRes && ytRes.ok
+        ? `✅ YouTube: ${(ytRes.upload?.publish_at || ytRes.upload?.privacy_status || 'Đã đẩy')}`
+        : `❌ YouTube: ${ytRes?.error || 'Lỗi'}`;
+      const fbMsg = fbRes && fbRes.ok
+        ? `✅ Facebook: ${(fbRes.upload?.publish_at || fbRes.upload?.privacy_mode || 'Đã đẩy')}`
+        : `❌ Facebook: ${fbRes?.error || 'Lỗi'}`;
+      alert(`${ytMsg}\n${fbMsg}`);
+      await loadVideos();
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = old;
+    }
+  }
+
+  async function uploadVideoFacebook(videoName, btnEl) {
+    const old = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Đang up FB Reels...';
+    try {
+      await api('/api/config', 'POST', collectSharedConfig());
+      const res = await api('/api/videos/facebook-upload', 'POST', { name: videoName });
+      if (!res.ok) {
+        alert('❌ ' + (res.error || 'Upload Facebook Reels thất bại'));
+        return;
+      }
+      const r = res.upload || {};
+      alert('✅ Đã đẩy lên Facebook Reels!\nChế độ: ' + (r.privacy_mode || 'schedule') + (r.note ? ('\n' + r.note) : ''));
+      await loadVideos();
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = old;
+    }
+  }
+
+  async function uploadVideoTikTok(videoName, btnEl) {
+    const old = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Đang up TikTok...';
+    try {
+      await api('/api/config', 'POST', collectSharedConfig());
+      const res = await api('/api/videos/tiktok-upload', 'POST', { name: videoName });
+      if (!res.ok) {
+        alert(res.error || 'Upload TikTok Studio thất bại');
+        return;
+      }
+      const r = res.upload || {};
+      alert('✅ Đã đẩy lên TikTok Studio!\nChế độ: ' + (r.privacy_mode || 'draft') + (r.note ? ('\n' + r.note) : ''));
+      await loadVideos();
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = old;
+    }
+  }
+
   async function uploadVideoYouTube(videoName, btnEl) {
     const old = btnEl.textContent;
     btnEl.disabled = true;
@@ -1670,7 +2134,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         return;
       }
       const r = res.upload || {};
-      alert('✅ Đã upload lên YouTube Studio!\nTrạng thái/Lịch: ' + (r.publish_at || r.privacy_status || 'private') + (r.note ? ('\n' + r.note) : ''));
+      alert('✅ Đã upload lên YouTube Studio!\nTrạng thái/Lịch: ' + (r.publish_at || r.privacy_status || 'private') + (r.thumbnail_uploaded ? '\n🖼️ Đã tự gắn ảnh bìa Thumbnail!' : '') + (r.note ? ('\n' + r.note) : ''));
       await loadVideos();
     } finally {
       btnEl.disabled = false;
@@ -1734,6 +2198,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
   async function createVideoFromTrend(url) {
     const shared = collectSharedConfig();
+    shared.video_goal = 'view';
+    shared.product_image = '';
+    shared.product_title = '';
+    shared.product_pitch = '';
+    shared.product_url = '';
+    shared.extra_reviews = [];
     await api('/api/config', 'POST', shared);
     const res = await api('/api/run', 'POST', { mode: 'single', url, ...shared });
     if (!res.ok) {
@@ -1742,6 +2212,18 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     document.getElementById('s_url').value = url;
     refreshStatus();
+  }
+
+  function prepareQcFromTrend(url, productHint) {
+    if (document.getElementById('s_url')) document.getElementById('s_url').value = url;
+    if (document.getElementById('v_product_title') && productHint) {
+      document.getElementById('v_product_title').value = productHint;
+    }
+    selectVideoGoal('affiliate_reviews');
+    const box = document.getElementById('v_affiliate_box');
+    if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const pUrl = document.getElementById('v_product_url');
+    if (pUrl) setTimeout(() => pUrl.focus(), 350);
   }
 
   async function loadTrends() {
@@ -1790,6 +2272,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
             ${aff.tiktok_search_url ? `<a class="dl" href="${escHtml(aff.tiktok_search_url)}" target="_blank">🎵 Tìm TikTok</a>` : ''}
           </div>
         </div>` : '';
+      const cTags = item.channel_tags;
+      const cTagBox = (cTags && cTags.category_label) ? `
+        <div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap; align-items:center; font-size:12px;">
+          <span style="padding:2px 8px; border-radius:6px; background:#1c2536; color:#93c5fd;">${escHtml(cTags.category_label)}</span>
+          <span style="padding:2px 8px; border-radius:6px; background:#1f2937; color:#fcd34d;">${escHtml(cTags.affiliate_fit || '')}</span>
+          ${(cTags.recommended_tags || []).length ? `<code style="font-size:11px;">${escHtml(cTags.recommended_tags.join(' '))}</code>` : ''}
+        </div>` : '';
       return `
         <div class="trend-card">
           <div class="trend-head">
@@ -1797,11 +2286,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <span class="trend-score">Điểm Trend: ${item.trend_score}</span>
           </div>
           <div class="trend-reason">✨ ${escHtml(item.reason)}</div>
+          ${cTagBox}
           <div class="trend-body">${escHtml(item.text)}</div>
           ${cmts ? `<div class="trend-cmts">${cmts}</div>` : ''}
           ${affBox}
           <div class="actions" style="margin-top:10px;">
-            <button type="button" class="btn btn-primary" style="padding:8px 13px;font-size:13px;" onclick='createVideoFromTrend(${JSON.stringify(item.url)})'>🎬 Tạo Video Bài Này</button>
+            <button type="button" class="btn btn-primary" style="padding:8px 13px;font-size:13px;" onclick='createVideoFromTrend(${JSON.stringify(item.url)})'>🎬 Tạo Video Viral (Flow cũ)</button>
+            <button type="button" class="btn btn-secondary" style="padding:8px 13px;font-size:13px; border-color:#ea580c; color:#fdba74;" onclick='prepareQcFromTrend(${JSON.stringify(item.url)}, ${JSON.stringify((aff && (aff.vision_product_name || aff.primary_keyword)) || "")})'>📢 Làm Video Q/C (Bán hàng)</button>
             <a class="btn btn-secondary" style="padding:8px 13px;font-size:13px;text-decoration:none;" href="${escHtml(item.url)}" target="_blank">🔗 Mở trên Threads</a>
           </div>
         </div>
@@ -2228,6 +2719,29 @@ HTML_PAGE = r"""<!DOCTYPE html>
     alert('✅ Đã gửi danh sách video Chưa đăng / Đã đăng sang Telegram!');
   }
 
+  async function sendVideoTelegram(videoName, btnEl) {
+    const orig = btnEl ? btnEl.textContent : '';
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = '⏳ Đang gửi...';
+    }
+    try {
+      const res = await api('/api/videos/send-telegram', 'POST', { name: videoName });
+      if (!res.ok) {
+        alert('❌ ' + (res.error || 'Không gửi được video sang Telegram'));
+        return;
+      }
+      if (btnEl) btnEl.textContent = '✅ Đã gửi TG';
+    } finally {
+      if (btnEl) {
+        setTimeout(() => {
+          btnEl.disabled = false;
+          if (btnEl.textContent === '⏳ Đang gửi...') btnEl.textContent = orig;
+        }, 1200);
+      }
+    }
+  }
+
   async function loadVideos() {
     const data = await api('/api/videos');
     const allVideos = data.videos || [];
@@ -2235,11 +2749,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
     document.getElementById('vidCount').textContent = allVideos.length;
     document.getElementById('cntAll').textContent = allVideos.length;
     document.getElementById('cntUnposted').textContent = allVideos.filter(v => !v.any_posted).length;
+    document.getElementById('cntQC').textContent = allVideos.filter(v => Boolean(v.is_ad_video)).length;
     document.getElementById('cntPosted').textContent = allVideos.filter(v => v.any_posted).length;
-    document.getElementById('cntTT').textContent = allVideos.filter(v => v.tiktok_posted).length;
-    document.getElementById('cntYT').textContent = allVideos.filter(v => v.youtube_posted).length;
 
-    ['unposted', 'posted', 'tiktok', 'youtube', 'all'].forEach(k => {
+    ['unposted', 'qc', 'posted', 'all'].forEach(k => {
       const btn = document.getElementById('vf_' + k);
       if (btn) {
         btn.style.borderColor = (k === currentVideoFilter) ? '#60a5fa' : '';
@@ -2250,9 +2763,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     const filtered = allVideos.filter(v => {
       if (currentVideoFilter === 'unposted') return !v.any_posted;
+      if (currentVideoFilter === 'qc') return Boolean(v.is_ad_video);
       if (currentVideoFilter === 'posted') return v.any_posted;
-      if (currentVideoFilter === 'tiktok') return v.tiktok_posted;
-      if (currentVideoFilter === 'youtube') return v.youtube_posted;
       return true;
     });
     if (!filtered.length) {
@@ -2262,12 +2774,23 @@ HTML_PAGE = r"""<!DOCTYPE html>
     const bust = Date.now();
     list.innerHTML = filtered.map((v, idx) => {
       const sid = 'v_' + idx;
-      const hintBadge = v.channel_hint === 'tiktok' ? '📱 Gợi ý TikTok' : '▶️ Gợi ý YouTube';
-      const pubBadges = [
-        v.tiktok_posted ? '<span style="color:#4ade80;font-weight:600;">✅ Đã đăng TT</span>' : '',
-        v.youtube_posted ? '<span style="color:#60a5fa;font-weight:600;">▶️ Đã lên YT</span>' : '',
-      ].filter(Boolean).join(' • ') || `<span style="color:#fbbf24;">⏳ Chưa đăng</span> <span style="color:var(--muted);">(${hintBadge})</span>`;
-      const cardBorder = v.any_posted ? 'border-color:#16a34a;' : '';
+      const qcBadge = v.is_ad_video
+        ? '<span style="display:inline-block; padding:1px 7px; border-radius:6px; background:#7c2d12; color:#fdba74; font-size:11px; font-weight:700; margin-right:6px;">📢 Video Quảng cáo</span>'
+        : '<span style="display:inline-block; padding:1px 7px; border-radius:6px; background:#1e3a8a; color:#93c5fd; font-size:11px; font-weight:700; margin-right:6px;">🔥 Video Viral</span>';
+      const hasYt = Boolean((v.yt_upload && v.yt_upload.studio_url) || v.youtube_posted);
+      const hasTt = Boolean((v.tt_upload && v.tt_upload.studio_url) || v.tiktok_posted);
+      const hasFb = Boolean(v.fb_upload && v.fb_upload.studio_url);
+      const pillDark = 'display:inline-block; padding:1px 6px; border-radius:5px; background:#090d16; border:1px solid #334155; color:#64748b; font-size:10.5px; font-weight:600; margin-left:4px;';
+      const pillYt = hasYt ? 'display:inline-block; padding:1px 6px; border-radius:5px; background:#7f1d1d; border:1px solid #ef4444; color:#fecaca; font-size:10.5px; font-weight:700; margin-left:4px;' : pillDark;
+      const pillTt = hasTt ? 'display:inline-block; padding:1px 6px; border-radius:5px; background:#134e4a; border:1px solid #2dd4bf; color:#ccfbf1; font-size:10.5px; font-weight:700; margin-left:4px;' : pillDark;
+      const pillFb = hasFb ? 'display:inline-block; padding:1px 6px; border-radius:5px; background:#1e3a8a; border:1px solid #3b82f6; color:#dbeafe; font-size:10.5px; font-weight:700; margin-left:4px;' : pillDark;
+      const platPills = `<span style="${pillYt}">YT</span><span style="${pillTt}">TT</span><span style="${pillFb}">FB</span>`;
+      const statusHtml = (v.any_posted || hasYt || hasTt || hasFb)
+        ? `<span style="color:#4ade80;font-weight:600;">✅ Đã đẩy</span> ${platPills}`
+        : `<span style="color:#fbbf24;">⏳ Chưa đăng</span> ${platPills}`;
+      const pubBadges = qcBadge + statusHtml;
+      const cardBorder = (v.any_posted || hasYt || hasTt || hasFb) ? 'border-color:#16a34a;' : '';
+      const btnOffStyle = 'padding:3px 8px; font-size:11px; background:#090d16; border:1px solid #334155; color:#94a3b8;';
       const thumbImg = v.has_thumb
         ? `<img src="${v.thumb_url}?t=${bust}" alt="thumb" style="width:68px; height:120px; object-fit:cover; border-radius:8px; border:1px solid var(--border); flex:0 0 auto;" />`
         : '';
@@ -2281,10 +2804,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
               <span style="font-size:11.5px;color:var(--muted);"><code>${escHtml(v.name)}</code> (${v.size_mb} MB) — ${pubBadges}</span>
             </div>
             <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-            <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px; ${v.tiktok_posted ? 'border-color:#22c55e;color:#4ade80;' : ''}" onclick="toggleVideoPublished('${escHtml(v.name)}', 'tiktok')">${v.tiktok_posted ? '☑️ Đã đăng TT' : '✅ Đánh dấu TT'}</button>
-            <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px; ${v.youtube_posted ? 'border-color:#3b82f6;color:#60a5fa;' : ''}" onclick="toggleVideoPublished('${escHtml(v.name)}', 'youtube')">${v.youtube_posted ? '☑️ Đã đăng YT' : '▶️ Đánh dấu YT'}</button>
             ${v.post_kit ? `<button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="togglePostKitBox('${sid}')">📋 Bộ Copy &amp; BL Ghim</button>` : ''}
-            ${v.yt_upload && v.yt_upload.studio_url ? `<a class="dl" href="${escHtml(v.yt_upload.studio_url)}" target="_blank">✅ Studio YTB</a>` : `<button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="uploadVideoYouTube('${escHtml(v.name)}', this)">▶️ Up YouTube</button>`}
+            ${hasTt ? `<button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px; background:#134e4a; border:1px solid #2dd4bf; color:#ccfbf1; font-weight:600;" onclick="toggleVideoPublished('${escHtml(v.name)}', 'tiktok')">☑️ Đã đăng TT</button>` : `<button type="button" class="btn btn-secondary" style="${btnOffStyle}" onclick="toggleVideoPublished('${escHtml(v.name)}', 'tiktok')">📱 Đánh dấu TT</button>`}
+            ${v.yt_upload && v.yt_upload.studio_url ? `<a class="dl" style="padding:3px 8px; font-size:11px; border-radius:6px; background:#7f1d1d; border:1px solid #ef4444; color:#fecaca; font-weight:600; text-decoration:none;" href="${escHtml(v.yt_upload.studio_url)}" target="_blank">✅ Studio YTB</a>` : ''}
+            ${v.fb_upload && v.fb_upload.studio_url ? `<a class="dl" style="padding:3px 8px; font-size:11px; border-radius:6px; background:#1e3a8a; border:1px solid #3b82f6; color:#dbeafe; font-weight:600; text-decoration:none;" href="${escHtml(v.fb_upload.studio_url)}" target="_blank">${v.fb_upload.privacy_mode === 'draft' ? '📘 Nháp FB' : (v.fb_upload.privacy_mode === 'schedule' ? '📅 Hẹn FB' : '✅ FB Reels')}</a>` : ''}
+            <button type="button" class="btn btn-primary" style="padding:3px 9px; font-size:11px;" onclick="uploadVideoYtAndFb('${escHtml(v.name)}', this)">${(hasYt && hasFb) ? '🔄 Up lại YT + FB' : '🚀 Up YT + FB'}</button>
+            <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="sendVideoTelegram('${escHtml(v.name)}', this)">📲 Gửi Telegram</button>
             <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="researchVideoAffiliate('${escHtml(v.name)}', this, false)">🔍 Research SP</button>
             ${v.has_thumb ? `<a class="dl" href="${v.thumb_url}?t=${bust}" download="${escHtml(v.name.replace('.mp4', '_thumb.jpg'))}">🖼️ Tải Thumb</a>` : ''}
             <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="makeThumb('${escHtml(v.name)}', this)">${v.has_thumb ? '🔄 Tạo lại Thumb' : '🖼️ Tạo Thumb'}</button>
@@ -2389,8 +2914,43 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _require_auth(self) -> bool:
+        """Enforce optional HTTP Basic Auth / X-API-Key when gui_password is set."""
+        cfg = load_runtime_config(AUTO_CONFIG_PATH)
+        expected = str(cfg.get("gui_password") or "").strip()
+        if not expected:
+            return True
+
+        api_key = str(self.headers.get("X-API-Key") or "").strip()
+        if api_key and hmac.compare_digest(api_key, expected):
+            return True
+
+        auth_hdr = str(self.headers.get("Authorization") or "").strip()
+        if auth_hdr.lower().startswith("basic "):
+            try:
+                decoded = base64.b64decode(auth_hdr.split(" ", 1)[1]).decode("utf-8")
+                _, _, provided = decoded.partition(":")
+                if hmac.compare_digest(provided, expected):
+                    return True
+            except Exception:
+                pass
+
+        body = b"Authentication required"
+        self.send_response(HTTPStatus.UNAUTHORIZED)
+        self.send_header("WWW-Authenticate", 'Basic realm="ThreadsVideoMakerBot"')
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return False
+
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/health":
+            self._send_json({"ok": True, "busy": JOBS.running})
+            return
+        if not self._require_auth():
+            return
         if parsed.path == "/":
             body = HTML_PAGE.encode("utf-8")
             self.send_response(HTTPStatus.OK)
@@ -2400,7 +2960,28 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if parsed.path == "/api/config":
-            self._send_json(_read_auto_config())
+            cfg = load_runtime_config(AUTO_CONFIG_PATH)
+            if str(cfg.get("gui_password") or "").strip() or os.environ.get("THREADS_MASK_SECRETS") == "1":
+                cfg = dict(cfg)
+                for sk in _SECRET_CONFIG_KEYS:
+                    if cfg.get(sk):
+                        cfg[sk] = mask_secret(cfg[sk])
+            self._send_json(cfg)
+            return
+        if parsed.path == "/api/youtube/auth_url":
+            try:
+                from threads.youtube_uploader import build_youtube_auth_url
+
+                self._send_json({"ok": True, **build_youtube_auth_url()})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+        if parsed.path == "/api/tiktok/insights":
+            from threads.tiktok_analytics_agent import load_saved_insights, recommend_next_videos
+
+            insights = load_saved_insights()
+            recs = recommend_next_videos(insights=insights, limit=5)
+            self._send_json({"ok": True, "insights": insights, "recommendations": recs})
             return
         if parsed.path == "/api/voices":
             self._send_json(
@@ -2476,13 +3057,49 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
+        if not self._require_auth():
+            return
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/api/config":
             data = self._read_json_body()
+            existing = _read_auto_config()
+            for sk in _SECRET_CONFIG_KEYS:
+                incoming = str(data.get(sk) or "").strip()
+                if incoming and "***" in incoming and existing.get(sk):
+                    data[sk] = existing[sk]
             AUTO_CONFIG_PATH.write_text(
                 json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
             )
             self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/tiktok/analyze":
+            data = self._read_json_body()
+            try:
+                from threads.channel_config import get_channel_branding
+                from threads.tiktok_analytics_agent import analyze_tiktok_channel, recommend_next_videos
+
+                cfg = load_runtime_config(AUTO_CONFIG_PATH)
+                cdp_url = str(data.get("cdp_url") or cfg.get("cdp_url") or "http://127.0.0.1:9222").strip()
+                handle = str(data.get("handle") or get_channel_branding(cfg)["tiktok_handle"]).strip()
+                insights = analyze_tiktok_channel(cdp_url=cdp_url, handle=handle)
+                recs = recommend_next_videos(insights=insights, limit=5)
+                self._send_json({"ok": True, "insights": insights, "recommendations": recs})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+        if parsed.path == "/api/youtube/exchange_code":
+            data = self._read_json_body()
+            try:
+                from threads.youtube_uploader import exchange_youtube_auth_code
+
+                res = exchange_youtube_auth_code(
+                    str(data.get("code_or_url") or ""),
+                    redirect_uri=str(data.get("redirect_uri") or "http://localhost"),
+                )
+                self._send_json({"ok": True, **res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
 
         if parsed.path == "/api/run":
@@ -2563,10 +3180,24 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     args.extend(["--director-prompt", str(data["director_prompt"])])
                 outro_val = str(data.get("outro_text") or "").strip()
                 args.extend(["--outro-text", outro_val if outro_val else "none"])
+                if data.get("video_goal"):
+                    args.extend(["--video-goal", str(data["video_goal"])])
+                if data.get("product_image"):
+                    args.extend(["--product-image", str(data["product_image"])])
+                if data.get("product_title"):
+                    args.extend(["--product-title", str(data["product_title"])])
+                if data.get("product_pitch"):
+                    args.extend(["--product-pitch", str(data["product_pitch"])])
+                if data.get("product_url"):
+                    args.extend(["--product-url", str(data["product_url"])])
+                if data.get("extra_reviews"):
+                    args.extend(["--extra-reviews-json", json.dumps(data["extra_reviews"], ensure_ascii=False)])
                 if data.get("comment_tts"):
                     args.extend(["--comment-tts", str(data["comment_tts"])])
                 if data.get("comment_voice"):
                     args.extend(["--comment-voice", str(data["comment_voice"])])
+                if data.get("alternate_voices"):
+                    args.append("--alternate-voices")
                 if data.get("ai_spellcheck_provider") and data.get("ai_spellcheck_provider") != "none":
                     args.extend(["--ai-spellcheck", str(data["ai_spellcheck_provider"])])
                 if data.get("ai_spellcheck_api_key"):
@@ -2594,6 +3225,35 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 )
                 return
             self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/tiktok/analyze":
+            data = self._read_json_body()
+            try:
+                from threads.channel_config import get_channel_branding
+                from threads.tiktok_analytics_agent import analyze_tiktok_channel, recommend_next_videos
+
+                cfg = load_runtime_config(AUTO_CONFIG_PATH)
+                cdp_url = str(data.get("cdp_url") or cfg.get("cdp_url") or "http://127.0.0.1:9222").strip()
+                handle = str(data.get("handle") or get_channel_branding(cfg)["tiktok_handle"]).strip()
+                insights = analyze_tiktok_channel(cdp_url=cdp_url, handle=handle)
+                recs = recommend_next_videos(insights=insights, limit=5)
+                self._send_json({"ok": True, "insights": insights, "recommendations": recs})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+        if parsed.path == "/api/youtube/exchange_code":
+            data = self._read_json_body()
+            try:
+                from threads.youtube_uploader import exchange_youtube_auth_code
+
+                res = exchange_youtube_auth_code(
+                    str(data.get("code_or_url") or ""),
+                    redirect_uri=str(data.get("redirect_uri") or "http://localhost"),
+                )
+                self._send_json({"ok": True, **res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
 
         if parsed.path == "/api/reddit/scan":
@@ -2814,11 +3474,185 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True})
             return
 
+        if parsed.path == "/api/tiktok/analyze":
+            data = self._read_json_body()
+            try:
+                from threads.channel_config import get_channel_branding
+                from threads.tiktok_analytics_agent import analyze_tiktok_channel, recommend_next_videos
+
+                cfg = load_runtime_config(AUTO_CONFIG_PATH)
+                cdp_url = str(data.get("cdp_url") or cfg.get("cdp_url") or "http://127.0.0.1:9222").strip()
+                handle = str(data.get("handle") or get_channel_branding(cfg)["tiktok_handle"]).strip()
+                insights = analyze_tiktok_channel(cdp_url=cdp_url, handle=handle)
+                recs = recommend_next_videos(insights=insights, limit=5)
+                self._send_json({"ok": True, "insights": insights, "recommendations": recs})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+        if parsed.path == "/api/youtube/exchange_code":
+            data = self._read_json_body()
+            try:
+                from threads.youtube_uploader import exchange_youtube_auth_code
+
+                res = exchange_youtube_auth_code(
+                    str(data.get("code_or_url") or ""),
+                    redirect_uri=str(data.get("redirect_uri") or "http://localhost"),
+                )
+                self._send_json({"ok": True, **res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
         if parsed.path == "/api/youtube/save-secret":
             data = self._read_json_body()
             try:
                 res = save_youtube_client_secret(str(data.get("raw") or ""), str(data.get("secret") or ""))
                 self._send_json({"ok": True, **res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/tiktok/auth":
+            try:
+                from threads.tiktok_uploader import save_tiktok_login_state
+
+                cfg_now = _read_auto_config()
+                info = save_tiktok_login_state(cdp_url=str(cfg_now.get("cdp_url") or "").strip() or None)
+                self._send_json({"ok": True, **info})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/videos/tiktok-upload":
+            data = self._read_json_body()
+            video_name = Path(str(data.get("name", ""))).name
+            target_mp4 = (RESULTS_DIR / video_name).resolve()
+            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+                self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
+                return
+            try:
+                from threads.tiktok_uploader import upload_tiktok_video
+
+                cfg_now = _read_auto_config()
+                is_ad = any(bool(t.get("is_ad_video")) for t in list_tracked_videos(results_dir=RESULTS_DIR) if t.get("name") == target_mp4.name)
+                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad) or {
+                    "tiktok_caption": f"{target_mp4.stem}",
+                    "hashtags": ["threads", "xuhuong"],
+                }
+                rec = upload_tiktok_video(
+                    video_path=target_mp4,
+                    caption=kit["tiktok_caption"],
+                    tags=kit.get("hashtags"),
+                    privacy_mode=str(cfg_now.get("tiktok_privacy_mode", "draft") or "draft"),
+                    schedule_hhmm=str(cfg_now.get("tiktok_schedule_time", "20:00") or "20:00"),
+                    headless=True,
+                    cfg=cfg_now,
+                )
+                self._send_json({"ok": True, "upload": rec})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/facebook/test":
+            try:
+                from threads.facebook_uploader import resolve_facebook_credentials, verify_facebook_page_token
+
+                cfg_now = _read_auto_config()
+                pid, tok = resolve_facebook_credentials(cfg_now)
+                info = verify_facebook_page_token(pid, tok)
+                self._send_json({"ok": True, **info})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/facebook/exchange-token":
+            try:
+                from threads.facebook_uploader import exchange_to_permanent_page_token
+
+                cfg_now = _read_auto_config()
+                res = exchange_to_permanent_page_token(
+                    app_id=str(cfg_now.get("fb_app_id") or ""),
+                    app_secret=str(cfg_now.get("fb_app_secret") or ""),
+                    short_token=str(cfg_now.get("fb_page_access_token") or ""),
+                    page_id=str(cfg_now.get("fb_page_id") or ""),
+                )
+                cfg_now["fb_page_id"] = res["page_id"]
+                cfg_now["fb_page_access_token"] = res["access_token"]
+                _write_auto_config(cfg_now)
+                self._send_json({"ok": True, **res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/videos/facebook-upload":
+            data = self._read_json_body()
+            video_name = Path(str(data.get("name", ""))).name
+            target_mp4 = (RESULTS_DIR / video_name).resolve()
+            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+                self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
+                return
+            try:
+                from threads.facebook_uploader import upload_facebook_reel
+
+                cfg_now = _read_auto_config()
+                is_ad = any(bool(t.get("is_ad_video")) for t in list_tracked_videos(results_dir=RESULTS_DIR) if t.get("name") == target_mp4.name)
+                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad) or {
+                    "facebook_caption": f"{target_mp4.stem}",
+                    "facebook_hashtags": ["reelsfb", "tiemnhameo", "tamsu"],
+                }
+                rec = upload_facebook_reel(
+                    video_path=target_mp4,
+                    caption=kit.get("facebook_caption") or kit.get("tiktok_caption") or f"{target_mp4.stem}",
+                    tags=kit.get("facebook_hashtags") or ["#reelsfb", "#tiemnhameo"],
+                    privacy_mode=str(cfg_now.get("fb_privacy_mode", "schedule") or "schedule"),
+                    schedule_hhmm=str(cfg_now.get("fb_schedule_time", "20:00") or "20:00"),
+                    cfg=cfg_now,
+                )
+                self._send_json({"ok": True, "upload": rec})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/videos/sync-yt-to-fb":
+            data = self._read_json_body()
+            max_batch = max(1, min(20, int(data.get("limit", 10) or 10)))
+            try:
+                from threads.facebook_uploader import load_facebook_uploads_map, upload_facebook_reel
+
+                cfg_now = _read_auto_config()
+                yt_map = _load_youtube_uploads_map()
+                fb_map = load_facebook_uploads_map()
+                tracked_map = {t["name"]: t for t in list_tracked_videos(results_dir=RESULTS_DIR)}
+                scheduled: List[Dict[str, Any]] = []
+                for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True):
+                    if len(scheduled) >= max_batch:
+                        break
+                    if p.name.startswith(".") or p.stem.startswith("_"):
+                        continue
+                    pid = extract_post_id_from_stem(p.stem)
+                    if not (yt_map.get(pid) or yt_map.get(p.stem)):
+                        continue
+                    if fb_map.get(pid) or fb_map.get(p.stem):
+                        continue
+                    tr = tracked_map.get(p.name, {})
+                    title_low = str(tr.get("title") or p.stem).lower()
+                    if any(bad in title_low for bad in ("quan hệ td", "quan he td", "đút hẳn", "🔞", "🤰")):
+                        continue
+                    is_ad = bool(tr.get("is_ad_video", False))
+                    kit = _build_post_kit_for_video(p, load_affiliate_report_for_video(p), is_ad_video=is_ad) or {
+                        "facebook_caption": f"{p.stem}",
+                        "facebook_hashtags": ["reelsfb", "tiemnhameo", "tamsu"],
+                    }
+                    rec = upload_facebook_reel(
+                        video_path=p,
+                        caption=kit.get("facebook_caption") or kit.get("tiktok_caption") or f"{p.stem}",
+                        tags=kit.get("facebook_hashtags") or ["#reelsfb", "#tiemnhameo"],
+                        privacy_mode="schedule",
+                        schedule_hhmm=str(cfg_now.get("fb_schedule_time", "11:00,20:00") or "11:00,20:00"),
+                        cfg=cfg_now,
+                    )
+                    scheduled.append({"name": p.name, "publish_at": rec.get("publish_at") or "", "video_id": rec.get("video_id") or ""})
+                self._send_json({"ok": True, "count": len(scheduled), "scheduled": scheduled})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
@@ -2840,7 +3674,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 return
             try:
                 cfg_now = _read_auto_config()
-                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4)) or {
+                is_ad = any(bool(t.get("is_ad_video")) for t in list_tracked_videos(results_dir=RESULTS_DIR) if t.get("name") == target_mp4.name)
+                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad) or {
                     "youtube_title": f"{target_mp4.stem} #shorts",
                     "youtube_description": "Video chia sẻ trên Threads #shorts",
                     "hashtags": ["shorts", "threads"],
@@ -2855,6 +3690,110 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     cfg=cfg_now,
                 )
                 self._send_json({"ok": True, "upload": rec})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/facebook/test":
+            try:
+                from threads.facebook_uploader import resolve_facebook_credentials, verify_facebook_page_token
+
+                cfg_now = _read_auto_config()
+                pid, tok = resolve_facebook_credentials(cfg_now)
+                info = verify_facebook_page_token(pid, tok)
+                self._send_json({"ok": True, **info})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/facebook/exchange-token":
+            try:
+                from threads.facebook_uploader import exchange_to_permanent_page_token
+
+                cfg_now = _read_auto_config()
+                res = exchange_to_permanent_page_token(
+                    app_id=str(cfg_now.get("fb_app_id") or ""),
+                    app_secret=str(cfg_now.get("fb_app_secret") or ""),
+                    short_token=str(cfg_now.get("fb_page_access_token") or ""),
+                    page_id=str(cfg_now.get("fb_page_id") or ""),
+                )
+                cfg_now["fb_page_id"] = res["page_id"]
+                cfg_now["fb_page_access_token"] = res["access_token"]
+                _write_auto_config(cfg_now)
+                self._send_json({"ok": True, **res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/videos/facebook-upload":
+            data = self._read_json_body()
+            video_name = Path(str(data.get("name", ""))).name
+            target_mp4 = (RESULTS_DIR / video_name).resolve()
+            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+                self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
+                return
+            try:
+                from threads.facebook_uploader import upload_facebook_reel
+
+                cfg_now = _read_auto_config()
+                is_ad = any(bool(t.get("is_ad_video")) for t in list_tracked_videos(results_dir=RESULTS_DIR) if t.get("name") == target_mp4.name)
+                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad) or {
+                    "facebook_caption": f"{target_mp4.stem}",
+                    "facebook_hashtags": ["reelsfb", "tiemnhameo", "tamsu"],
+                }
+                rec = upload_facebook_reel(
+                    video_path=target_mp4,
+                    caption=kit.get("facebook_caption") or kit.get("tiktok_caption") or f"{target_mp4.stem}",
+                    tags=kit.get("facebook_hashtags") or ["#reelsfb", "#tiemnhameo"],
+                    privacy_mode=str(cfg_now.get("fb_privacy_mode", "schedule") or "schedule"),
+                    schedule_hhmm=str(cfg_now.get("fb_schedule_time", "20:00") or "20:00"),
+                    cfg=cfg_now,
+                )
+                self._send_json({"ok": True, "upload": rec})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/videos/sync-yt-to-fb":
+            data = self._read_json_body()
+            max_batch = max(1, min(20, int(data.get("limit", 10) or 10)))
+            try:
+                from threads.facebook_uploader import load_facebook_uploads_map, upload_facebook_reel
+
+                cfg_now = _read_auto_config()
+                yt_map = _load_youtube_uploads_map()
+                fb_map = load_facebook_uploads_map()
+                tracked_map = {t["name"]: t for t in list_tracked_videos(results_dir=RESULTS_DIR)}
+                scheduled: List[Dict[str, Any]] = []
+                for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True):
+                    if len(scheduled) >= max_batch:
+                        break
+                    if p.name.startswith(".") or p.stem.startswith("_"):
+                        continue
+                    pid = extract_post_id_from_stem(p.stem)
+                    if not (yt_map.get(pid) or yt_map.get(p.stem)):
+                        continue
+                    if fb_map.get(pid) or fb_map.get(p.stem):
+                        continue
+                    tr = tracked_map.get(p.name, {})
+                    title_low = str(tr.get("title") or p.stem).lower()
+                    if any(bad in title_low for bad in ("quan hệ td", "quan he td", "đút hẳn", "🔞", "🤰")):
+                        continue
+                    is_ad = bool(tr.get("is_ad_video", False))
+                    kit = _build_post_kit_for_video(p, load_affiliate_report_for_video(p), is_ad_video=is_ad) or {
+                        "facebook_caption": f"{p.stem}",
+                        "facebook_hashtags": ["reelsfb", "tiemnhameo", "tamsu"],
+                    }
+                    rec = upload_facebook_reel(
+                        video_path=p,
+                        caption=kit.get("facebook_caption") or kit.get("tiktok_caption") or f"{p.stem}",
+                        tags=kit.get("facebook_hashtags") or ["#reelsfb", "#tiemnhameo"],
+                        privacy_mode="schedule",
+                        schedule_hhmm=str(cfg_now.get("fb_schedule_time", "11:00,20:00") or "11:00,20:00"),
+                        cfg=cfg_now,
+                    )
+                    scheduled.append({"name": p.name, "publish_at": rec.get("publish_at") or "", "video_id": rec.get("video_id") or ""})
+                self._send_json({"ok": True, "count": len(scheduled), "scheduled": scheduled})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
@@ -2881,6 +3820,20 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, **res})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/videos/send-telegram":
+            data = self._read_json_body()
+            fname = Path(str(data.get("name") or "")).name
+            mp4_path = RESULTS_DIR / fname
+            if not fname or not mp4_path.is_file():
+                self._send_json({"ok": False, "error": f"Không tìm thấy video: {fname}"}, status=404)
+                return
+            try:
+                _sync_video_to_telegram(mp4_path)
+                self._send_json({"ok": True, "name": fname})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=500)
             return
 
         if parsed.path == "/api/videos/report-telegram":
@@ -2976,18 +3929,31 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    cfg = _read_auto_config()
+    parser = argparse.ArgumentParser(description="Threads Video Maker Web GUI")
+    parser.add_argument("--host", default=HOST, help="Bind host (default: 127.0.0.1 or THREADS_GUI_HOST)")
+    parser.add_argument("--port", type=int, default=PORT, help="Bind port (default: 4500 or THREADS_GUI_PORT)")
+    parser.add_argument("--no-browser", action="store_true", help="Do not auto-open browser on startup")
+    cli_args, _ = parser.parse_known_args()
+
+    cfg = load_runtime_config(AUTO_CONFIG_PATH)
     if (
         str(cfg.get("telegram_bot_token", "")).strip()
         and str(cfg.get("telegram_chat_id", "")).strip()
         and cfg.get("telegram_auto_schedule")
     ):
         TG_BOT.start()
-    server = ThreadingHTTPServer((HOST, PORT), ThreadsGUIHandler)
-    url = f"http://{HOST}:{PORT}"
+    server = ThreadingHTTPServer((cli_args.host, cli_args.port), ThreadsGUIHandler)
+    url = f"http://{cli_args.host}:{cli_args.port}"
     print(f"Threads Video Maker GUI đang chạy tại: {url}")
+    if str(cfg.get("gui_password") or "").strip():
+        print("🔒 Đã bật xác thực Basic Auth (gui_password).")
     print("Nhấn Ctrl+C để tắt.")
-    threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    if (
+        cli_args.host in ("127.0.0.1", "localhost")
+        and not cli_args.no_browser
+        and os.environ.get("THREADS_NO_BROWSER", "").strip() != "1"
+    ):
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

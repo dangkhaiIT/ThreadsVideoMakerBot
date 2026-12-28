@@ -1,0 +1,14 @@
+services:
+  threads-bot:
+    build: .
+    container_name: threads-video-maker
+    restart: unless-stopped
+    ports:
+      - "${THREADS_GUI_PORT:-4500}:4500"
+    env_file:
+      - .env
+    volumes:
+      - ./threads_auto.json:/app/threads_auto.json
+      - ./results:/app/results
+      - ./assets/backgrounds:/app/assets/backgrounds
+      - ./video_creation/data:/app/video_creation/data

@@ -1,2 +1,15 @@
-Dockerfile
-results
+.git
+.venv
+venv
+__pycache__
+*.pyc
+results/
+assets/temp/
+threads_auto.json
+threads_auth.json
+video_creation/data/youtube_token.json
+video_creation/data/youtube_client_secret.json
+video_creation/data/threads_done.json
+video_creation/data/publish_status.json
+.env
+*.log
