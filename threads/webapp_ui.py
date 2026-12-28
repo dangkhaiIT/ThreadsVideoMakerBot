@@ -865,7 +865,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
 
   <!-- Video Detail & Publish Modal (2 columns: Player + Captions/Hashtags/Publish) -->
   <div id="postKitModal" class="modal-backdrop">
-    <div class="modal-box" style="max-width:1020px;width:95%;max-height:90vh;overflow-y:auto;">
+    <div class="modal-box" style="max-width:1180px;width:96%;max-height:92vh;overflow-y:auto;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;">
         <h3 style="margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" id="detailModalTitle">🎬 Chi tiết Video &amp; Đăng đa kênh</h3>
         <button class="btn" onclick="closeVideoDetailModal()">Đóng ✕</button>
@@ -1480,6 +1480,21 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       if (grid) grid.style.gridTemplateColumns = `${px}px 1fr`;
     }
 
+    function toggleNativeFullscreen(vurl) {
+      const vid = document.getElementById('detailVideoPlayer');
+      if (vid) {
+        const fn = vid.requestFullscreen || vid.webkitRequestFullscreen || vid.webkitEnterFullscreen;
+        if (fn) {
+          try {
+            const p = fn.call(vid);
+            if (p && typeof p.catch === 'function') p.catch(() => openZoomLightbox(vurl));
+            return;
+          } catch {}
+        }
+      }
+      openZoomLightbox(vurl);
+    }
+
     function openZoomLightbox(vurl) {
       const smallVid = document.getElementById('detailVideoPlayer');
       const curTime = smallVid ? smallVid.currentTime : 0;
@@ -1523,16 +1538,17 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         </div>`;
       };
       box.innerHTML = `
-        <div id="detailLayoutGrid" style="display:grid;grid-template-columns:270px 1fr;gap:16px;align-items:start;">
+        <div id="detailLayoutGrid" style="display:grid;grid-template-columns:clamp(240px, 28vw, 340px) 1fr;gap:18px;align-items:start;">
           <div style="display:flex;flex-direction:column;gap:8px;">
-            <div style="border-radius:14px;background:#000;overflow:hidden;display:flex;align-items:center;justify-content:center;">
-              <video id="detailVideoPlayer" src="${vurl}" controls autoplay ondblclick="openZoomLightbox('${vurl}')" style="width:100%;aspect-ratio:9/16;object-fit:contain;"></video>
+            <div style="position:relative;border-radius:14px;background:#000;overflow:hidden;display:flex;align-items:center;justify-content:center;">
+              <video id="detailVideoPlayer" src="${vurl}" controls autoplay playsinline ondblclick="toggleNativeFullscreen('${vurl}')" style="width:100%;aspect-ratio:9/16;object-fit:contain;"></video>
+              <button onclick="toggleNativeFullscreen('${vurl}')" title="Xem toàn màn hình" style="position:absolute;top:10px;left:10px;width:34px;height:34px;border-radius:999px;border:none;background:rgba(0,0,0,0.58);color:#fff;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(4px);">⤢</button>
             </div>
             <div style="display:flex;gap:4px;align-items:center;justify-content:space-between;">
-              <button class="btn" style="padding:5px 7px;font-size:11.5px;" onclick="setDetailVideoWidth(190)">Nhỏ</button>
-              <button class="btn" style="padding:5px 7px;font-size:11.5px;" onclick="setDetailVideoWidth(270)">Vừa</button>
-              <button class="btn" style="padding:5px 7px;font-size:11.5px;" onclick="setDetailVideoWidth(350)">Lớn</button>
-              <button class="btn btn-primary" style="padding:5px 8px;font-size:11.5px;flex:1;" onclick="openZoomLightbox('${vurl}')">⛶ Xem Full</button>
+              <button class="btn" style="padding:5px 7px;font-size:11.5px;" onclick="setDetailVideoWidth(210)">Nhỏ</button>
+              <button class="btn" style="padding:5px 7px;font-size:11.5px;" onclick="setDetailVideoWidth(310)">Vừa</button>
+              <button class="btn" style="padding:5px 7px;font-size:11.5px;" onclick="setDetailVideoWidth(400)">Lớn</button>
+              <button class="btn btn-primary" style="padding:5px 8px;font-size:11.5px;flex:1;" onclick="toggleNativeFullscreen('${vurl}')">⤢ Toàn màn hình</button>
             </div>
             <div style="font-size:12px;color:var(--muted);word-break:break-all;">
               <b>File:</b> ${escapeHtml(fname)}<br/>
