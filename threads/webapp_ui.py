@@ -1544,11 +1544,9 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               <video id="detailVideoPlayer" src="${vurl}" controls autoplay playsinline ondblclick="toggleNativeFullscreen('${vurl}')" style="width:100%;aspect-ratio:9/16;object-fit:contain;"></video>
               <button onclick="toggleNativeFullscreen('${vurl}')" title="Xem toàn màn hình" style="position:absolute;top:10px;left:10px;width:34px;height:34px;border-radius:999px;border:none;background:rgba(0,0,0,0.58);color:#fff;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(4px);">⤢</button>
             </div>
-            <div style="display:flex;gap:4px;align-items:center;justify-content:space-between;">
-              <button class="btn" style="padding:5px 7px;font-size:11.5px;" onclick="setDetailVideoWidth(210)">Nhỏ</button>
-              <button class="btn" style="padding:5px 7px;font-size:11.5px;" onclick="setDetailVideoWidth(310)">Vừa</button>
-              <button class="btn" style="padding:5px 7px;font-size:11.5px;" onclick="setDetailVideoWidth(400)">Lớn</button>
-              <button class="btn btn-primary" style="padding:5px 8px;font-size:11.5px;flex:1;" onclick="toggleNativeFullscreen('${vurl}')">⤢ Toàn màn hình</button>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <button class="btn" style="padding:6px 10px;font-size:12px;" onclick="setDetailVideoWidth(210)">Nhỏ</button>
+              <button class="btn btn-primary" style="padding:6px 10px;font-size:12px;flex:1;" onclick="toggleNativeFullscreen('${vurl}')">⤢ Toàn màn hình</button>
             </div>
             <div style="font-size:12px;color:var(--muted);word-break:break-all;">
               <b>File:</b> ${escapeHtml(fname)}<br/>
