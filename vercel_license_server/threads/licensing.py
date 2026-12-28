@@ -722,9 +722,9 @@ def _format_order_response(
     payer_info: Optional[str] = None,
 ) -> Dict[str, Any]:
     cfg = bank_cfg or {}
-    bank_id = str(cfg.get("payment_bank_id") or os.environ.get("PAYMENT_BANK_ID") or "MB").strip()
-    bank_account = str(cfg.get("payment_bank_account") or os.environ.get("PAYMENT_BANK_ACCOUNT") or "0999999999").strip()
-    bank_owner = str(cfg.get("payment_bank_owner") or os.environ.get("PAYMENT_BANK_OWNER") or "THREADS VIDEO").strip()
+    bank_id = str(cfg.get("payment_bank_id") or os.environ.get("PAYMENT_BANK_ID") or "ICB").strip()
+    bank_account = str(cfg.get("payment_bank_account") or os.environ.get("PAYMENT_BANK_ACCOUNT") or "104876222218").strip()
+    bank_owner = str(cfg.get("payment_bank_owner") or os.environ.get("PAYMENT_BANK_OWNER") or "HO DANG KHAI").strip()
     qr_url = (
         f"https://img.vietqr.io/image/{urllib.parse.quote(bank_id)}-{urllib.parse.quote(bank_account)}-compact2.png"
         f"?amount={amount}&addInfo={urllib.parse.quote(payment_code)}&accountName={urllib.parse.quote(bank_owner)}"
