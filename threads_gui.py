@@ -36,7 +36,21 @@ from threads.publish_tracker import (
     list_tracked_videos,
     toggle_video_published,
 )
-from threads.scraper import has_valid_threads_session, import_threads_cookies
+from threads.licensing import (
+    PLANS as LICENSE_PLANS,
+    activate_license_key,
+    confirm_payment_order,
+    create_payment_order,
+    generate_keys,
+    get_license_status,
+    get_order_status,
+    handle_payment_webhook,
+    list_all_keys,
+    list_recent_orders,
+    start_free_trial,
+)
+from threads.scraper import extract_threads_post, has_valid_threads_session, import_threads_cookies
+from threads.webapp_ui import WEBAPP_HTML
 from threads.story_sources import REDDIT_STORY_PRESETS, research_reddit_stories
 from threads.telegram_bot import (
     TelegramBotClient,
@@ -2959,6 +2973,42 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if parsed.path == "/app":
+            body = WEBAPP_HTML.encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/api/license/status":
+            qs = urllib.parse.parse_qs(parsed.query or "")
+            dev_id = (qs.get("device_id") or ["default-browser"])[0]
+            self._send_json(get_license_status(dev_id))
+            return
+        if parsed.path == "/api/payment/plans":
+            self._send_json({"ok": True, "plans": LICENSE_PLANS})
+            return
+        if parsed.path == "/api/payment/order-status":
+            qs = urllib.parse.parse_qs(parsed.query or "")
+            order_id = (qs.get("order_id") or [""])[0]
+            try:
+                self._send_json(get_order_status(order_id, bank_cfg=_read_auto_config()))
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=404)
+            return
+        if parsed.path == "/api/admin/keys":
+            cfg_now = _read_auto_config()
+            admin_sec = str(cfg_now.get("admin_secret") or os.environ.get("ADMIN_SECRET") or "").strip()
+            if admin_sec and (self.headers.get("X-Admin-Secret") or "").strip() != admin_sec:
+                self._send_json({"ok": False, "error": "Sai Admin Secret."}, status=403)
+                return
+            self._send_json({
+                "ok": True,
+                "keys": list_all_keys(limit=80),
+                "orders": list_recent_orders(limit=40, bank_cfg=cfg_now),
+            })
+            return
         if parsed.path == "/api/config":
             cfg = load_runtime_config(AUTO_CONFIG_PATH)
             if str(cfg.get("gui_password") or "").strip() or os.environ.get("THREADS_MASK_SECRETS") == "1":
@@ -3057,9 +3107,163 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/payment/webhook":
+            cfg_now = _read_auto_config()
+            wh_sec = str(cfg_now.get("payment_webhook_secret") or os.environ.get("PAYMENT_WEBHOOK_SECRET") or "").strip()
+            if wh_sec:
+                incoming_sec = (self.headers.get("Authorization") or self.headers.get("X-Webhook-Secret") or "").replace("Apikey ", "").replace("Bearer ", "").strip()
+                if incoming_sec != wh_sec:
+                    self._send_json({"ok": False, "error": "Invalid webhook secret"}, status=403)
+                    return
+            data = self._read_json_body()
+            try:
+                res = handle_payment_webhook(data, bank_cfg=cfg_now)
+                self._send_json(res)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
         if not self._require_auth():
             return
-        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/license/start-trial":
+            data = self._read_json_body()
+            try:
+                res = start_free_trial(str(data.get("device_id") or ""))
+                self._send_json(res)
+            except PermissionError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=403)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+        if parsed.path == "/api/license/activate":
+            data = self._read_json_body()
+            try:
+                res = activate_license_key(str(data.get("device_id") or ""), str(data.get("key") or ""))
+                self._send_json(res)
+            except PermissionError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=403)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+        if parsed.path == "/api/payment/create-order":
+            data = self._read_json_body()
+            try:
+                res = create_payment_order(
+                    device_id=str(data.get("device_id") or ""),
+                    plan=str(data.get("plan") or ""),
+                    bank_cfg=_read_auto_config(),
+                )
+                self._send_json(res)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+        if parsed.path == "/api/admin/keys/generate":
+            cfg_now = _read_auto_config()
+            admin_sec = str(cfg_now.get("admin_secret") or os.environ.get("ADMIN_SECRET") or "").strip()
+            if admin_sec and (self.headers.get("X-Admin-Secret") or "").strip() != admin_sec:
+                self._send_json({"ok": False, "error": "Sai Admin Secret."}, status=403)
+                return
+            data = self._read_json_body()
+            try:
+                created = generate_keys(
+                    plan=str(data.get("plan") or "rent_30d"),
+                    count=int(data.get("count") or 1),
+                    note=str(data.get("note") or ""),
+                )
+                self._send_json({"ok": True, "keys": created})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+        if parsed.path == "/api/admin/orders/confirm":
+            cfg_now = _read_auto_config()
+            admin_sec = str(cfg_now.get("admin_secret") or os.environ.get("ADMIN_SECRET") or "").strip()
+            if admin_sec and (self.headers.get("X-Admin-Secret") or "").strip() != admin_sec:
+                self._send_json({"ok": False, "error": "Sai Admin Secret."}, status=403)
+                return
+            data = self._read_json_body()
+            try:
+                res = confirm_payment_order(
+                    str(data.get("order_id") or ""),
+                    tx_ref=str(data.get("tx_ref") or "admin-confirm"),
+                    bank_cfg=cfg_now,
+                )
+                self._send_json(res)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+        if parsed.path == "/api/webapp/fetch-thread":
+            data = self._read_json_body()
+            dev_id = str(data.get("device_id") or "default-browser")
+            lic = get_license_status(dev_id)
+            if not lic.get("active"):
+                self._send_json({"ok": False, "error": lic.get("locked_reason") or "Chưa kích hoạt bản quyền."}, status=402)
+                return
+            url = str(data.get("url") or "").strip()
+            if not url:
+                self._send_json({"ok": False, "error": "Thiếu link Threads."}, status=400)
+                return
+            try:
+                post = extract_threads_post(
+                    url=url,
+                    max_comments=30,
+                    scroll_rounds=5,
+                    mask_author=bool(data.get("hide_author", True)),
+                    headless=True,
+                    storage_state="threads_auth.json",
+                    card_theme=str(data.get("card_theme") or "light"),
+                )
+                self._send_json({"ok": True, "post": post})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+        if parsed.path == "/api/webapp/render":
+            data = self._read_json_body()
+            dev_id = str(data.get("device_id") or "default-browser")
+            lic = get_license_status(dev_id)
+            if not lic.get("active"):
+                self._send_json({"ok": False, "error": lic.get("locked_reason") or "Chưa kích hoạt bản quyền."}, status=402)
+                return
+            url = str(data.get("url") or "").strip()
+            if not url:
+                self._send_json({"ok": False, "error": "Thiếu link Threads."}, status=400)
+                return
+            cfg_now = _read_auto_config()
+            sel_ids = data.get("selected_comment_ids")
+            sel_arg = ",".join(str(x) for x in sel_ids) if isinstance(sel_ids, list) and sel_ids else "__NONE__"
+            args = [
+                url,
+                "--tts", str(data.get("tts") or "vieneu"),
+                "--voice", str(data.get("voice") or "clone:nho-ngot-ngao"),
+                "--speed", str(data.get("speed") or 1.15),
+                "--layout", str(data.get("layout") or "overlay"),
+                "--card-theme", str(data.get("card_theme") or "light"),
+                "--bg-audio-preset", str(data.get("bg_audio_preset") or "lofi"),
+                "--bg-volume", str(data.get("bg_volume") if data.get("bg_volume") is not None else 0.28),
+                "--max-comments", "30",
+                "--selected-comment-ids", sel_arg,
+                "--max-duration", "95",
+                "--sort", str(data.get("sort") or "top"),
+                "--outro-text", "none",
+                "--video-goal", "view",
+            ]
+            ai_p = str(data.get("ai_spellcheck_provider") or "gemini")
+            if ai_p != "none":
+                args.extend(["--ai-spellcheck", ai_p])
+                if cfg_now.get("ai_spellcheck_api_key"):
+                    args.extend(["--ai-api-key", str(cfg_now["ai_spellcheck_api_key"])])
+            if data.get("bg_video_preset"):
+                args.extend(["--bg-video-preset", str(data["bg_video_preset"])])
+            if data.get("bg_video"):
+                args.extend(["--bg-video", str(data["bg_video"])])
+            if data.get("hide_author"):
+                args.append("--hide-author")
+            started = JOBS.start(args, mode="single")
+            if not started:
+                self._send_json({"ok": False, "error": "Đang có video khác đang render. Vui lòng đợi."}, status=409)
+                return
+            self._send_json({"ok": True})
+            return
         if parsed.path == "/api/config":
             data = self._read_json_body()
             existing = _read_auto_config()
