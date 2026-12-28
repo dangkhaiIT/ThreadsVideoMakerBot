@@ -1294,7 +1294,8 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               const vList = await api('/api/videos');
               const latest = (vList.videos || [])[0];
               if (latest) {
-                lastRenderedVideoUrl = '/videos/' + encodeURIComponent(latest.filename);
+                const fname = latest.name || latest.filename || '';
+                lastRenderedVideoUrl = latest.url || ('/videos/' + encodeURIComponent(fname));
                 document.getElementById('watchVideoBtn').disabled = false;
                 playLastRenderedVideo();
               }
@@ -1412,25 +1413,36 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         if (currentVideoFilter === 'unpub') list = list.filter(v => !v.published);
         if (currentVideoFilter === 'pub') list = list.filter(v => v.published);
         list.slice(0, 40).forEach(v => {
+          const fname = v.name || v.filename || '';
+          const encName = encodeURIComponent(fname);
+          const vurl = v.url || ('/videos/' + encName);
           const card = document.createElement('div');
           card.className = 'vid-card';
+          const thumbHtml = v.thumb_url
+            ? `<img src="${v.thumb_url}" style="width:68px;height:110px;object-fit:cover;border-radius:8px;flex-shrink:0;border:1px solid var(--border);" />`
+            : '';
           card.innerHTML = `
-            <div style="font-weight:700;font-size:13px;word-break:break-word;">${escapeHtml(v.title || v.filename)}</div>
-            <div style="font-size:11.5px;color:var(--muted);">${v.size_mb || '?'} MB · ${v.published ? '✅ Đã đăng' : '⏳ Chưa đăng'}</div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button class="btn btn-primary" onclick="playLibraryVideo('${encodeURIComponent(v.filename)}')">▶ Xem</button>
-              <button class="btn" onclick="uploadVideoPlatform('youtube','${encodeURIComponent(v.filename)}')">▶️ YT</button>
-              <button class="btn" onclick="uploadVideoPlatform('tiktok','${encodeURIComponent(v.filename)}')">📱 TT</button>
-              <button class="btn" onclick="uploadVideoPlatform('facebook','${encodeURIComponent(v.filename)}')">📘 FB</button>
-              <button class="btn btn-danger" onclick="deleteLibraryVideo('${encodeURIComponent(v.filename)}')">🗑️</button>
+            <div style="display:flex;gap:10px;align-items:flex-start;">
+              ${thumbHtml}
+              <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;">
+                <div style="font-weight:700;font-size:13px;word-break:break-word;">${escapeHtml(v.title || fname)}</div>
+                <div style="font-size:11.5px;color:var(--muted);">${v.size_mb || '?'} MB · ${v.published ? '✅ Đã đăng' : '⏳ Chưa đăng'}</div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button class="btn btn-primary" onclick="playLibraryVideo('${encodeURIComponent(vurl)}')">▶ Xem</button>
+                  <button class="btn" onclick="uploadVideoPlatform('youtube','${encName}')">▶️ YT</button>
+                  <button class="btn" onclick="uploadVideoPlatform('tiktok','${encName}')">📱 TT</button>
+                  <button class="btn" onclick="uploadVideoPlatform('facebook','${encName}')">📘 FB</button>
+                  <button class="btn btn-danger" onclick="deleteLibraryVideo('${encName}')">🗑️</button>
+                </div>
+              </div>
             </div>`;
           box.appendChild(card);
         });
       } catch {}
     }
 
-    function playLibraryVideo(encName) {
-      lastRenderedVideoUrl = '/videos/' + encName;
+    function playLibraryVideo(encUrl) {
+      lastRenderedVideoUrl = decodeURIComponent(encUrl);
       document.getElementById('watchVideoBtn').disabled = false;
       switchTab('creator');
       playLastRenderedVideo();
