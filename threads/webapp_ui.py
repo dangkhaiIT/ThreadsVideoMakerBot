@@ -874,19 +874,15 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- Fullscreen Video Zoom Lightbox -->
-  <div id="videoZoomOverlay" class="modal-backdrop" style="z-index:1100;background:rgba(0,0,0,0.88);" onclick="if(event.target===this) closeZoomLightbox()">
-    <div style="position:relative;display:flex;flex-direction:column;align-items:center;gap:10px;max-width:94vw;max-height:94vh;">
+  <!-- Fullscreen Video View Modal -->
+  <div id="videoZoomOverlay" class="modal-backdrop" style="z-index:1100;background:rgba(0,0,0,0.9);" onclick="if(event.target===this) closeZoomLightbox()">
+    <div style="position:relative;display:flex;flex-direction:column;align-items:center;gap:10px;max-width:95vw;max-height:95vh;">
       <div style="display:flex;gap:8px;align-items:center;">
-        <button class="btn" onclick="adjustLightboxZoom(-0.2)">🔍- Thu nhỏ</button>
-        <span id="lightboxZoomLbl" style="color:#fff;font-size:13px;font-weight:700;">100%</span>
-        <button class="btn" onclick="adjustLightboxZoom(0.2)">🔍+ Phóng to</button>
-        <button class="btn" onclick="resetLightboxZoom()">↺ 100%</button>
-        <button class="btn btn-danger" onclick="closeZoomLightbox()">Đóng ✕</button>
+        <button class="btn" onclick="setLightboxSize('70vh')">Nhỏ hơn</button>
+        <button class="btn" onclick="setLightboxSize('85vh')">Xem Full màn hình</button>
+        <button class="btn btn-danger" onclick="closeZoomLightbox()">Thu nhỏ / Đóng ✕</button>
       </div>
-      <div style="overflow:auto;max-width:92vw;max-height:84vh;border-radius:16px;display:flex;justify-content:center;align-items:center;">
-        <video id="zoomLightboxVideo" controls style="height:80vh;aspect-ratio:9/16;border-radius:14px;background:#000;transform-origin:center center;transition:transform 0.15s;"></video>
-      </div>
+      <video id="zoomLightboxVideo" controls style="height:85vh;max-width:92vw;border-radius:14px;background:#000;object-fit:contain;"></video>
     </div>
   </div>
 
@@ -1479,12 +1475,9 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       document.getElementById('postKitModal').classList.remove('open');
     }
 
-    function setDetailZoom(delta) {
-      _detailZoom = Math.min(2.2, Math.max(0.7, Number((_detailZoom + delta).toFixed(2))));
-      const vid = document.getElementById('detailVideoPlayer');
-      const lbl = document.getElementById('detailZoomLbl');
-      if (vid) vid.style.transform = `scale(${_detailZoom})`;
-      if (lbl) lbl.textContent = Math.round(_detailZoom * 100) + '%';
+    function setDetailVideoWidth(px) {
+      const grid = document.getElementById('detailLayoutGrid');
+      if (grid) grid.style.gridTemplateColumns = `${px}px 1fr`;
     }
 
     function openZoomLightbox(vurl) {
@@ -1492,25 +1485,16 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       const curTime = smallVid ? smallVid.currentTime : 0;
       if (smallVid) smallVid.pause();
       const bigVid = document.getElementById('zoomLightboxVideo');
-      _lightboxZoom = 1;
-      bigVid.style.transform = 'scale(1)';
-      document.getElementById('lightboxZoomLbl').textContent = '100%';
+      bigVid.style.height = '85vh';
       bigVid.src = vurl;
       bigVid.currentTime = curTime;
       document.getElementById('videoZoomOverlay').classList.add('open');
       bigVid.play().catch(() => {});
     }
 
-    function adjustLightboxZoom(delta) {
-      _lightboxZoom = Math.min(2.4, Math.max(0.6, Number((_lightboxZoom + delta).toFixed(2))));
-      document.getElementById('zoomLightboxVideo').style.transform = `scale(${_lightboxZoom})`;
-      document.getElementById('lightboxZoomLbl').textContent = Math.round(_lightboxZoom * 100) + '%';
-    }
-
-    function resetLightboxZoom() {
-      _lightboxZoom = 1;
-      document.getElementById('zoomLightboxVideo').style.transform = 'scale(1)';
-      document.getElementById('lightboxZoomLbl').textContent = '100%';
+    function setLightboxSize(h) {
+      const bigVid = document.getElementById('zoomLightboxVideo');
+      if (bigVid) bigVid.style.height = h;
     }
 
     function closeZoomLightbox() {
@@ -1523,7 +1507,6 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       const fname = decodeURIComponent(encName);
       const v = (window._libraryVideos || []).find(x => (x.name || x.filename) === fname);
       if (!v) return;
-      _detailZoom = 1;
       const pk = v.post_kit || {};
       const vurl = v.url || ('/videos/' + encName);
       document.getElementById('detailModalTitle').textContent = '🎬 ' + (v.title || fname);
@@ -1540,16 +1523,16 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         </div>`;
       };
       box.innerHTML = `
-        <div style="display:grid;grid-template-columns:280px 1fr;gap:16px;align-items:start;">
+        <div id="detailLayoutGrid" style="display:grid;grid-template-columns:270px 1fr;gap:16px;align-items:start;">
           <div style="display:flex;flex-direction:column;gap:8px;">
-            <div style="overflow:auto;border-radius:14px;background:#000;aspect-ratio:9/16;display:flex;align-items:center;justify-content:center;">
-              <video id="detailVideoPlayer" src="${vurl}" controls autoplay ondblclick="openZoomLightbox('${vurl}')" style="width:100%;height:100%;object-fit:cover;transform-origin:center center;transition:transform 0.15s;"></video>
+            <div style="border-radius:14px;background:#000;overflow:hidden;display:flex;align-items:center;justify-content:center;">
+              <video id="detailVideoPlayer" src="${vurl}" controls autoplay ondblclick="openZoomLightbox('${vurl}')" style="width:100%;aspect-ratio:9/16;object-fit:contain;"></video>
             </div>
-            <div style="display:flex;gap:5px;align-items:center;justify-content:space-between;">
-              <button class="btn" style="padding:5px 8px;font-size:11.5px;" onclick="setDetailZoom(-0.2)">🔍-</button>
-              <span id="detailZoomLbl" style="font-size:11.5px;font-weight:700;color:var(--muted);">100%</span>
-              <button class="btn" style="padding:5px 8px;font-size:11.5px;" onclick="setDetailZoom(0.2)">🔍+</button>
-              <button class="btn" style="padding:5px 9px;font-size:11.5px;flex:1;" onclick="openZoomLightbox('${vurl}')">⛶ Phóng to</button>
+            <div style="display:flex;gap:4px;align-items:center;justify-content:space-between;">
+              <button class="btn" style="padding:5px 7px;font-size:11.5px;" onclick="setDetailVideoWidth(190)">Nhỏ</button>
+              <button class="btn" style="padding:5px 7px;font-size:11.5px;" onclick="setDetailVideoWidth(270)">Vừa</button>
+              <button class="btn" style="padding:5px 7px;font-size:11.5px;" onclick="setDetailVideoWidth(350)">Lớn</button>
+              <button class="btn btn-primary" style="padding:5px 8px;font-size:11.5px;flex:1;" onclick="openZoomLightbox('${vurl}')">⛶ Xem Full</button>
             </div>
             <div style="font-size:12px;color:var(--muted);word-break:break-all;">
               <b>File:</b> ${escapeHtml(fname)}<br/>
