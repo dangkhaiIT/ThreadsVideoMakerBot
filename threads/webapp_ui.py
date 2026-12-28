@@ -344,7 +344,18 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
 
     .video-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
     .vid-card { border: 1px solid var(--border); border-radius: 12px; padding: 12px; background: var(--panel-2); display: flex; flex-direction: column; gap: 8px; }
-    .trend-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px; background: var(--panel-2); display: flex; flex-direction: column; gap: 8px; }
+    .trend-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; background: var(--panel-2); display: flex; flex-direction: column; gap: 10px; }
+    .trend-score-pill { padding: 4px 10px; border-radius: 999px; background: rgba(37, 99, 235, 0.14); color: #3b82f6; border: 1px solid rgba(59, 130, 246, 0.35); font-size: 12px; font-weight: 700; white-space: nowrap; }
+    .trend-reason { font-size: 12.5px; color: #10b981; font-weight: 600; line-height: 1.4; }
+    .trend-tags { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12px; }
+    .trend-tag-cat { padding: 3px 9px; border-radius: 6px; background: rgba(59, 130, 246, 0.12); color: #3b82f6; font-weight: 600; }
+    .trend-tag-fit { padding: 3px 9px; border-radius: 6px; background: rgba(245, 158, 11, 0.14); color: #d97706; font-weight: 600; }
+    .trend-cmts { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+    .trend-cmt { background: var(--panel); border: 1px solid var(--border); border-radius: 9px; padding: 8px 11px; font-size: 12.5px; line-height: 1.48; }
+    .trend-cmt-author { color: #3b82f6; font-weight: 700; }
+    .trend-chip { border: 1px solid var(--border); background: var(--panel-2); color: var(--text); border-radius: 999px; padding: 4px 11px; font-size: 12px; font-weight: 600; cursor: pointer; transition: 0.15s; }
+    .trend-chip:hover { border-color: #3b82f6; color: #3b82f6; }
+    .trend-meta-bar { font-size: 13px; color: var(--muted); margin: 4px 0 8px; line-height: 1.5; }
     code.key-code { background: var(--panel-2); padding: 3px 7px; border-radius: 6px; border: 1px solid var(--border); font-family: ui-monospace, monospace; font-weight: 700; }
 
     .toast-box {
@@ -583,8 +594,14 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
                 <input id="trendKeywords" class="input" placeholder="vd: tiền lương, sếp khó tính, phòng trọ..." />
               </div>
             </div>
+            <label style="display:inline-flex;align-items:center;gap:8px;margin-top:10px;font-size:12.5px;cursor:pointer;">
+              <input id="trendIncludeFeed" type="checkbox" />
+              <span>Quét thêm Feed trang chủ (ưu tiên bài VN)</span>
+            </label>
           </div>
-          <div id="trendsListBox" style="display:flex;flex-direction:column;gap:10px;"></div>
+          <div id="trendMetaInfo" class="trend-meta-bar"></div>
+          <div id="trendHotTerms" class="row-inline" style="flex-wrap:wrap;gap:6px;margin-bottom:10px;"></div>
+          <div id="trendsListBox" style="display:flex;flex-direction:column;gap:12px;"></div>
         </div>
       </section>
 
@@ -1461,8 +1478,29 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
             sel.appendChild(opt);
           });
         }
+        const metaEl = document.getElementById('trendMetaInfo');
+        const termsEl = document.getElementById('trendHotTerms');
         const box = document.getElementById('trendsListBox');
-        const items = (res.report && (res.report.items || res.report.trends)) || [];
+        const report = res.report || {};
+        const items = report.items || report.trends || [];
+
+        if (metaEl) {
+          if (report.updated_at) {
+            const dt = new Date(report.updated_at * 1000).toLocaleString('vi-VN');
+            metaEl.innerHTML = `<b style="color:var(--text);">${escapeHtml(report.topic_label || 'Tổng hợp Trend')}</b> · Cập nhật: ${escapeHtml(dt)} · Đã quét <b>${report.total_scanned || 0}</b> bài VN, lọc top <b>${items.length}</b> bài hay nhất:`;
+          } else {
+            metaEl.textContent = 'Chưa có dữ liệu nghiên cứu. Chọn chủ đề rồi bấm "Quét Trend ngay".';
+          }
+        }
+
+        if (termsEl) {
+          const terms = report.hot_terms || [];
+          termsEl.innerHTML = terms.length
+            ? '<span style="font-size:12px;color:var(--muted);align-self:center;">Cụm từ hot:</span>' +
+              terms.map(t => `<button type="button" class="trend-chip" onclick="applyTrendTerm('${escapeHtml(t)}')">${escapeHtml(t)}</button>`).join('')
+            : '';
+        }
+
         box.innerHTML = '';
         if (!items.length) {
           box.innerHTML = '<div class="panel-box" style="color:var(--muted);">Chưa có dữ liệu Trend. Bấm <b>Quét Trend ngay</b> để tìm bài hot mới nhất.</div>';
@@ -1471,15 +1509,47 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         items.forEach((it, i) => {
           const card = document.createElement('div');
           card.className = 'trend-card';
+          const scoreBadge = it.trend_score != null
+            ? `<span class="trend-score-pill">Điểm Trend: ${it.trend_score}</span>`
+            : `<span class="trend-score-pill">❤️ ${it.likes || 0} · 💬 ${it.replies || 0}</span>`;
+          const reasonText = it.reason || `${(it.likes || 0).toLocaleString('vi-VN')} tim · ${(it.replies || 0).toLocaleString('vi-VN')} cmt`;
+          const cTags = it.channel_tags;
+          const tagHtml = (cTags && cTags.category_label) ? `
+            <div class="trend-tags">
+              <span class="trend-tag-cat">${escapeHtml(cTags.category_label)}</span>
+              ${cTags.affiliate_fit ? `<span class="trend-tag-fit">${escapeHtml(cTags.affiliate_fit)}</span>` : ''}
+              ${(cTags.recommended_tags || []).length ? `<span style="font-size:11.5px;color:var(--muted);font-family:ui-monospace,monospace;">${escapeHtml(cTags.recommended_tags.join(' '))}</span>` : ''}
+            </div>` : '';
+          const cmtsHtml = (it.top_comments || []).slice(0, 4).map(c => `
+            <div class="trend-cmt">
+              <span class="trend-cmt-author">@${escapeHtml(c.author || 'ẩn_danh')}</span>
+              <span style="color:var(--muted);font-size:11.5px;">(${(c.likes || 0).toLocaleString('vi-VN')} ❤️):</span>
+              <span>${escapeHtml(c.text || '')}</span>
+            </div>`).join('');
+          const aff = it.affiliate_research;
+          const affHtml = (aff && aff.primary_keyword) ? `
+            <div style="padding:9px 11px;border-radius:9px;background:var(--panel);border:1px solid var(--border);font-size:12px;">
+              <div><b>🛒 Gợi ý gắn Affiliate:</b> ${escapeHtml(aff.summary || aff.primary_keyword)}</div>
+              <div style="margin-top:5px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <span>Từ khoá: <code class="key-code">${escapeHtml(aff.primary_keyword)}</code></span>
+                ${aff.shopee_url ? `<a class="btn" style="padding:3px 9px;font-size:11.5px;text-decoration:none;" href="${escapeHtml(aff.shopee_url)}" target="_blank">🛍️ Tìm Shopee</a>` : ''}
+                ${aff.tiktok_search_url ? `<a class="btn" style="padding:3px 9px;font-size:11.5px;text-decoration:none;" href="${escapeHtml(aff.tiktok_search_url)}" target="_blank">🎵 Tìm TikTok</a>` : ''}
+              </div>
+            </div>` : '';
           card.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-              <b>#${i + 1} @${escapeHtml(it.author || '')}</b>
-              <span class="badge">❤️ ${it.likes || 0} · 💬 ${it.replies || 0}</span>
+              <b style="font-size:15px;">#${i + 1} @${escapeHtml(it.author || 'threads')}</b>
+              ${scoreBadge}
             </div>
-            <div style="font-size:13px;line-height:1.45;">${escapeHtml(it.title || it.text || '')}</div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <div class="trend-reason">✨ ${escapeHtml(reasonText)}</div>
+            ${tagHtml}
+            <div style="font-size:13.5px;line-height:1.55;white-space:pre-line;">${escapeHtml(it.title || it.text || '')}</div>
+            ${cmtsHtml ? `<div class="trend-cmts">${cmtsHtml}</div>` : ''}
+            ${affHtml}
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
               <button class="btn btn-primary" onclick="loadTrendToCreator('${escapeHtml(it.url)}')">📥 Chọn bình luận &amp; Tạo video</button>
               <button class="btn" onclick="quickRenderFromTrend('${escapeHtml(it.url)}')">🎬 Tạo Video nhanh</button>
+              <a class="btn" style="text-decoration:none;" href="${escapeHtml(it.url)}" target="_blank">🔗 Mở trên Threads</a>
             </div>`;
           box.appendChild(card);
         });
@@ -1500,6 +1570,14 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       } catch (e) { if (e.status !== 402) alert(e.message); }
     }
 
+    function applyTrendTerm(term) {
+      const el = document.getElementById('trendKeywords');
+      if (el) {
+        el.value = term;
+        showToast('Đã chọn từ khóa: ' + term, 'info');
+      }
+    }
+
     async function runTrendResearch() {
       try {
         await api('/api/run', 'POST', {
@@ -1508,6 +1586,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           topic: document.getElementById('trendTopicSelect').value || 'all',
           keywords: document.getElementById('trendKeywords').value.trim(),
           limit: parseInt(document.getElementById('trendLimitInput')?.value || '6', 10),
+          feed: !!document.getElementById('trendIncludeFeed')?.checked,
         });
         document.getElementById('bottomStatus').textContent = 'Đang quét bài viết Trend mới trên Threads...';
         pollRenderUntilDone('research');
