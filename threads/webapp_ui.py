@@ -746,6 +746,12 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
             </div>
           </div>
 
+          <div class="panel-box" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+            <span style="font-size:13px;font-weight:600;">Thông tin người mua (để hỗ trợ &amp; bảo hành Key):</span>
+            <input id="buyerNameInput" class="input" style="width:200px;" placeholder="Tên của bạn" />
+            <input id="buyerContactInput" class="input" style="width:240px;" placeholder="Zalo / SĐT / Email" />
+          </div>
+
           <div class="plans-grid">
             <div class="plan-card">
               <div style="font-weight:700;font-size:16px;">🎁 Dùng thử 3 ngày</div>
@@ -934,8 +940,15 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     }
 
     async function createOrder(plan) {
+      const buyer_name = (document.getElementById('buyerNameInput')?.value || '').trim();
+      const buyer_contact = (document.getElementById('buyerContactInput')?.value || '').trim();
       try {
-        const ord = await api('/api/payment/create-order', 'POST', { device_id: getDeviceId(), plan });
+        const ord = await api('/api/payment/create-order', 'POST', {
+          device_id: getDeviceId(),
+          plan,
+          buyer_name,
+          buyer_contact,
+        });
         currentOrderId = ord.order_id;
         document.getElementById('paymentBox').style.display = 'block';
         document.getElementById('qrImage').src = ord.bank.qr_url;

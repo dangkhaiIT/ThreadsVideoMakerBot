@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: threads-video-license-server
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-license.txt
+    startCommand: python license_server.py
+    envVars:
+      - key: ADMIN_SECRET
+        sync: false
+      - key: PAYMENT_BANK_ID
+        value: MB
+      - key: PAYMENT_BANK_ACCOUNT
+        sync: false
+      - key: PAYMENT_BANK_OWNER
+        sync: false
+      - key: PAYMENT_WEBHOOK_SECRET
+        sync: false
+      - key: MYSQL_URL
+        sync: false

@@ -3381,6 +3381,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     device_id=str(data.get("device_id") or ""),
                     plan=str(data.get("plan") or ""),
                     bank_cfg=_read_auto_config(),
+                    buyer_name=str(data.get("buyer_name") or ""),
+                    buyer_contact=str(data.get("buyer_contact") or ""),
                 )
                 self._send_json(res)
             except Exception as exc:

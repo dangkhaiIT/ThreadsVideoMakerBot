@@ -246,7 +246,7 @@ ADMIN_HTML = r"""<!DOCTYPE html>
       </div>
       <div style="overflow-x:auto;">
         <table>
-          <thead><tr><th>Mã CK</th><th>Gói</th><th>Số tiền</th><th>Trạng thái</th><th>Key tự cấp</th><th>Thời gian</th><th>Thao tác</th></tr></thead>
+          <thead><tr><th>Mã CK / Đơn</th><th>Người mua</th><th>Gói &amp; Tiền</th><th>Trạng thái</th><th>Key tự cấp</th><th>Thời gian mua</th><th>Thao tác</th></tr></thead>
           <tbody id="ordersBody"></tbody>
         </table>
       </div>
@@ -315,20 +315,45 @@ ADMIN_HTML = r"""<!DOCTYPE html>
 
       const ob = document.getElementById('ordersBody');
       ob.innerHTML = '';
-      orders.forEach(o => {
+      window._allOrders = orders;
+      orders.forEach((o, idx) => {
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td><code class="key" onclick="copyText('${o.payment_code}')">${o.payment_code}</code></td>
-          <td>${o.plan_name}</td>
-          <td><b>${Number(o.amount_vnd).toLocaleString('vi-VN')}đ</b></td>
+        const buyerLine = (o.buyer_name || o.buyer_contact)
+          ? `<b>${o.buyer_name || 'Khách'}</b><br/><span style="font-size:11.5px;color:var(--muted);">${o.buyer_contact || ''}</span>`
+          : `<span style="font-size:11.5px;color:var(--muted);">${o.device_id}</span>`;
+        const timeLine = o.paid_at_text
+          ? `<div>TT: <b>${o.paid_at_text}</b></div><div style="font-size:11px;color:var(--muted);">Tạo: ${o.created_at_text || '-'}</div>`
+          : `<div>Tạo: ${o.created_at_text || '-'}</div>`;
+        tr.innerHTML = `<td><code class="key" onclick="copyText('${o.payment_code}')">${o.payment_code}</code><div style="font-size:11px;color:var(--muted);">${o.order_id}</div></td>
+          <td>${buyerLine}</td>
+          <td><div>${o.plan_name}</div><b>${Number(o.amount_vnd).toLocaleString('vi-VN')}đ</b></td>
           <td><span class="pill ${o.status === 'paid' ? 'paid' : 'pending'}">${o.status === 'paid' ? 'Đã TT' : 'Chờ TT'}</span></td>
           <td>${o.issued_key ? `<code class="key" onclick="copyText('${o.issued_key}')">${o.issued_key}</code>` : '-'}</td>
-          <td>${o.paid_at_text || o.created_at_text || '-'}</td>
-          <td>${o.status !== 'paid' ? `<button class="btn btn-green" onclick="confirmOrd('${o.order_id}')">✓ Xác nhận đã thu</button>` : 'Hoàn tất'}</td>`;
+          <td>${timeLine}</td>
+          <td><div class="actions-row"><button class="btn" onclick="showOrderDetail(${idx})">Chi tiết</button>${o.status !== 'paid' ? `<button class="btn btn-green" onclick="confirmOrd('${o.order_id}')">✓ Duyệt</button>` : ''}</div></td>`;
         ob.appendChild(tr);
       });
       renderKeysTable();
     }
 
+    function showOrderDetail(idx) {
+      const o = (window._allOrders || [])[idx];
+      if (!o) return;
+      alert(
+        'CHI TIẾT ĐƠN HÀNG ' + o.payment_code + '\n' +
+        '• Mã đơn: ' + o.order_id + '\n' +
+        '• Gói: ' + o.plan_name + ' (' + Number(o.amount_vnd).toLocaleString('vi-VN') + 'đ)\n' +
+        '• Trạng thái: ' + (o.status === 'paid' ? 'Đã thanh toán' : 'Chờ thanh toán') + '\n' +
+        '• Người mua: ' + (o.buyer_name || '(Chưa nhập)') + '\n' +
+        '• Zalo/SĐT/Email: ' + (o.buyer_contact || '(Chưa nhập)') + '\n' +
+        '• ID thiết bị: ' + o.device_id + '\n' +
+        '• Thời gian tạo đơn: ' + (o.created_at_text || '-') + '\n' +
+        '• Thời gian thanh toán: ' + (o.paid_at_text || '-') + '\n' +
+        '• Mã giao dịch (tx_ref): ' + (o.tx_ref || '-') + '\n' +
+        '• Thông tin CK từ ngân hàng: ' + (o.payer_info || '-') + '\n' +
+        '• Key đã cấp: ' + (o.issued_key || '-')
+      );
+    }
     function renderKeysTable() {
       const q = (document.getElementById('searchKey').value || '').trim().toLowerCase();
       const stFilter = document.getElementById('filterStatus').value;
@@ -507,7 +532,15 @@ class LicenseServerHandler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/payment/create-order":
             try:
-                self._send_json(create_payment_order(str(data.get("device_id") or ""), str(data.get("plan") or ""), bank_cfg=cfg))
+                self._send_json(
+                    create_payment_order(
+                        str(data.get("device_id") or ""),
+                        str(data.get("plan") or ""),
+                        bank_cfg=cfg,
+                        buyer_name=str(data.get("buyer_name") or ""),
+                        buyer_contact=str(data.get("buyer_contact") or ""),
+                    )
+                )
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return

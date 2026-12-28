@@ -177,6 +177,9 @@ def init_licensing_db() -> None:
                         status VARCHAR(24) NOT NULL DEFAULT 'pending',
                         issued_key VARCHAR(64) NULL,
                         tx_ref VARCHAR(128) NULL,
+                        buyer_name VARCHAR(128) NULL,
+                        buyer_contact VARCHAR(128) NULL,
+                        payer_info TEXT NULL,
                         created_at BIGINT NOT NULL,
                         paid_at BIGINT NULL
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
@@ -184,6 +187,11 @@ def init_licensing_db() -> None:
                 ]
                 for s in stmts:
                     conn.execute(s)
+                for col_def in ("buyer_name VARCHAR(128) NULL", "buyer_contact VARCHAR(128) NULL", "payer_info TEXT NULL"):
+                    try:
+                        conn.execute(f"ALTER TABLE orders ADD COLUMN {col_def}")
+                    except Exception:
+                        pass
             else:
                 conn._conn.executescript(
                     """
@@ -217,11 +225,19 @@ def init_licensing_db() -> None:
                         status TEXT NOT NULL DEFAULT 'pending',
                         issued_key TEXT,
                         tx_ref TEXT,
+                        buyer_name TEXT DEFAULT '',
+                        buyer_contact TEXT DEFAULT '',
+                        payer_info TEXT DEFAULT '',
                         created_at INTEGER NOT NULL,
                         paid_at INTEGER
                     );
                     """
                 )
+                for col_def in ("buyer_name TEXT DEFAULT ''", "buyer_contact TEXT DEFAULT ''", "payer_info TEXT DEFAULT ''"):
+                    try:
+                        conn.execute(f"ALTER TABLE orders ADD COLUMN {col_def}")
+                    except Exception:
+                        pass
             conn.commit()
         finally:
             conn.close()
@@ -638,7 +654,13 @@ def list_all_keys(limit: int = 50) -> List[Dict[str, Any]]:
             conn.close()
 
 
-def create_payment_order(device_id: str, plan: str, bank_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def create_payment_order(
+    device_id: str,
+    plan: str,
+    bank_cfg: Optional[Dict[str, Any]] = None,
+    buyer_name: str = "",
+    buyer_contact: str = "",
+) -> Dict[str, Any]:
     init_licensing_db()
     clean_dev = (device_id or "").strip() or "default-browser"
     if plan not in ("rent_30d", "lifetime"):
@@ -649,6 +671,8 @@ def create_payment_order(device_id: str, plan: str, bank_cfg: Optional[Dict[str,
     now = _now_ts()
     order_id = f"ord_{secrets.token_hex(6)}"
     payment_code = f"TVM{secrets.token_hex(3).upper()}"
+    b_name = (buyer_name or "").strip()
+    b_contact = (buyer_contact or "").strip()
 
     with _DB_LOCK:
         conn = _get_conn()
@@ -656,10 +680,10 @@ def create_payment_order(device_id: str, plan: str, bank_cfg: Optional[Dict[str,
             _ensure_device(conn, clean_dev)
             conn.execute(
                 """
-                INSERT INTO orders (order_id, payment_code, device_id, plan, amount_vnd, status, issued_key, tx_ref, created_at, paid_at)
-                VALUES (?, ?, ?, ?, ?, 'pending', NULL, NULL, ?, NULL)
+                INSERT INTO orders (order_id, payment_code, device_id, plan, amount_vnd, status, issued_key, tx_ref, buyer_name, buyer_contact, payer_info, created_at, paid_at)
+                VALUES (?, ?, ?, ?, ?, 'pending', NULL, NULL, ?, ?, '', ?, NULL)
                 """,
-                (order_id, payment_code, clean_dev, plan, amount, now),
+                (order_id, payment_code, clean_dev, plan, amount, b_name, b_contact, now),
             )
             conn.commit()
         finally:
@@ -676,6 +700,8 @@ def create_payment_order(device_id: str, plan: str, bank_cfg: Optional[Dict[str,
         created_at=now,
         paid_at=None,
         bank_cfg=bank_cfg,
+        buyer_name=b_name,
+        buyer_contact=b_contact,
     )
 
 
@@ -690,6 +716,10 @@ def _format_order_response(
     created_at: int,
     paid_at: Optional[int],
     bank_cfg: Optional[Dict[str, Any]] = None,
+    tx_ref: Optional[str] = None,
+    buyer_name: Optional[str] = None,
+    buyer_contact: Optional[str] = None,
+    payer_info: Optional[str] = None,
 ) -> Dict[str, Any]:
     cfg = bank_cfg or {}
     bank_id = str(cfg.get("payment_bank_id") or os.environ.get("PAYMENT_BANK_ID") or "MB").strip()
@@ -709,6 +739,10 @@ def _format_order_response(
         "amount_vnd": amount,
         "status": status,
         "issued_key": issued_key,
+        "tx_ref": tx_ref or "",
+        "buyer_name": buyer_name or "",
+        "buyer_contact": buyer_contact or "",
+        "payer_info": payer_info or "",
         "created_at_text": _iso_from_ts(created_at),
         "paid_at_text": _iso_from_ts(paid_at),
         "bank": {
@@ -743,12 +777,21 @@ def get_order_status(order_id: str, bank_cfg: Optional[Dict[str, Any]] = None) -
                 created_at=int(row["created_at"]),
                 paid_at=row["paid_at"],
                 bank_cfg=bank_cfg,
+                tx_ref=row["tx_ref"],
+                buyer_name=row["buyer_name"],
+                buyer_contact=row["buyer_contact"],
+                payer_info=row["payer_info"],
             )
         finally:
             conn.close()
 
 
-def confirm_payment_order(order_id_or_code: str, tx_ref: str = "", bank_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def confirm_payment_order(
+    order_id_or_code: str,
+    tx_ref: str = "",
+    bank_cfg: Optional[Dict[str, Any]] = None,
+    payer_info: str = "",
+) -> Dict[str, Any]:
     """Mark order paid, generate a license key, and auto-activate it for the buyer's device_id."""
     init_licensing_db()
     now = _now_ts()
@@ -773,6 +816,10 @@ def confirm_payment_order(order_id_or_code: str, tx_ref: str = "", bank_cfg: Opt
                     created_at=int(row["created_at"]),
                     paid_at=row["paid_at"],
                     bank_cfg=bank_cfg,
+                    tx_ref=row["tx_ref"],
+                    buyer_name=row["buyer_name"],
+                    buyer_contact=row["buyer_contact"],
+                    payer_info=row["payer_info"],
                 )
 
             plan = row["plan"]
@@ -780,6 +827,7 @@ def confirm_payment_order(order_id_or_code: str, tx_ref: str = "", bank_cfg: Opt
             device_id = row["device_id"]
             key = _generate_key_code(plan)
             expires_at = None if spec["is_lifetime"] else (now + int(spec["duration_days"]) * 86400)
+            note_parts = [p for p in [row["buyer_name"], row["buyer_contact"], f"Order {row['order_id']}"] if p]
 
             conn.execute(
                 """
@@ -794,7 +842,7 @@ def confirm_payment_order(order_id_or_code: str, tx_ref: str = "", bank_cfg: Opt
                     device_id,
                     now,
                     expires_at,
-                    f"Order {row['order_id']}",
+                    " · ".join(note_parts),
                     now,
                 ),
             )
@@ -804,8 +852,8 @@ def confirm_payment_order(order_id_or_code: str, tx_ref: str = "", bank_cfg: Opt
                 (key, now, device_id),
             )
             conn.execute(
-                "UPDATE orders SET status = 'paid', issued_key = ?, tx_ref = ?, paid_at = ? WHERE order_id = ?",
-                (key, (tx_ref or "manual-confirm").strip(), now, row["order_id"]),
+                "UPDATE orders SET status = 'paid', issued_key = ?, tx_ref = ?, payer_info = ?, paid_at = ? WHERE order_id = ?",
+                (key, (tx_ref or "manual-confirm").strip(), (payer_info or "").strip(), now, row["order_id"]),
             )
             conn.commit()
         finally:
@@ -835,6 +883,10 @@ def list_recent_orders(limit: int = 30, bank_cfg: Optional[Dict[str, Any]] = Non
                     created_at=int(r["created_at"]),
                     paid_at=r["paid_at"],
                     bank_cfg=bank_cfg,
+                    tx_ref=r["tx_ref"],
+                    buyer_name=r["buyer_name"],
+                    buyer_contact=r["buyer_contact"],
+                    payer_info=r["payer_info"],
                 )
                 for r in rows
             ]
@@ -855,6 +907,12 @@ def handle_payment_webhook(payload: Dict[str, Any], bank_cfg: Optional[Dict[str,
     ).upper()
     amount = int(float(payload.get("transferAmount") or payload.get("amount") or 0))
     tx_ref = str(payload.get("referenceCode") or payload.get("id") or payload.get("transactionId") or "webhook")
+    gateway = str(payload.get("gateway") or payload.get("bankName") or "")
+    counter_acc = str(payload.get("counterAccountNumber") or payload.get("accountNumber") or "")
+    counter_name = str(payload.get("counterAccountName") or payload.get("senderName") or "")
+    tx_date = str(payload.get("transactionDate") or payload.get("when") or "")
+    payer_bits = [x for x in [counter_name, counter_acc, gateway, tx_date, content] if x]
+    payer_info = " | ".join(payer_bits)
 
     m = re.search(r"TVM[A-Z0-9]{6}", content)
     if not m:
@@ -865,4 +923,4 @@ def handle_payment_webhook(payload: Dict[str, Any], bank_cfg: Optional[Dict[str,
     if amount > 0 and amount < int(order["amount_vnd"]):
         raise ValueError(f"Số tiền chuyển ({amount:,}đ) nhỏ hơn giá trị đơn hàng ({order['amount_vnd']:,}đ).")
 
-    return confirm_payment_order(payment_code, tx_ref=tx_ref, bank_cfg=bank_cfg)
+    return confirm_payment_order(payment_code, tx_ref=tx_ref, bank_cfg=bank_cfg, payer_info=payer_info)
