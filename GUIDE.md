@@ -49,7 +49,5 @@
 ---
 
 ## 4. Thông tin Liên hệ & Hỗ trợ (v1.0.0)
-- **Zalo / Hotline:** `09xx.xxx.xxx`
-- **Telegram:** `@admin_threadsvideo`
-- **Facebook:** `fb.com/threadsvideostudio`
-- **Email:** `support@threadsvideo.vn`
+- **Zalo / Telegram:** `0967072159`
+- **Facebook:** https://www.facebook.com/khaideptraivodoi

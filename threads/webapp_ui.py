@@ -709,20 +709,16 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
             <h4 style="margin:0 0 10px;">📞 Liên hệ Hỗ trợ &amp; Mua Key</h4>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;font-size:13px;">
               <div style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
-                <b>💬 Zalo / SĐT Hỗ trợ:</b><br/>
-                <span id="contactZalo">09xx.xxx.xxx (Hỗ trợ 24/7)</span>
+                <b>💬 Zalo / Hotline Hỗ trợ:</b><br/>
+                <span id="contactZalo">0967072159 (Hỗ trợ 24/7)</span>
               </div>
               <div style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
                 <b>✈️ Telegram Admin:</b><br/>
-                <span id="contactTelegram">@admin_threadsvideo</span>
+                <span id="contactTelegram">0967072159</span>
               </div>
               <div style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
-                <b>📘 Facebook / Fanpage:</b><br/>
-                <span id="contactFacebook">fb.com/threadsvideostudio</span>
-              </div>
-              <div style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
-                <b>📧 Email Hỗ trợ:</b><br/>
-                <span id="contactEmail">support@threadsvideo.vn</span>
+                <b>📘 Facebook:</b><br/>
+                <a id="contactFacebook" href="https://www.facebook.com/khaideptraivodoi" target="_blank" style="color:var(--accent);text-decoration:none;font-weight:600;">facebook.com/khaideptraivodoi</a>
               </div>
             </div>
             <p style="margin:10px 0 0;font-size:12px;color:var(--muted);">Phiên bản ứng dụng: <b>Threads Video Studio v1.0.0</b> · Hỗ trợ macOS &amp; Windows.</p>
