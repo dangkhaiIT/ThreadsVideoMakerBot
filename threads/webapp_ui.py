@@ -863,14 +863,14 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- Video Post Kit Detail Modal -->
+  <!-- Video Detail & Publish Modal (2 columns: Player + Captions/Hashtags/Publish) -->
   <div id="postKitModal" class="modal-backdrop">
-    <div class="modal-box" style="max-width:640px;max-height:88vh;overflow-y:auto;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-        <h3 style="margin:0;">📋 Nội dung đăng &amp; Hashtag</h3>
-        <button class="btn" onclick="document.getElementById('postKitModal').classList.remove('open')">Đóng ✕</button>
+    <div class="modal-box" style="max-width:920px;width:96%;max-height:90vh;overflow-y:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h3 style="margin:0;" id="detailModalTitle">🎬 Chi tiết Video &amp; Đăng đa kênh</h3>
+        <button class="btn" onclick="closeVideoDetailModal()">Đóng ✕</button>
       </div>
-      <div id="postKitModalBody" style="display:flex;flex-direction:column;gap:10px;font-size:13px;"></div>
+      <div id="postKitModalBody"></div>
     </div>
   </div>
 
@@ -1431,17 +1431,16 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           const card = document.createElement('div');
           card.className = 'vid-card';
           const thumbHtml = v.thumb_url
-            ? `<img src="${v.thumb_url}" style="width:68px;height:110px;object-fit:cover;border-radius:8px;flex-shrink:0;border:1px solid var(--border);" />`
+            ? `<img src="${v.thumb_url}" onclick="openPostKitModal('${encName}')" style="cursor:pointer;width:68px;height:110px;object-fit:cover;border-radius:8px;flex-shrink:0;border:1px solid var(--border);" />`
             : '';
           card.innerHTML = `
             <div style="display:flex;gap:10px;align-items:flex-start;">
               ${thumbHtml}
               <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;">
-                <div style="font-weight:700;font-size:13px;word-break:break-word;">${escapeHtml(v.title || fname)}</div>
+                <div style="font-weight:700;font-size:13px;word-break:break-word;cursor:pointer;" onclick="openPostKitModal('${encName}')">${escapeHtml(v.title || fname)}</div>
                 <div style="font-size:11.5px;color:var(--muted);">${v.size_mb || '?'} MB · ${v.any_posted ? '✅ Đã đăng' : '⏳ Chưa đăng'}</div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                  <button class="btn btn-primary" onclick="playLibraryVideo('${encodeURIComponent(vurl)}')">▶ Xem</button>
-                  <button class="btn" onclick="openPostKitModal('${encName}')">📋 Nội dung &amp; Hashtag</button>
+                  <button class="btn btn-primary" onclick="openPostKitModal('${encName}')">▶ Xem &amp; Chi tiết</button>
                   <button class="btn" onclick="uploadVideoPlatform('youtube','${encName}')">▶️ YT</button>
                   <button class="btn" onclick="uploadVideoPlatform('tiktok','${encName}')">📱 TT</button>
                   <button class="btn" onclick="uploadVideoPlatform('facebook','${encName}')">📘 FB</button>
@@ -1454,44 +1453,57 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       } catch {}
     }
 
+    function closeVideoDetailModal() {
+      const vid = document.getElementById('detailVideoPlayer');
+      if (vid) { try { vid.pause(); vid.src = ''; } catch {} }
+      document.getElementById('postKitModal').classList.remove('open');
+    }
+
     function openPostKitModal(encName) {
       const fname = decodeURIComponent(encName);
       const v = (window._libraryVideos || []).find(x => (x.name || x.filename) === fname);
       if (!v) return;
       const pk = v.post_kit || {};
+      const vurl = v.url || ('/videos/' + encName);
+      document.getElementById('detailModalTitle').textContent = '🎬 ' + (v.title || fname);
       const box = document.getElementById('postKitModalBody');
       const copyField = (label, val) => {
         const safe = escapeHtml(val || '');
         const b64 = btoa(unescape(encodeURIComponent(val || '')));
         return `<div style="border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--panel-2);">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
             <b>${label}</b>
             <button class="btn" style="padding:4px 9px;font-size:11.5px;" onclick="navigator.clipboard.writeText(decodeURIComponent(escape(atob('${b64}')))).then(()=>this.textContent='✅ Đã copy')">📋 Copy</button>
           </div>
-          <div style="white-space:pre-wrap;line-height:1.45;color:var(--text);">${safe || '<i style=\"color:var(--muted)\">Chưa có dữ liệu</i>'}</div>
+          <div style="white-space:pre-wrap;line-height:1.45;color:var(--text);font-size:12.5px;">${safe || '<i style=\"color:var(--muted)\">Chưa có dữ liệu</i>'}</div>
         </div>`;
       };
       box.innerHTML = `
-        <div style="font-size:12.5px;color:var(--muted);">File: <b>${escapeHtml(fname)}</b></div>
-        ${copyField('📱 Caption + Hashtag TikTok', pk.tiktok_caption || '')}
-        ${copyField('▶️ Tiêu đề YouTube Shorts', pk.youtube_title || '')}
-        ${copyField('▶️ Mô tả + Hashtag YouTube', pk.youtube_description || '')}
-        ${copyField('📘 Nội dung Facebook Reels', pk.facebook_caption || '')}
-        ${copyField('💬 Bình luận ghim gợi ý', pk.pinned_comment || '')}
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
-          <button class="btn btn-primary" onclick="uploadVideoPlatform('youtube','${encName}')">▶️ Đăng YouTube</button>
-          <button class="btn btn-accent" onclick="uploadVideoPlatform('tiktok','${encName}')">📱 Đăng TikTok</button>
-          <button class="btn btn-green" onclick="uploadVideoPlatform('facebook','${encName}')">📘 Đăng FB Reels</button>
+        <div style="display:grid;grid-template-columns:270px 1fr;gap:16px;align-items:start;">
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <video id="detailVideoPlayer" src="${vurl}" controls autoplay style="width:100%;aspect-ratio:9/16;border-radius:14px;background:#000;object-fit:cover;"></video>
+            <div style="font-size:12px;color:var(--muted);word-break:break-all;">
+              <b>File:</b> ${escapeHtml(fname)}<br/>
+              <b>Dung lượng:</b> ${v.size_mb || '?'} MB · <b>Trạng thái:</b> ${v.any_posted ? '✅ Đã đăng' : '⏳ Chưa đăng'}
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              <button class="btn btn-primary" onclick="uploadVideoPlatform('youtube','${encName}')">▶️ Đăng YouTube Shorts</button>
+              <button class="btn btn-accent" onclick="uploadVideoPlatform('tiktok','${encName}')">📱 Đăng TikTok Studio</button>
+              <button class="btn btn-green" onclick="uploadVideoPlatform('facebook','${encName}')">📘 Đăng Facebook Reels</button>
+              <a class="btn" style="text-align:center;text-decoration:none;" href="${vurl}" download="${escapeHtml(fname)}">⬇️ Tải video về máy</a>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:10px;font-size:13px;min-width:0;">
+            ${pk.recommended_label ? `<div style="padding:8px 12px;border-radius:10px;background:rgba(37,99,235,0.1);border:1px solid rgba(37,99,235,0.25);font-size:12.5px;"><b>🎯 Kênh đề xuất:</b> ${escapeHtml(pk.recommended_label)}<br/><span style="color:var(--muted);">${escapeHtml(pk.recommended_reason || '')}</span></div>` : ''}
+            ${copyField('📱 Caption + Hashtag TikTok', pk.tiktok_caption || '')}
+            ${copyField('▶️ Tiêu đề YouTube Shorts', pk.youtube_title || '')}
+            ${copyField('▶️ Mô tả + Hashtag YouTube', pk.youtube_description || '')}
+            ${copyField('📘 Nội dung + Hashtag Facebook Reels', pk.facebook_caption || '')}
+            ${copyField('💬 Bình luận ghim gợi ý', pk.pinned_comment || '')}
+          </div>
         </div>
       `;
       document.getElementById('postKitModal').classList.add('open');
-    }
-
-    function playLibraryVideo(encUrl) {
-      lastRenderedVideoUrl = decodeURIComponent(encUrl);
-      document.getElementById('watchVideoBtn').disabled = false;
-      switchTab('creator');
-      playLastRenderedVideo();
     }
 
     async function uploadVideoPlatform(platform, encName) {
