@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 import webbrowser
 from http import HTTPStatus
@@ -131,11 +132,10 @@ class JobManager:
             watch_modes = {"single", "story", "auto"}
             start_ts = time.time()
             before_mp4s: set[str] = set()
-            if mode in watch_modes and RESULTS_DIR.is_dir():
-                before_mp4s = {p.name for p in RESULTS_DIR.glob("*.mp4")}
-
             code = -1
             try:
+                if mode in watch_modes and RESULTS_DIR.is_dir():
+                    before_mp4s = {p.name for p in RESULTS_DIR.glob("*.mp4")}
                 cmd = [sys.executable, "-u", str(ROOT_DIR / "threads_maker.py"), *args]
                 proc = subprocess.Popen(
                     cmd,
