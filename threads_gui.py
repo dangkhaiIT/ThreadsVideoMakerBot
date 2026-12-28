@@ -134,32 +134,38 @@ class JobManager:
             if mode in watch_modes and RESULTS_DIR.is_dir():
                 before_mp4s = {p.name for p in RESULTS_DIR.glob("*.mp4")}
 
-            cmd = [sys.executable, "-u", str(ROOT_DIR / "threads_maker.py"), *args]
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(ROOT_DIR),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-            )
-            with self._lock:
-                self.process = proc
-
-            assert proc.stdout is not None
-            for line in proc.stdout:
+            code = -1
+            try:
+                cmd = [sys.executable, "-u", str(ROOT_DIR / "threads_maker.py"), *args]
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(ROOT_DIR),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                )
                 with self._lock:
-                    self.logs.append(line.rstrip("\n"))
-                    if len(self.logs) > 400:
-                        self.logs = self.logs[-400:]
+                    self.process = proc
 
-            code = proc.wait()
-            with self._lock:
-                self.last_exit_code = code
-                self.running = False
-                self.process = None
-                self.logs.append(f"[Hoàn tất với mã thoát: {code}]")
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    with self._lock:
+                        self.logs.append(line.rstrip("\n"))
+                        if len(self.logs) > 400:
+                            self.logs = self.logs[-400:]
+
+                code = proc.wait()
+            except Exception as exc:
+                with self._lock:
+                    self.logs.append(f"[❌ Lỗi khởi chạy tiến trình: {exc}]")
+            finally:
+                with self._lock:
+                    self.last_exit_code = code
+                    self.running = False
+                    self.process = None
+                    self.logs.append(f"[Hoàn tất với mã thoát: {code}]")
 
             if code == 0 and mode in watch_modes and RESULTS_DIR.is_dir():
                 new_mp4s = [
