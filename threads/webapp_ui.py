@@ -865,12 +865,28 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
 
   <!-- Video Detail & Publish Modal (2 columns: Player + Captions/Hashtags/Publish) -->
   <div id="postKitModal" class="modal-backdrop">
-    <div class="modal-box" style="max-width:920px;width:96%;max-height:90vh;overflow-y:auto;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <h3 style="margin:0;" id="detailModalTitle">🎬 Chi tiết Video &amp; Đăng đa kênh</h3>
+    <div class="modal-box" style="max-width:1020px;width:95%;max-height:90vh;overflow-y:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;">
+        <h3 style="margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" id="detailModalTitle">🎬 Chi tiết Video &amp; Đăng đa kênh</h3>
         <button class="btn" onclick="closeVideoDetailModal()">Đóng ✕</button>
       </div>
       <div id="postKitModalBody"></div>
+    </div>
+  </div>
+
+  <!-- Fullscreen Video Zoom Lightbox -->
+  <div id="videoZoomOverlay" class="modal-backdrop" style="z-index:1100;background:rgba(0,0,0,0.88);" onclick="if(event.target===this) closeZoomLightbox()">
+    <div style="position:relative;display:flex;flex-direction:column;align-items:center;gap:10px;max-width:94vw;max-height:94vh;">
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button class="btn" onclick="adjustLightboxZoom(-0.2)">🔍- Thu nhỏ</button>
+        <span id="lightboxZoomLbl" style="color:#fff;font-size:13px;font-weight:700;">100%</span>
+        <button class="btn" onclick="adjustLightboxZoom(0.2)">🔍+ Phóng to</button>
+        <button class="btn" onclick="resetLightboxZoom()">↺ 100%</button>
+        <button class="btn btn-danger" onclick="closeZoomLightbox()">Đóng ✕</button>
+      </div>
+      <div style="overflow:auto;max-width:92vw;max-height:84vh;border-radius:16px;display:flex;justify-content:center;align-items:center;">
+        <video id="zoomLightboxVideo" controls style="height:80vh;aspect-ratio:9/16;border-radius:14px;background:#000;transform-origin:center center;transition:transform 0.15s;"></video>
+      </div>
     </div>
   </div>
 
@@ -1453,16 +1469,61 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       } catch {}
     }
 
+    let _detailZoom = 1;
+    let _lightboxZoom = 1;
+
     function closeVideoDetailModal() {
       const vid = document.getElementById('detailVideoPlayer');
       if (vid) { try { vid.pause(); vid.src = ''; } catch {} }
+      closeZoomLightbox();
       document.getElementById('postKitModal').classList.remove('open');
+    }
+
+    function setDetailZoom(delta) {
+      _detailZoom = Math.min(2.2, Math.max(0.7, Number((_detailZoom + delta).toFixed(2))));
+      const vid = document.getElementById('detailVideoPlayer');
+      const lbl = document.getElementById('detailZoomLbl');
+      if (vid) vid.style.transform = `scale(${_detailZoom})`;
+      if (lbl) lbl.textContent = Math.round(_detailZoom * 100) + '%';
+    }
+
+    function openZoomLightbox(vurl) {
+      const smallVid = document.getElementById('detailVideoPlayer');
+      const curTime = smallVid ? smallVid.currentTime : 0;
+      if (smallVid) smallVid.pause();
+      const bigVid = document.getElementById('zoomLightboxVideo');
+      _lightboxZoom = 1;
+      bigVid.style.transform = 'scale(1)';
+      document.getElementById('lightboxZoomLbl').textContent = '100%';
+      bigVid.src = vurl;
+      bigVid.currentTime = curTime;
+      document.getElementById('videoZoomOverlay').classList.add('open');
+      bigVid.play().catch(() => {});
+    }
+
+    function adjustLightboxZoom(delta) {
+      _lightboxZoom = Math.min(2.4, Math.max(0.6, Number((_lightboxZoom + delta).toFixed(2))));
+      document.getElementById('zoomLightboxVideo').style.transform = `scale(${_lightboxZoom})`;
+      document.getElementById('lightboxZoomLbl').textContent = Math.round(_lightboxZoom * 100) + '%';
+    }
+
+    function resetLightboxZoom() {
+      _lightboxZoom = 1;
+      document.getElementById('zoomLightboxVideo').style.transform = 'scale(1)';
+      document.getElementById('lightboxZoomLbl').textContent = '100%';
+    }
+
+    function closeZoomLightbox() {
+      const bigVid = document.getElementById('zoomLightboxVideo');
+      if (bigVid) { try { bigVid.pause(); bigVid.src = ''; } catch {} }
+      document.getElementById('videoZoomOverlay').classList.remove('open');
     }
 
     function openPostKitModal(encName) {
       const fname = decodeURIComponent(encName);
       const v = (window._libraryVideos || []).find(x => (x.name || x.filename) === fname);
       if (!v) return;
+      _detailZoom = 1;
       const pk = v.post_kit || {};
       const vurl = v.url || ('/videos/' + encName);
       document.getElementById('detailModalTitle').textContent = '🎬 ' + (v.title || fname);
@@ -1475,13 +1536,21 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
             <b>${label}</b>
             <button class="btn" style="padding:4px 9px;font-size:11.5px;" onclick="navigator.clipboard.writeText(decodeURIComponent(escape(atob('${b64}')))).then(()=>this.textContent='✅ Đã copy')">📋 Copy</button>
           </div>
-          <div style="white-space:pre-wrap;line-height:1.45;color:var(--text);font-size:12.5px;">${safe || '<i style=\"color:var(--muted)\">Chưa có dữ liệu</i>'}</div>
+          <div style="white-space:pre-wrap;word-break:break-word;line-height:1.45;color:var(--text);font-size:12.5px;">${safe || '<i style=\"color:var(--muted)\">Chưa có dữ liệu</i>'}</div>
         </div>`;
       };
       box.innerHTML = `
-        <div style="display:grid;grid-template-columns:270px 1fr;gap:16px;align-items:start;">
+        <div style="display:grid;grid-template-columns:280px 1fr;gap:16px;align-items:start;">
           <div style="display:flex;flex-direction:column;gap:8px;">
-            <video id="detailVideoPlayer" src="${vurl}" controls autoplay style="width:100%;aspect-ratio:9/16;border-radius:14px;background:#000;object-fit:cover;"></video>
+            <div style="overflow:auto;border-radius:14px;background:#000;aspect-ratio:9/16;display:flex;align-items:center;justify-content:center;">
+              <video id="detailVideoPlayer" src="${vurl}" controls autoplay ondblclick="openZoomLightbox('${vurl}')" style="width:100%;height:100%;object-fit:cover;transform-origin:center center;transition:transform 0.15s;"></video>
+            </div>
+            <div style="display:flex;gap:5px;align-items:center;justify-content:space-between;">
+              <button class="btn" style="padding:5px 8px;font-size:11.5px;" onclick="setDetailZoom(-0.2)">🔍-</button>
+              <span id="detailZoomLbl" style="font-size:11.5px;font-weight:700;color:var(--muted);">100%</span>
+              <button class="btn" style="padding:5px 8px;font-size:11.5px;" onclick="setDetailZoom(0.2)">🔍+</button>
+              <button class="btn" style="padding:5px 9px;font-size:11.5px;flex:1;" onclick="openZoomLightbox('${vurl}')">⛶ Phóng to</button>
+            </div>
             <div style="font-size:12px;color:var(--muted);word-break:break-all;">
               <b>File:</b> ${escapeHtml(fname)}<br/>
               <b>Dung lượng:</b> ${v.size_mb || '?'} MB · <b>Trạng thái:</b> ${v.any_posted ? '✅ Đã đăng' : '⏳ Chưa đăng'}
@@ -1494,7 +1563,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
             </div>
           </div>
           <div style="display:flex;flex-direction:column;gap:10px;font-size:13px;min-width:0;">
-            ${pk.recommended_label ? `<div style="padding:8px 12px;border-radius:10px;background:rgba(37,99,235,0.1);border:1px solid rgba(37,99,235,0.25);font-size:12.5px;"><b>🎯 Kênh đề xuất:</b> ${escapeHtml(pk.recommended_label)}<br/><span style="color:var(--muted);">${escapeHtml(pk.recommended_reason || '')}</span></div>` : ''}
+            ${pk.recommended_label ? `<div style="padding:8px 12px;border-radius:10px;background:rgba(37,99,235,0.1);border:1px solid rgba(37,99,235,0.25);font-size:12.5px;word-break:break-word;"><b>🎯 Kênh đề xuất:</b> ${escapeHtml(pk.recommended_label)}<br/><span style="color:var(--muted);">${escapeHtml(pk.recommended_reason || '')}</span></div>` : ''}
             ${copyField('📱 Caption + Hashtag TikTok', pk.tiktok_caption || '')}
             ${copyField('▶️ Tiêu đề YouTube Shorts', pk.youtube_title || '')}
             ${copyField('▶️ Mô tả + Hashtag YouTube', pk.youtube_description || '')}
