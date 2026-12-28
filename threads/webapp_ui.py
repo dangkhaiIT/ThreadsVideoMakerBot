@@ -551,15 +551,11 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
             </div>
             <div class="grid-2">
               <div class="field-group">
-                <label>Chủ đề</label>
-                <select id="trendTopicSelect">
-                  <option value="all">Tất cả chủ đề</option>
-                  <option value="tam_su">Tâm sự &amp; Chữa lành</option>
-                  <option value="cong_so">Công sở &amp; Đi làm</option>
-                  <option value="hoc_duong">Học đường &amp; Gen Z</option>
-                  <option value="tinh_cam">Tình cảm &amp; Gia đình</option>
-                  <option value="meo_vat">Mẹo vặt &amp; Đời sống</option>
-                </select>
+                <label>Chủ đề nghiên cứu</label>
+                <div class="row-inline">
+                  <select id="trendTopicSelect"></select>
+                  <input id="trendLimitInput" type="number" class="input" min="1" max="20" value="6" style="width:76px;" title="Số bài Agent lọc ra" />
+                </div>
               </div>
               <div class="field-group">
                 <label>Từ khóa bổ sung (tuỳ chọn, cách nhau dấu phẩy)</label>
@@ -1366,6 +1362,18 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     async function loadTrendsList() {
       try {
         const res = await api('/api/trends');
+        const sel = document.getElementById('trendTopicSelect');
+        if (sel && Array.isArray(res.topics) && res.topics.length) {
+          const prev = sel.value || 'all';
+          sel.innerHTML = '';
+          res.topics.forEach(t => {
+            const opt = document.createElement('option');
+            opt.value = t.id;
+            opt.textContent = t.label;
+            if (t.id === prev) opt.selected = true;
+            sel.appendChild(opt);
+          });
+        }
         const box = document.getElementById('trendsListBox');
         const items = (res.report && (res.report.items || res.report.trends)) || [];
         box.innerHTML = '';
@@ -1410,9 +1418,9 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         await api('/api/run', 'POST', {
           mode: 'research',
           device_id: getDeviceId(),
-          topic: document.getElementById('trendTopicSelect').value,
+          topic: document.getElementById('trendTopicSelect').value || 'all',
           keywords: document.getElementById('trendKeywords').value.trim(),
-          limit: 8,
+          limit: parseInt(document.getElementById('trendLimitInput')?.value || '6', 10),
         });
         document.getElementById('bottomStatus').textContent = 'Đang quét bài viết Trend mới trên Threads...';
         pollRenderUntilDone();
