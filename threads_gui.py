@@ -3073,7 +3073,7 @@ def _call_license_backend(method: str, path: str, body: Optional[Dict[str, Any]]
         method=method.upper(),
     )
     try:
-        with urllib.request.urlopen(req, timeout=12) as resp:
+        with urllib.request.urlopen(req, timeout=25) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as he:
         try:
