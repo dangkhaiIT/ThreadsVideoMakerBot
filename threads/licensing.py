@@ -925,6 +925,25 @@ def list_recent_orders(limit: int = 30, bank_cfg: Optional[Dict[str, Any]] = Non
             conn.close()
 
 
+def delete_payment_order(order_id: str = "", pending_only: bool = False) -> Dict[str, Any]:
+    init_licensing_db()
+    with _DB_LOCK:
+        conn = _get_conn()
+        try:
+            if pending_only:
+                cur = conn.execute("DELETE FROM orders WHERE status != 'paid'")
+                conn.commit()
+                return {"ok": True, "deleted": int(getattr(cur, "rowcount", 0) or 0)}
+            oid = (order_id or "").strip()
+            if not oid:
+                raise ValueError("Thiếu order_id để xoá.")
+            cur = conn.execute("DELETE FROM orders WHERE order_id = ?", (oid,))
+            conn.commit()
+            return {"ok": True, "deleted": int(getattr(cur, "rowcount", 0) or 0)}
+        finally:
+            conn.close()
+
+
 def handle_payment_webhook(payload: Dict[str, Any], bank_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Compatible with SePay / Casso / PayOS-style bank transfer webhooks."""
     import re
