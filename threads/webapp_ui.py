@@ -818,7 +818,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
                   <li>Trình duyệt sẽ mở trang TikTok -&gt; bạn quét QR hoặc đăng nhập nick TikTok của mình.</li>
                   <li>Đăng nhập xong hệ thống tự lưu phiên để bạn bấm 1 nút đẩy video lên <b>Bản nháp (Drafts)</b> từ <b>Kho Video</b>.</li>
                   <li><b>Nơi xem Bản nháp:</b> mở <a href="https://www.tiktok.com/tiktokstudio/content" target="_blank" style="color:var(--accent);font-weight:600;">tiktok.com/tiktokstudio/content</a> trên trình duyệt máy tính → chọn tab <b>Bản nháp (Drafts)</b> (bản nháp trên web không đồng bộ sang app điện thoại).</li>
-                  <li><b>💡 Khuyên dùng:</b> Nên <b>đăng tay từ Bản nháp</b> và <b>chỉ đăng 2–3 video/ngày</b> (giãn cách vài tiếng, không đăng dồn 2–3 video cùng 1 lúc) để tránh bị TikTok đánh dấu spam / bóp tương tác.</li>
+                  <li><b>💡 Khuyên dùng:</b> Nên <b>đăng tay từ Bản nháp</b> (hoặc gửi video qua <b>Telegram để đăng tay trên điện thoại</b>) và <b>chỉ đăng 2–3 video/ngày</b> (giãn cách vài tiếng, không đăng dồn 2–3 video cùng 1 lúc) để tránh bị TikTok đánh dấu spam / bóp tương tác.</li>
                 </ol>
               </div>
               <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
