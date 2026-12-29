@@ -816,7 +816,8 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
                 <ol style="margin:6px 0 0;padding-left:18px;">
                   <li>Vào tab <b>⚙️ Cài đặt</b> -&gt; bấm <b>📱 Đăng nhập TikTok Studio</b>.</li>
                   <li>Trình duyệt sẽ mở trang TikTok -&gt; bạn quét QR hoặc đăng nhập nick TikTok của mình.</li>
-                  <li>Đăng nhập xong hệ thống tự lưu phiên để bạn bấm 1 nút đẩy video lên mục Nháp / Đăng ngay từ <b>Kho Video</b>.</li>
+                  <li>Đăng nhập xong hệ thống tự lưu phiên để bạn bấm 1 nút đẩy video lên <b>Bản nháp (Drafts)</b> từ <b>Kho Video</b>.</li>
+                  <li><b>Nơi xem Bản nháp:</b> mở <a href="https://www.tiktok.com/tiktokstudio/content" target="_blank" style="color:var(--accent);font-weight:600;">tiktok.com/tiktokstudio/content</a> trên trình duyệt máy tính → chọn tab <b>Bản nháp (Drafts)</b> (bản nháp trên web không đồng bộ sang app điện thoại).</li>
                 </ol>
               </div>
               <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
@@ -1997,7 +1998,52 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       const endpoint = platform === 'youtube' ? '/api/videos/youtube-upload' : (platform === 'tiktok' ? '/api/videos/tiktok-upload' : '/api/videos/facebook-upload');
       document.getElementById('bottomStatus').textContent = `Đang đẩy ${name} lên ${platform.toUpperCase()}...`;
       try {
-        await api(endpoint, 'POST', { name });
+        const res = await api(endpoint, 'POST', { name });
+        if (res && res.async && platform === 'tiktok') {
+          showToast(`⏳ Đang đẩy ${name} lên TikTok Studio chạy ngầm...`, 'info');
+          const progWrap = document.getElementById('bottomProgWrap');
+          const progFill = document.getElementById('bottomProgFill');
+          const progTxt = document.getElementById('bottomProgTxt');
+          if (progWrap) progWrap.classList.add('show');
+          const t0 = Date.now();
+          let fakePct = 15;
+          const setPct = (p, msg) => {
+            if (progFill) progFill.style.width = p + '%';
+            if (progTxt) progTxt.textContent = `${p}% · ${Math.round((Date.now() - t0) / 1000)}s`;
+            if (btnEl) btnEl.textContent = `⏳ Đang đẩy... ${p}%`;
+            if (msg) document.getElementById('bottomStatus').textContent = msg;
+          };
+          setPct(15, `⏳ Đang mở TikTok Studio và tải ${name}...`);
+          await new Promise((resolve, reject) => {
+            const timer = setInterval(async () => {
+              if (Date.now() - t0 > 240000) {
+                clearInterval(timer);
+                reject(new Error('Quá thời gian chờ TikTok Studio (4 phút). Vui lòng kiểm tra mục Bản nháp trên web.'));
+                return;
+              }
+              try {
+                const st = await api('/api/videos/tiktok-upload-status?name=' + encodeURIComponent(name));
+                const srvPct = Number(st.percent || 0);
+                fakePct = Math.min(92, Math.max(fakePct + 4, srvPct));
+                if (st.status === 'running') {
+                  setPct(fakePct, st.message || `⏳ Đang đẩy ${name} lên TikTok Studio... (${fakePct}%)`);
+                } else if (st.status === 'done') {
+                  clearInterval(timer);
+                  setPct(100, `✅ Đã đẩy ${name} lên TikTok Studio (Bản nháp)!`);
+                  resolve(st);
+                } else if (st.status === 'error') {
+                  clearInterval(timer);
+                  reject(new Error(st.error || 'Upload TikTok Studio thất bại.'));
+                }
+              } catch {}
+            }, 2500);
+          });
+          showToast(`✅ Đã đẩy ${name} lên TikTok Studio (Bản nháp) thành công!`, 'ok');
+          if (btnEl) { btnEl.disabled = false; btnEl.textContent = '✅ Đã đẩy vào Nháp TikTok'; }
+          setTimeout(() => { if (progWrap) progWrap.classList.remove('show'); }, 3000);
+          loadVideosList();
+          return;
+        }
         showToast(`✅ Đã đẩy ${name} lên ${platform.toUpperCase()} thành công!`, 'ok');
         document.getElementById('bottomStatus').textContent = `✅ Đã đẩy ${name} lên ${platform.toUpperCase()}!`;
         if (btnEl) btnEl.textContent = `✅ Đã đăng ${platform.toUpperCase()}`;

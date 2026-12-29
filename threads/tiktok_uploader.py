@@ -294,10 +294,14 @@ def upload_tiktok_video(
             publish_note = ""
             sched_str = ""
             if mode_norm == "draft":
-                draft_btn = page.locator("button").filter(has_text=re.compile(r"Bản nháp|Lưu bản nháp|Save draft", re.I)).first
+                draft_btn = page.locator("button").filter(has_text=re.compile(r"Bản nháp|Lưu bản nháp|Save draft|^Draft$", re.I)).first
                 if draft_btn.count() > 0:
+                    try:
+                        draft_btn.scroll_into_view_if_needed(timeout=3000)
+                    except Exception:
+                        pass
                     draft_btn.click(force=True)
-                    page.wait_for_timeout(3000)
+                    page.wait_for_timeout(5000)
                     publish_note = "Đã lưu vào Bản nháp TikTok Studio."
                 else:
                     raise RuntimeError("Không tìm thấy nút Lưu bản nháp trên TikTok Studio.")

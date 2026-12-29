@@ -3119,6 +3119,10 @@ def _call_license_backend(method: str, path: str, body: Optional[Dict[str, Any]]
         }
 
 
+_TIKTOK_UPLOAD_JOBS: Dict[str, Dict[str, Any]] = {}
+_TIKTOK_UPLOAD_LOCK = threading.Lock()
+
+
 class ThreadsGUIHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         return
@@ -3236,6 +3240,13 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 self._send_json(res, status=code or 200)
                 return
             self._send_json({"ok": True, "plans": LICENSE_PLANS})
+            return
+        if parsed.path == "/api/videos/tiktok-upload-status":
+            qs = urllib.parse.parse_qs(parsed.query or "")
+            vname = Path(str((qs.get("name") or [""])[0])).name
+            with _TIKTOK_UPLOAD_LOCK:
+                job = dict(_TIKTOK_UPLOAD_JOBS.get(vname) or {"status": "idle"})
+            self._send_json({"ok": True, "name": vname, **job})
             return
         if parsed.path == "/api/payment/order-status":
             qs = urllib.parse.parse_qs(parsed.query or "")
@@ -4026,27 +4037,57 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
                 self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
                 return
-            try:
-                from threads.tiktok_uploader import upload_tiktok_video
-
-                cfg_now = _read_auto_config()
-                is_ad = any(bool(t.get("is_ad_video")) for t in list_tracked_videos(results_dir=RESULTS_DIR) if t.get("name") == target_mp4.name)
-                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad) or {
-                    "tiktok_caption": f"{target_mp4.stem}",
-                    "hashtags": ["threads", "xuhuong"],
+            with _TIKTOK_UPLOAD_LOCK:
+                cur = _TIKTOK_UPLOAD_JOBS.get(video_name)
+                if cur and cur.get("status") == "running":
+                    self._send_json({"ok": True, "async": True, "status": "running", "percent": cur.get("percent", 10), "name": video_name})
+                    return
+                _TIKTOK_UPLOAD_JOBS[video_name] = {
+                    "status": "running",
+                    "percent": 15,
+                    "message": "Đang mở TikTok Studio và tải video lên...",
+                    "started_at": time.time(),
                 }
-                rec = upload_tiktok_video(
-                    video_path=target_mp4,
-                    caption=kit["tiktok_caption"],
-                    tags=kit.get("hashtags"),
-                    privacy_mode=str(cfg_now.get("tiktok_privacy_mode", "draft") or "draft"),
-                    schedule_hhmm=str(cfg_now.get("tiktok_schedule_time", "20:00") or "20:00"),
-                    headless=True,
-                    cfg=cfg_now,
-                )
-                self._send_json({"ok": True, "upload": rec})
-            except Exception as exc:
-                self._send_json({"ok": False, "error": str(exc)}, status=400)
+
+            def _bg_tiktok_upload() -> None:
+                try:
+                    from threads.tiktok_uploader import upload_tiktok_video
+
+                    cfg_now = _read_auto_config()
+                    is_ad = any(bool(t.get("is_ad_video")) for t in list_tracked_videos(results_dir=RESULTS_DIR) if t.get("name") == target_mp4.name)
+                    kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad) or {
+                        "tiktok_caption": f"{target_mp4.stem}",
+                        "hashtags": ["threads", "xuhuong"],
+                    }
+                    with _TIKTOK_UPLOAD_LOCK:
+                        _TIKTOK_UPLOAD_JOBS[video_name]["percent"] = 35
+                        _TIKTOK_UPLOAD_JOBS[video_name]["message"] = "Đang nạp file MP4 vào TikTok Studio..."
+                    rec = upload_tiktok_video(
+                        video_path=target_mp4,
+                        caption=kit["tiktok_caption"],
+                        tags=kit.get("hashtags"),
+                        privacy_mode=str(cfg_now.get("tiktok_privacy_mode", "draft") or "draft"),
+                        schedule_hhmm=str(cfg_now.get("tiktok_schedule_time", "20:00") or "20:00"),
+                        headless=True,
+                        cfg=cfg_now,
+                    )
+                    with _TIKTOK_UPLOAD_LOCK:
+                        _TIKTOK_UPLOAD_JOBS[video_name] = {
+                            "status": "done",
+                            "percent": 100,
+                            "message": f"Đã đẩy {video_name} lên TikTok Studio (Bản nháp)!",
+                            "upload": rec,
+                        }
+                except Exception as exc:
+                    with _TIKTOK_UPLOAD_LOCK:
+                        _TIKTOK_UPLOAD_JOBS[video_name] = {
+                            "status": "error",
+                            "percent": 0,
+                            "error": str(exc),
+                        }
+
+            threading.Thread(target=_bg_tiktok_upload, daemon=True).start()
+            self._send_json({"ok": True, "async": True, "status": "running", "name": video_name})
             return
 
         if parsed.path == "/api/facebook/test":
