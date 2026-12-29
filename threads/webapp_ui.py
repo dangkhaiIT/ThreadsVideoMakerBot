@@ -1096,10 +1096,9 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       } catch (e) { alert(e.message); }
     }
 
-    let isCreatingOrder = false;
+    let orderRequestSeq = 0;
 
     async function createOrder(plan) {
-      if (isCreatingOrder) return;
       const nameEl = document.getElementById('buyerNameInput');
       const contactEl = document.getElementById('buyerContactInput');
       const buyer_name = (nameEl?.value || '').trim();
@@ -1114,7 +1113,20 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         showToast('Vui lòng nhập Zalo / SĐT / Email liên hệ!', 'error');
         return alert('Vui lòng nhập Zalo / SĐT / Email liên hệ vào ô "Thông tin người mua *" trước khi thanh toán!');
       }
-      isCreatingOrder = true;
+      const seq = ++orderRequestSeq;
+      const boxEl = document.getElementById('paymentBox');
+      const stEl = document.getElementById('ordStatus');
+      if (boxEl) {
+        boxEl.style.display = 'block';
+        document.getElementById('ordPlanName').textContent = plan === 'lifetime' ? 'Key Vĩnh viễn' : 'Thuê App 30 ngày';
+        document.getElementById('ordAmount').textContent = plan === 'lifetime' ? '499.000đ' : '49.000đ';
+        document.getElementById('ordCode').textContent = 'Đang tạo...';
+        if (stEl) {
+          stEl.textContent = '⏳ Đang tạo mã VietQR trên máy chủ...';
+          stEl.className = 'badge';
+        }
+        boxEl.scrollIntoView({ behavior: 'smooth' });
+      }
       showToast('⏳ Đang tạo mã VietQR thanh toán...', 'info');
       try {
         const ord = await api('/api/payment/create-order', 'POST', {
@@ -1123,6 +1135,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           buyer_name,
           buyer_contact,
         });
+        if (seq !== orderRequestSeq) return;
         currentOrderId = ord.order_id;
         document.getElementById('paymentBox').style.display = 'block';
         document.getElementById('qrImage').src = ord.bank.qr_url;
@@ -1138,9 +1151,10 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         if (paymentPollTimer) clearInterval(paymentPollTimer);
         paymentPollTimer = setInterval(() => checkCurrentOrderStatus(true), 5000);
       } catch (e) {
-        alert(e.message);
-      } finally {
-        isCreatingOrder = false;
+        if (seq === orderRequestSeq) {
+          if (stEl) stEl.textContent = '❌ Lỗi tạo đơn: ' + e.message;
+          alert(e.message);
+        }
       }
     }
 

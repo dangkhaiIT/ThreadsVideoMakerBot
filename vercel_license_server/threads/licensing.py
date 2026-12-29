@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 
 LICENSING_DB_PATH = Path("video_creation") / "data" / "licensing.db"
 _DB_LOCK = threading.Lock()
+_DB_INITIALIZED = False
 
 PLANS: Dict[str, Dict[str, Any]] = {
     "trial_3d": {
@@ -145,7 +146,12 @@ def _get_conn() -> _CompatConn:
 
 
 def init_licensing_db() -> None:
+    global _DB_INITIALIZED
+    if _DB_INITIALIZED:
+        return
     with _DB_LOCK:
+        if _DB_INITIALIZED:
+            return
         conn = _get_conn()
         try:
             if conn.is_mysql:
@@ -245,6 +251,7 @@ def init_licensing_db() -> None:
                     except Exception:
                         pass
             conn.commit()
+            _DB_INITIALIZED = True
         finally:
             conn.close()
 
@@ -683,7 +690,16 @@ def create_payment_order(
     with _DB_LOCK:
         conn = _get_conn()
         try:
-            _ensure_device(conn, clean_dev)
+            if conn.is_mysql:
+                conn.execute(
+                    "INSERT IGNORE INTO devices (device_id, trial_used, active_key, first_seen_at, last_seen_at) VALUES (?, 0, NULL, ?, ?)",
+                    (clean_dev, now, now),
+                )
+            else:
+                conn.execute(
+                    "INSERT OR IGNORE INTO devices (device_id, trial_used, active_key, first_seen_at, last_seen_at) VALUES (?, 0, NULL, ?, ?)",
+                    (clean_dev, now, now),
+                )
             conn.execute(
                 """
                 INSERT INTO orders (order_id, payment_code, device_id, plan, amount_vnd, status, issued_key, tx_ref, buyer_name, buyer_contact, payer_info, created_at, paid_at)
