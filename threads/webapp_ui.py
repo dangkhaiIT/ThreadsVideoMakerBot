@@ -903,18 +903,15 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
                 <div><b>Ngân hàng:</b> <span id="ordBankName"></span> — <b>STK:</b> <code class="key-code" id="ordBankAcc"></code></div>
                 <div><b>Chủ tài khoản:</b> <span id="ordBankOwner"></span></div>
                 <div><b>Nội dung chuyển khoản (Bắt buộc):</b> <code class="key-code" id="ordCode"></code></div>
-                <div><b>Trạng thái:</b> <span id="ordStatus" class="badge">Chờ xác nhận chuyển khoản</span></div>
+                <div><b>Trạng thái:</b> <span id="ordStatus" class="badge">Chờ gửi bill qua Zalo / Facebook</span></div>
                 <div style="margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--panel-2);border:1px solid var(--border);font-size:12.5px;line-height:1.55;">
                   <div><b>📩 Bước tiếp theo để nhận Key nhanh (1–5 phút):</b></div>
-                  <div style="color:var(--muted);">Sau khi chuyển khoản xong, bạn chụp ảnh bill + bấm <b>Copy thông tin đơn</b> rồi gửi qua <b>Zalo / SĐT</b> hoặc <b>Facebook</b> bên dưới để Shop gửi mã Key kích hoạt ngay (hoặc bấm <b>Kiểm tra đã nhận tiền</b> sau khi Shop duyệt trên hệ thống).</div>
+                  <div style="color:var(--muted);">Sau khi chuyển khoản xong, bạn chụp ảnh bill + bấm <b>Copy thông tin đơn</b> rồi gửi qua <b>Zalo / SĐT</b> hoặc <b>Facebook</b> bên dưới để Shop gửi mã Key kích hoạt ngay.</div>
                   <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
                     <a class="btn btn-primary" style="text-decoration:none;" href="https://zalo.me/0967072159" target="_blank">💬 Zalo / SĐT: 0967072159</a>
                     <a class="btn" style="text-decoration:none;border-color:#2563eb;color:#2563eb;" href="https://www.facebook.com/khaideptraivodoi" target="_blank">📘 Nhắn Facebook</a>
                     <button class="btn" type="button" onclick="copyCurrentOrderInfo()">📋 Copy thông tin đơn</button>
                   </div>
-                </div>
-                <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
-                  <button class="btn" onclick="checkCurrentOrderStatus(false)">🔄 Kiểm tra đã nhận tiền</button>
                 </div>
               </div>
             </div>
@@ -1138,11 +1135,10 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         document.getElementById('ordBankAcc').textContent = ord.bank.account_no;
         document.getElementById('ordBankOwner').textContent = ord.bank.account_name;
         document.getElementById('ordCode').textContent = ord.payment_code;
-        document.getElementById('ordStatus').textContent = 'Chờ xác nhận (gửi bill qua Zalo / Facebook để nhận Key nhanh)';
+        document.getElementById('ordStatus').textContent = 'Chờ gửi bill qua Zalo / Facebook để nhận Key';
         document.getElementById('ordStatus').className = 'badge';
         document.getElementById('paymentBox').scrollIntoView({ behavior: 'smooth' });
-        if (paymentPollTimer) clearInterval(paymentPollTimer);
-        paymentPollTimer = setInterval(() => checkCurrentOrderStatus(true), 5000);
+        if (paymentPollTimer) { clearInterval(paymentPollTimer); paymentPollTimer = null; }
       } catch (e) {
         if (seq === orderRequestSeq) {
           if (stEl) stEl.textContent = '❌ Lỗi tạo đơn: ' + e.message;
@@ -1157,7 +1153,15 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       const amount = document.getElementById('ordAmount')?.textContent || '';
       const name = (document.getElementById('buyerNameInput')?.value || '').trim();
       const contact = (document.getElementById('buyerContactInput')?.value || '').trim();
-      const txt = `Đơn mua Key Threads Video Studio\n- Mã đơn / Nội dung CK: ${code}\n- Gói: ${plan} (${amount})\n- Người mua: ${name} (${contact})\n- ID máy: ${getDeviceId()}`;
+      const buyerParts = [name, contact].filter(Boolean).join(' - ');
+      const lines = [
+        'Đơn mua Key Threads Video Studio',
+        `- Mã đơn / Nội dung CK: ${code}`,
+        `- Gói: ${plan} (${amount})`,
+        ...(buyerParts ? [`- Người mua: ${buyerParts}`] : []),
+        `- ID máy: ${getDeviceId()}`,
+      ];
+      const txt = lines.join('\n');
       navigator.clipboard.writeText(txt).then(() => {
         showToast('Đã copy thông tin đơn! Hãy dán gửi qua Zalo/Facebook kèm ảnh bill.', 'success');
       }).catch(() => {
