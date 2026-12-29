@@ -461,6 +461,31 @@ def activate_license_key(device_id: str, raw_key: str) -> Dict[str, Any]:
             is_lifetime = bool(lic["is_lifetime"])
             activated_at = lic["activated_at"] or now
             expires_at = lic["expires_at"]
+            is_brand_new_key = (lic["status"] == "unused" and not lic["activated_at"])
+
+            # Check if device already has an active license to stack days onto
+            cur_active_key = dev["active_key"]
+            if cur_active_key and cur_active_key != key:
+                cur_lic = conn.execute("SELECT * FROM licenses WHERE license_key = ?", (cur_active_key,)).fetchone()
+                if cur_lic and cur_lic["status"] == "active":
+                    if bool(cur_lic["is_lifetime"]) and not is_lifetime:
+                        raise PermissionError("Thiết bị này đã kích hoạt Key Vĩnh viễn rồi.")
+                    if (
+                        is_brand_new_key
+                        and not is_lifetime
+                        and cur_lic["plan"] != "trial_3d"
+                        and cur_lic["expires_at"]
+                        and int(cur_lic["expires_at"]) > now
+                    ):
+                        days = int(lic["duration_days"] or PLANS.get(plan, {}).get("duration_days") or 30)
+                        expires_at = int(cur_lic["expires_at"]) + days * 86400
+                        old_note = (cur_lic["note"] or "").strip()
+                        merged_note = f"{old_note} (Gộp sang {key})".strip()
+                        conn.execute(
+                            "UPDATE licenses SET status = 'expired', note = ? WHERE license_key = ?",
+                            (merged_note, cur_active_key),
+                        )
+
             if not is_lifetime and not expires_at:
                 days = int(lic["duration_days"] or PLANS.get(plan, {}).get("duration_days") or 30)
                 expires_at = now + days * 86400
@@ -857,7 +882,25 @@ def confirm_payment_order(
             spec = PLANS[plan]
             device_id = row["device_id"]
             key = _generate_key_code(plan)
+            dev_row = _ensure_device(conn, device_id)
             expires_at = None if spec["is_lifetime"] else (now + int(spec["duration_days"]) * 86400)
+            if not spec["is_lifetime"] and dev_row["active_key"]:
+                cur_lic = conn.execute("SELECT * FROM licenses WHERE license_key = ?", (dev_row["active_key"],)).fetchone()
+                if (
+                    cur_lic
+                    and cur_lic["status"] == "active"
+                    and not bool(cur_lic["is_lifetime"])
+                    and cur_lic["plan"] != "trial_3d"
+                    and cur_lic["expires_at"]
+                    and int(cur_lic["expires_at"]) > now
+                ):
+                    expires_at = int(cur_lic["expires_at"]) + int(spec["duration_days"]) * 86400
+                    old_note = (cur_lic["note"] or "").strip()
+                    merged_note = f"{old_note} (Gộp sang {key})".strip()
+                    conn.execute(
+                        "UPDATE licenses SET status = 'expired', note = ? WHERE license_key = ?",
+                        (merged_note, dev_row["active_key"]),
+                    )
             note_parts = [p for p in [row["buyer_name"], row["buyer_contact"], f"Order {row['order_id']}"] if p]
 
             conn.execute(
