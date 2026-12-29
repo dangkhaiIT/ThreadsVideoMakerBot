@@ -527,6 +527,17 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
                 <input id="bgVolRange" type="range" min="0" max="60" step="2" value="28" style="width:100%;" oninput="document.getElementById('bgVolLabel').textContent=this.value+'%';" />
               </div>
 
+              <div class="field-group">
+                <label>Thời lượng tối đa (bài nhiều cmt sâu)</label>
+                <select id="maxDurationSelect">
+                  <option value="45">45s — Gọn nhanh TikTok</option>
+                  <option value="65">65s — Cân bằng</option>
+                  <option value="90">90s — Kể chuyện vừa</option>
+                  <option value="120" selected>120s — Chi tiết, nhiều cmt sâu</option>
+                  <option value="150">150s — Chiều sâu tối đa</option>
+                </select>
+              </div>
+
               <details class="adv-box">
                 <summary>🛒 Chế độ Video Q/C Affiliate (Tuỳ chọn)</summary>
                 <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
@@ -1687,7 +1698,14 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
 
     async function quickRenderFromTrend(url) {
       try {
-        await api('/api/run', 'POST', { mode: 'single', url, device_id: getDeviceId() });
+        const maxDur = parseInt(document.getElementById('maxDurationSelect')?.value || '120', 10);
+        await api('/api/run', 'POST', {
+          mode: 'single',
+          url,
+          device_id: getDeviceId(),
+          max_duration: maxDur,
+          max_comments: 12,
+        });
         switchTab('creator');
         pollRenderUntilDone();
       } catch (e) { if (e.status !== 402) alert(e.message); }
