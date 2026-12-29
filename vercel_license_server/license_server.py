@@ -210,8 +210,9 @@ ADMIN_HTML = r"""<!DOCTYPE html>
     </nav>
     <div class="auth-bar">
       <span class="db-pill" id="dbTypeTag">DB: ...</span>
+      <button class="btn" id="liveSyncBtn" onclick="toggleLiveSync()" title="Tự động cập nhật đơn mới không cần F5">🟢 Live (8s)</button>
       <input id="sec" type="password" class="input" placeholder="ADMIN_SECRET" style="width:165px;" />
-      <button class="btn btn-primary" onclick="loadAll()">🔄 Làm mới</button>
+      <button class="btn btn-primary" onclick="loadAll(false)">🔄 Làm mới</button>
     </div>
   </header>
 
@@ -367,7 +368,16 @@ ADMIN_HTML = r"""<!DOCTYPE html>
       renderOrdersTable();
     }
 
-    async function loadAll() {
+    let _liveSync = true;
+    let _lastOrderCount = null;
+
+    function toggleLiveSync() {
+      _liveSync = !_liveSync;
+      const b = document.getElementById('liveSyncBtn');
+      if (b) b.textContent = _liveSync ? '🟢 Live (8s)' : '⏸️ Tắt Live';
+    }
+
+    async function loadAll(silent = false) {
       try {
         const hRes = await fetch('/health').then(r => r.json()).catch(() => ({}));
         if (hRes.db_backend) document.getElementById('dbTypeTag').textContent = 'DB: ' + hRes.db_backend.toUpperCase();
@@ -375,9 +385,17 @@ ADMIN_HTML = r"""<!DOCTYPE html>
 
       const res = await fetch('/api/admin/keys', { headers: hdrs() });
       const data = await res.json();
-      if (!res.ok) return showToast('❌ ' + (data.error || 'Sai ADMIN_SECRET'));
+      if (!res.ok) {
+        if (!silent) showToast('❌ ' + (data.error || 'Sai ADMIN_SECRET'));
+        return;
+      }
 
-      _allOrders = data.orders || [];
+      const newOrders = data.orders || [];
+      if (_lastOrderCount !== null && newOrders.length > _lastOrderCount) {
+        showToast('🔔 Có ' + (newOrders.length - _lastOrderCount) + ' đơn hàng mới!');
+      }
+      _lastOrderCount = newOrders.length;
+      _allOrders = newOrders;
       _allKeys = data.keys || [];
 
       const rev = _allOrders.filter(o => o.status === 'paid').reduce((s, o) => s + Number(o.amount_vnd || 0), 0);
@@ -577,7 +595,13 @@ ADMIN_HTML = r"""<!DOCTYPE html>
     (function init() {
       const saved = localStorage.getItem('tvm_admin_sec') || '';
       if (saved) document.getElementById('sec').value = saved;
-      loadAll();
+      loadAll(false);
+      setInterval(() => {
+        if (!_liveSync || document.hidden) return;
+        const modalOpen = document.querySelector('.modal-backdrop.open');
+        if (modalOpen) return;
+        loadAll(true);
+      }, 8000);
     })();
   </script>
 </body>
