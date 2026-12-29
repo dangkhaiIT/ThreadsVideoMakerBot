@@ -627,23 +627,23 @@ def build_telegram_post_kit_message(
         lines.append(f"🔗 <b>Link Threads gốc:</b> <a href=\"{html.escape(clean_url)}\">{html.escape(clean_url)}</a>")
     lines.extend([
         "",
-        "▶️ <b>Tiêu đề YouTube Shorts</b> <i>(chạm để copy)</i>:",
-        f"<code>{html.escape(kit['youtube_title'])}</code>",
+        "▶️ <b>Tiêu đề YouTube Shorts:</b>",
+        f"<blockquote>{html.escape(kit['youtube_title'])}</blockquote>",
         "",
         "📝 <b>Mô tả YouTube Shorts:</b>",
-        f"<pre>{html.escape(kit['youtube_description'])}</pre>",
+        f"<blockquote>{html.escape(kit['youtube_description'])}</blockquote>",
         "",
         "🏷️ <b>Hashtag YouTube:</b>",
         f"<code>{html.escape(kit['youtube_hashtags'])}</code>",
         "",
         "🎵 <b>Caption TikTok:</b>",
-        f"<pre>{html.escape(kit['tiktok_caption'])}</pre>",
+        f"<blockquote>{html.escape(kit['tiktok_caption'])}</blockquote>",
         "",
         "🏷️ <b>Hashtag TikTok:</b>",
         f"<code>{html.escape(kit['tiktok_hashtags'])}</code>",
         "",
         "📌 <b>Bình luận ghim (dùng cho cả YouTube &amp; TikTok):</b>",
-        f"<pre>{html.escape(kit['pinned_comment'])}</pre>",
+        f"<blockquote>{html.escape(kit['pinned_comment'])}</blockquote>",
     ])
     if isinstance(yt_upload_result, dict):
         if yt_upload_result.get("video_id"):
