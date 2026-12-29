@@ -1096,7 +1096,10 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       } catch (e) { alert(e.message); }
     }
 
+    let isCreatingOrder = false;
+
     async function createOrder(plan) {
+      if (isCreatingOrder) return;
       const nameEl = document.getElementById('buyerNameInput');
       const contactEl = document.getElementById('buyerContactInput');
       const buyer_name = (nameEl?.value || '').trim();
@@ -1111,6 +1114,8 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         showToast('Vui lòng nhập Zalo / SĐT / Email liên hệ!', 'error');
         return alert('Vui lòng nhập Zalo / SĐT / Email liên hệ vào ô "Thông tin người mua *" trước khi thanh toán!');
       }
+      isCreatingOrder = true;
+      showToast('⏳ Đang tạo mã VietQR thanh toán...', 'info');
       try {
         const ord = await api('/api/payment/create-order', 'POST', {
           device_id: getDeviceId(),
@@ -1131,8 +1136,12 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         document.getElementById('ordStatus').className = 'badge';
         document.getElementById('paymentBox').scrollIntoView({ behavior: 'smooth' });
         if (paymentPollTimer) clearInterval(paymentPollTimer);
-        paymentPollTimer = setInterval(() => checkCurrentOrderStatus(true), 3000);
-      } catch (e) { alert(e.message); }
+        paymentPollTimer = setInterval(() => checkCurrentOrderStatus(true), 5000);
+      } catch (e) {
+        alert(e.message);
+      } finally {
+        isCreatingOrder = false;
+      }
     }
 
     function copyCurrentOrderInfo() {
