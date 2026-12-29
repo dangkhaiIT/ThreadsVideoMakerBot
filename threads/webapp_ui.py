@@ -861,17 +861,18 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           </div>
 
           <div class="panel-box" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-            <span style="font-size:13px;font-weight:600;">Thông tin người mua (để hỗ trợ &amp; bảo hành Key):</span>
-            <input id="buyerNameInput" class="input" style="width:200px;" placeholder="Tên của bạn" />
-            <input id="buyerContactInput" class="input" style="width:240px;" placeholder="Zalo / SĐT / Email" />
+            <span style="font-size:13px;font-weight:600;">Thông tin người mua <span style="color:var(--red);">*</span> <span style="font-weight:400;color:var(--muted);">(bắt buộc để hỗ trợ &amp; bảo hành Key)</span>:</span>
+            <input id="buyerNameInput" class="input" style="width:200px;" placeholder="Tên của bạn *" required oninput="this.style.borderColor=''" />
+            <input id="buyerContactInput" class="input" style="width:240px;" placeholder="Zalo / SĐT / Email *" required oninput="this.style.borderColor=''" />
           </div>
 
           <div class="plans-grid">
             <div class="plan-card">
               <div style="font-weight:700;font-size:16px;">🎁 Dùng thử 3 ngày</div>
               <div class="plan-price">0đ <span style="font-size:13px;font-weight:500;color:var(--muted);">/ 3 ngày</span></div>
-              <div class="plan-desc">Dùng thử miễn phí toàn bộ tính năng trong 3 ngày đầu tiên (mỗi máy 1 lần). Hết 3 ngày cần mua key.</div>
+              <div class="plan-desc">Dùng thử miễn phí toàn bộ tính năng trong 3 ngày đầu tiên. Hết 3 ngày cần mua key để tiếp tục.</div>
               <button id="startTrialBtn" class="btn btn-primary" onclick="startFreeTrial()">Kích hoạt Free 3 ngày</button>
+              <div style="font-size:11.5px;color:var(--muted);text-align:center;">Tối đa 1 lần / thiết bị (kiểm tra HWID trên máy chủ)</div>
             </div>
 
             <div class="plan-card">
@@ -1047,21 +1048,22 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
 
         if (st.active) {
           const leftTxt = st.is_lifetime ? 'Vĩnh viễn' : `Còn ${st.days_left} ngày ${st.hours_left}h`;
+          const isTrial = st.plan === 'trial_3d';
           pill.className = 'license-pill ok';
           pill.textContent = st.is_lifetime ? 'Vĩnh viễn' : `${st.days_left} ngày`;
           badge.className = 'badge green';
-          badge.textContent = `${st.plan_label} (${leftTxt})`;
-          detail.innerHTML = `Gói hiện tại: <b>${st.plan_label}</b> · Key: <code class="key-code">${st.key}</code> · Hạn: <b>${st.expires_at_text}</b>`;
+          badge.textContent = isTrial ? `${st.plan_label} (${leftTxt}) · Tối đa 1 lần / thiết bị` : `${st.plan_label} (${leftTxt})`;
+          detail.innerHTML = `Gói hiện tại: <b>${st.plan_label}</b>${isTrial ? ' <span style="font-size:12px;color:var(--muted);">(Tối đa 1 lần / thiết bị)</span>' : ''} · Key: <code class="key-code">${st.key}</code> · Hạn: <b>${st.expires_at_text}</b>`;
           trialBtn.disabled = true;
-          trialBtn.textContent = 'Đã kích hoạt';
+          trialBtn.textContent = isTrial ? 'Đang dùng thử (1 lần/thiết bị)' : 'Đã kích hoạt';
         } else {
           pill.className = st.trial_eligible ? 'license-pill warn' : 'license-pill bad';
           pill.textContent = st.trial_eligible ? 'Free 3 ngày' : 'Hết hạn';
           badge.className = 'badge red';
-          badge.textContent = st.trial_eligible ? 'Chưa kích hoạt (Free 3 ngày)' : 'Đã hết hạn dùng thử';
+          badge.textContent = st.trial_eligible ? 'Chưa kích hoạt (Free 3 ngày)' : 'Đã hết hạn dùng thử (1 lần/thiết bị)';
           detail.textContent = st.locked_reason || 'Chưa kích hoạt bản quyền.';
           trialBtn.disabled = !st.trial_eligible;
-          trialBtn.textContent = st.trial_eligible ? 'Kích hoạt Free 3 ngày' : 'Đã dùng hết lượt Free';
+          trialBtn.textContent = st.trial_eligible ? 'Kích hoạt Free 3 ngày' : 'Đã hết lượt (1 lần/thiết bị)';
         }
       } catch {}
     }
@@ -1086,8 +1088,20 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     }
 
     async function createOrder(plan) {
-      const buyer_name = (document.getElementById('buyerNameInput')?.value || '').trim();
-      const buyer_contact = (document.getElementById('buyerContactInput')?.value || '').trim();
+      const nameEl = document.getElementById('buyerNameInput');
+      const contactEl = document.getElementById('buyerContactInput');
+      const buyer_name = (nameEl?.value || '').trim();
+      const buyer_contact = (contactEl?.value || '').trim();
+      if (buyer_name.length < 2) {
+        if (nameEl) { nameEl.style.borderColor = 'var(--red)'; nameEl.focus(); }
+        showToast('Vui lòng nhập Tên của bạn trước khi tạo mã thanh toán!', 'error');
+        return alert('Vui lòng nhập Tên của bạn vào ô "Thông tin người mua *" trước khi thanh toán để shop hỗ trợ nếu có lỗi chuyển khoản.');
+      }
+      if (buyer_contact.length < 5) {
+        if (contactEl) { contactEl.style.borderColor = 'var(--red)'; contactEl.focus(); }
+        showToast('Vui lòng nhập Zalo / SĐT / Email liên hệ!', 'error');
+        return alert('Vui lòng nhập Zalo / SĐT / Email liên hệ vào ô "Thông tin người mua *" trước khi thanh toán!');
+      }
       try {
         const ord = await api('/api/payment/create-order', 'POST', {
           device_id: getDeviceId(),

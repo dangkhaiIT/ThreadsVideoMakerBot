@@ -3069,9 +3069,19 @@ HTML_PAGE = r"""<!DOCTYPE html>
 """
 
 
+DEFAULT_LICENSE_SERVER_URL = "https://threads-video-maker-bot.vercel.app"
+
+
 def _get_remote_license_server_url() -> str:
     cfg = _read_auto_config()
-    return str(os.environ.get("LICENSE_SERVER_URL") or cfg.get("license_server_url") or "").strip().rstrip("/")
+    raw = str(
+        os.environ.get("LICENSE_SERVER_URL")
+        or cfg.get("license_server_url")
+        or DEFAULT_LICENSE_SERVER_URL
+    ).strip().rstrip("/")
+    if raw.lower() == "local":
+        return ""
+    return raw
 
 
 def _call_license_backend(method: str, path: str, body: Optional[Dict[str, Any]] = None) -> tuple[int, Dict[str, Any]]:
@@ -3095,6 +3105,11 @@ def _call_license_backend(method: str, path: str, body: Optional[Dict[str, Any]]
         except Exception:
             payload = {"ok": False, "error": str(he)}
         return he.code, payload
+    except Exception:
+        return 503, {
+            "ok": False,
+            "error": "Không thể kết nối máy chủ bản quyền. Vui lòng kiểm tra kết nối Internet và thử lại.",
+        }
 
 
 class ThreadsGUIHandler(BaseHTTPRequestHandler):
