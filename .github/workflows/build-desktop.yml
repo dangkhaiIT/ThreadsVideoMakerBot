@@ -1,0 +1,68 @@
+name: Build Desktop Apps (macOS & Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Build ThreadsVideoStudio.app
+        run: |
+          pyinstaller --noconfirm --windowed --name "ThreadsVideoStudio" \
+            --icon "assets/app_icon.icns" \
+            --add-data "assets/app_icon.png:assets" \
+            --add-data "threads:threads" \
+            --add-data "TTS:TTS" \
+            --add-data "video_creation:video_creation" \
+            --add-data "utils:utils" \
+            desktop_app.py
+      - name: Zip macOS App
+        run: |
+          cd dist
+          zip -rq ThreadsVideoStudio-macOS.zip ThreadsVideoStudio.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ThreadsVideoStudio-macOS
+          path: dist/ThreadsVideoStudio-macOS.zip
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Build ThreadsVideoStudio.exe
+        run: |
+          pyinstaller --noconfirm --windowed --name "ThreadsVideoStudio" `
+            --icon "assets/app_icon.ico" `
+            --add-data "assets/app_icon.png;assets" `
+            --add-data "threads;threads" `
+            --add-data "TTS;TTS" `
+            --add-data "video_creation;video_creation" `
+            --add-data "utils;utils" `
+            desktop_app.py
+      - name: Zip Windows App
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist/ThreadsVideoStudio/*" -DestinationPath "dist/ThreadsVideoStudio-Windows.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ThreadsVideoStudio-Windows
+          path: dist/ThreadsVideoStudio-Windows.zip

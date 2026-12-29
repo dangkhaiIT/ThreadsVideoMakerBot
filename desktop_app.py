@@ -68,11 +68,42 @@ def _pick_free_port(preferred: int = 4500) -> int:
         return int(s.getsockname()[1])
 
 
+def _prepare_runtime_dirs() -> tuple[Path, Path]:
+    """Return (bundle_dir, data_dir) supporting both source and PyInstaller frozen runs."""
+    is_frozen = bool(getattr(sys, "frozen", False))
+    bundle_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    if not is_frozen:
+        return bundle_dir, bundle_dir
+
+    data_dir = Path(os.environ.get("THREADS_DATA_DIR") or (Path.home() / "ThreadsVideoStudio"))
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "results" / "threads").mkdir(parents=True, exist_ok=True)
+    (data_dir / "video_creation" / "data").mkdir(parents=True, exist_ok=True)
+    os.environ["THREADS_DATA_DIR"] = str(data_dir)
+    for folder_name in ("assets", "voices", "fonts", "video_creation"):
+        src = bundle_dir / folder_name
+        dst = data_dir / folder_name
+        if src.exists() and not dst.exists():
+            try:
+                dst.symlink_to(src)
+            except Exception:
+                pass
+    return bundle_dir, data_dir
+
+
 def main() -> None:
-    root_dir = Path(__file__).resolve().parent
+    bundle_dir, root_dir = _prepare_runtime_dirs()
     os.chdir(root_dir)
-    if str(root_dir) not in sys.path:
-        sys.path.insert(0, str(root_dir))
+    for p in (str(bundle_dir), str(root_dir)):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+
+    if len(sys.argv) > 1 and sys.argv[1] == "--worker-threads-maker":
+        sys.argv = [sys.argv[0], *sys.argv[2:]]
+        from threads_maker import run_threads_pipeline
+
+        run_threads_pipeline()
+        return
 
     os.environ.setdefault("THREADS_NO_BROWSER", "1")
     os.environ.setdefault("THREADS_ENFORCE_LICENSE", "1")
@@ -106,7 +137,7 @@ def main() -> None:
                 server.shutdown()
         return
 
-    icon_path = root_dir / "assets" / "app_icon.png"
+    icon_path = bundle_dir / "assets" / "app_icon.png"
     if platform.system().lower() == "darwin" and icon_path.is_file():
         try:
             from AppKit import NSApplication, NSImage  # type: ignore

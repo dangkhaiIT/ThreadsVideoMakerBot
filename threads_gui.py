@@ -86,7 +86,11 @@ from video_creation.threads_video import (
     resolve_background_video,
 )
 
-ROOT_DIR = Path(__file__).resolve().parent
+ROOT_DIR = (
+    Path(os.environ["THREADS_DATA_DIR"])
+    if os.environ.get("THREADS_DATA_DIR")
+    else (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent)
+)
 AUTO_CONFIG_PATH = ROOT_DIR / "threads_auto.json"
 RESULTS_DIR = ROOT_DIR / "results" / "threads"
 AUTH_FILE_PATH = ROOT_DIR / "threads_auth.json"
@@ -136,7 +140,10 @@ class JobManager:
             try:
                 if mode in watch_modes and RESULTS_DIR.is_dir():
                     before_mp4s = {p.name for p in RESULTS_DIR.glob("*.mp4")}
-                cmd = [sys.executable, "-u", str(ROOT_DIR / "threads_maker.py"), *args]
+                if getattr(sys, "frozen", False):
+                    cmd = [sys.executable, "--worker-threads-maker", *args]
+                else:
+                    cmd = [sys.executable, "-u", str(ROOT_DIR / "threads_maker.py"), *args]
                 proc = subprocess.Popen(
                     cmd,
                     cwd=str(ROOT_DIR),
