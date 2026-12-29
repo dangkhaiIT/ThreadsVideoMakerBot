@@ -31,6 +31,7 @@ from threads.licensing import (
     confirm_payment_order,
     create_payment_order,
     delete_license_key,
+    delete_payment_order,
     extend_license_key,
     generate_keys,
     get_db_backend_name,
@@ -263,6 +264,7 @@ ADMIN_HTML = r"""<!DOCTYPE html>
             <button onclick="setOrderFilter('paid', this)">Đã duyệt</button>
           </div>
           <input id="searchOrd" class="input" placeholder="Tìm mã CK / Tên / SĐT..." style="width:200px;" oninput="renderOrdersTable()" />
+          <button class="btn btn-red" onclick="deletePendingOrders()">🧹 Xoá đơn Chờ TT</button>
         </div>
       </div>
       <div style="overflow-x:auto;">
@@ -409,7 +411,7 @@ ADMIN_HTML = r"""<!DOCTYPE html>
             <td><span class="pill ${o.status === 'paid' ? 'paid' : 'pending'}">${o.status === 'paid' ? 'Đã TT' : 'Chờ TT'}</span></td>
             <td>${o.issued_key ? `<code class="key" onclick="copyText('${o.issued_key}')">${o.issued_key}</code>` : '-'}</td>
             <td>${timeLine}</td>
-            <td><div class="actions-row"><button class="btn" onclick="showOrderDetail('${o.order_id}')">Chi tiết</button>${o.status !== 'paid' ? `<button class="btn btn-green" onclick="confirmOrd('${o.order_id}')">✓ Duyệt</button>` : ''}</div></td>`;
+            <td><div class="actions-row"><button class="btn" onclick="showOrderDetail('${o.order_id}')">Chi tiết</button>${o.status !== 'paid' ? `<button class="btn btn-green" onclick="confirmOrd('${o.order_id}')">✓ Duyệt</button>` : ''}<button class="btn btn-red" onclick="deleteOrd('${o.order_id}')">Xoá</button></div></td>`;
           ob.appendChild(tr);
         });
     }
@@ -435,6 +437,7 @@ ADMIN_HTML = r"""<!DOCTYPE html>
       document.getElementById('omFoot').innerHTML =
         (o.issued_key ? `<button class="btn" onclick="copyText('${o.issued_key}')">📋 Copy Key</button>` : '') +
         (o.status !== 'paid' ? `<button class="btn btn-green" onclick="confirmOrd('${o.order_id}', true)">✓ Duyệt &amp; Cấp Key ngay</button>` : '') +
+        `<button class="btn btn-red" onclick="deleteOrd('${o.order_id}', true)">🗑️ Xoá đơn</button>` +
         `<button class="btn" onclick="closeModal('orderModal')">Đóng</button>`;
       openModal('orderModal');
     }
@@ -527,6 +530,23 @@ ADMIN_HTML = r"""<!DOCTYPE html>
       if (!res.ok) return showToast('❌ ' + (data.error || 'Lỗi xác nhận'));
       if (closeM) closeModal('orderModal');
       showToast('✅ Đã duyệt đơn & cấp Key!');
+      loadAll();
+    }
+    async function deleteOrd(orderId, closeM = false) {
+      if (!confirm('Xoá đơn hàng ' + orderId + '?')) return;
+      const res = await fetch('/api/admin/orders/delete', { method: 'POST', headers: hdrs(), body: JSON.stringify({ order_id: orderId }) });
+      const data = await res.json();
+      if (!res.ok) return showToast('❌ ' + (data.error || 'Lỗi xoá đơn'));
+      if (closeM) closeModal('orderModal');
+      showToast('🗑️ Đã xoá đơn hàng!');
+      loadAll();
+    }
+    async function deletePendingOrders() {
+      if (!confirm('Xoá toàn bộ các đơn đang Chờ TT (đơn test)? Các đơn Đã TT sẽ được giữ lại.')) return;
+      const res = await fetch('/api/admin/orders/delete', { method: 'POST', headers: hdrs(), body: JSON.stringify({ pending_only: true }) });
+      const data = await res.json();
+      if (!res.ok) return showToast('❌ ' + (data.error || 'Lỗi xoá đơn'));
+      showToast('🧹 Đã dọn sạch các đơn Chờ TT!');
       loadAll();
     }
     async function extendKey(key, addDays, makeLifetime, closeM = false) {
@@ -742,6 +762,19 @@ class LicenseServerHandler(BaseHTTPRequestHandler):
                 return
             try:
                 self._send_json(confirm_payment_order(str(data.get("order_id") or ""), bank_cfg=cfg))
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/admin/orders/delete":
+            if not self._check_admin():
+                return
+            try:
+                res = delete_payment_order(
+                    order_id=str(data.get("order_id") or ""),
+                    pending_only=bool(data.get("pending_only", False)),
+                )
+                self._send_json(res)
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
