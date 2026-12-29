@@ -1455,14 +1455,16 @@ def render_threads_video(
                 panel_h = _even(int(panel_w * 9 / 16))
                 video_x = (width - panel_w) // 2
                 video_y = _even(int(height * 0.52))
+                flip_fx = "hflip," if random.random() < 0.5 else ""
                 filter_parts.append(
-                    f"[{bg_vid_idx}:v]fps=30,scale={panel_w}:{panel_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                    f"[{bg_vid_idx}:v]fps=30,{flip_fx}scale={panel_w}:{panel_h}:force_original_aspect_ratio=increase:flags=lanczos,"
                     f"crop={panel_w}:{panel_h},setsar=1{grade_suffix}[bgvid]"
                 )
                 filter_parts.append(f"{base_stream}[bgvid]overlay=x={video_x}:y={video_y}[vbase]")
             else:
+                flip_fx = "hflip," if random.random() < 0.5 else ""
                 filter_parts.append(
-                    f"[{bg_vid_idx}:v]fps=30,scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
+                    f"[{bg_vid_idx}:v]fps=30,{flip_fx}scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
                     f"crop={width}:{height},setsar=1{grade_suffix}[vbase]"
                 )
         current_v = "[vbase]"

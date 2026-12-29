@@ -1271,13 +1271,17 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         document.getElementById('speedLabel').textContent = '1.15x';
         document.getElementById('bgPresetSelect').value = 'auto-rotate-tiktok';
         document.getElementById('bgAudioSelect').value = 'lofi';
+        if (typeof fitCommentsToDuration === 'function' && Array.isArray(currentComments) && currentComments.length) {
+          fitCommentsToDuration(42);
+        }
+        document.getElementById('bottomStatus').textContent = 'Đã áp dụng cấu hình chuẩn TikTok (35–45s tăng giữ chân, tốc độ 1.15x).';
       } else {
         document.getElementById('speedRange').value = '1.1';
         document.getElementById('speedLabel').textContent = '1.1x';
         document.getElementById('bgPresetSelect').value = 'auto-minecraft';
         document.getElementById('bgAudioSelect').value = 'auto';
+        document.getElementById('bottomStatus').textContent = 'Đã áp dụng cấu hình chuẩn YouTube Shorts.';
       }
-      document.getElementById('bottomStatus').textContent = `Đã áp dụng cấu hình chuẩn ${kind === 'tiktok' ? 'TikTok' : 'YouTube Shorts'}.`;
     }
 
     async function pasteUrl() {
