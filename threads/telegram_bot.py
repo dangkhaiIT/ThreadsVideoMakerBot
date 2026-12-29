@@ -443,8 +443,15 @@ def _build_niche_hashtags(
                     _add(kw=k)
                 break
 
-    final_tt = [t for t in base_tt if t.lower() not in _GENERIC_BLOATED_HASHTAGS][:5]
-    return final_tt, base_yt[:5], ", ".join(kw_tags[:8])
+    final_tt = [
+        t for t in base_tt
+        if t.lower() not in _GENERIC_BLOATED_HASHTAGS and "__" not in t and "--" not in t and len(t) <= 28
+    ][:5]
+    clean_yt = [
+        t for t in base_yt
+        if "__" not in t and "--" not in t and len(t) <= 28
+    ][:5]
+    return final_tt, clean_yt, ", ".join(kw_tags[:8])
 
 
 def build_social_post_kit(
@@ -457,7 +464,10 @@ def build_social_post_kit(
     is_ad_video: bool = False,
 ) -> Dict[str, Any]:
     """Build channel routing, TikTok/FB captions, YouTube Shorts title/description, niche hashtags, and pinned comment."""
-    clean_title = re.sub(r"\s+", " ", (title or "").strip())
+    raw_title = re.sub(r"\s+", " ", (title or "").strip())
+    if "__" in raw_title or ("-" in raw_title and " " not in raw_title):
+        raw_title = "Tâm sự trên Threads"
+    clean_title = raw_title
     title_lower = clean_title.lower()
     combined = f"{title_lower} {' '.join((c.get('text') or '') for c in (top_comments or []))}".lower()
     short_hook = _trim_at_word_boundary(clean_title, 130)

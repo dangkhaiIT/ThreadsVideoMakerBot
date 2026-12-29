@@ -325,7 +325,7 @@ def _read_auto_config() -> Dict[str, Any]:
         "pexels_api_key": "",
         "pixabay_api_key": "",
         "bg_hunt_portrait_only": False,
-        "blocked_words": ["ib", "zalo", "tuyển ctv", "việc nhẹ lương cao"],
+        "blocked_words": ["ib", "zalo", "tuyển ctv", "việc nhẹ lương cao", "chết chết", "tự tử", "quan hệ td", "18+"],
         "cdp_url": "",
         "telegram_bot_token": "",
         "telegram_chat_id": "",

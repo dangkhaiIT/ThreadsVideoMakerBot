@@ -164,6 +164,20 @@ def _extract_hot_terms(posts: List[Dict[str, Any]], top_n: int = 8) -> List[str]
     return [term for term, cnt in counts.most_common(top_n * 2) if cnt >= 2][:top_n]
 
 
+TIKTOK_UNSAFE_WORDS = (
+    "tự tử",
+    "chết chết",
+    "muốn chết",
+    "tự hại",
+    "quan hệ td",
+    "quan hệ tình dục",
+    "làm tình",
+    "hiếp dâm",
+    "18+",
+    "khỏa thân",
+)
+
+
 def evaluate_post_with_comments(
     candidate: Dict[str, Any],
     raw_replies: List[Dict[str, Any]],
@@ -173,7 +187,10 @@ def evaluate_post_with_comments(
     topic_key: str = "all",
 ) -> Dict[str, Any]:
     """Evaluate a candidate post alongside its replies and build a structured trend entry."""
-    blocked = [w.strip().lower() for w in (blocked_words or []) if w.strip()]
+    blocked = list({w.strip().lower() for w in [*(blocked_words or []), *TIKTOK_UNSAFE_WORDS] if w.strip()})
+    main_text_lower = (candidate.get("text") or "").lower()
+    if blocked and any(w in main_text_lower for w in blocked):
+        return {**candidate, "trend_score": -9999.0, "reason": "Bị lọc do chứa từ khóa nhạy cảm", "top_comments": []}
     main_id = candidate["post_id"]
     seen_ids = {main_id}
     scored_comments: List[Dict[str, Any]] = []
