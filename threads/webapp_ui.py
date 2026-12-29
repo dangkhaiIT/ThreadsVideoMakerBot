@@ -856,9 +856,10 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
                 <h3 style="margin:0 0 4px;">Trạng thái Bản quyền</h3>
                 <div id="licenseDetailText" style="font-size:13px;color:var(--muted);">Đang kiểm tra...</div>
               </div>
-              <div style="display:flex;gap:8px;align-items:center;">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <input id="activateKeyInput" class="input" style="width:240px;" placeholder="Nhập License Key (TVM...)" />
                 <button class="btn btn-primary" onclick="activateKey()">Kích hoạt Key</button>
+                <button class="btn" onclick="refreshLicenseStatus(true)" title="Kiểm tra lại trạng thái Key từ máy chủ">🔄 Cập nhật</button>
               </div>
             </div>
           </div>
