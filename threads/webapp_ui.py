@@ -882,15 +882,15 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
             <div class="plan-card">
               <div style="font-weight:700;font-size:16px;">⚡ Thuê App 30 ngày</div>
               <div class="plan-price">49.000đ <span style="font-size:13px;font-weight:500;color:var(--muted);">/ 30 ngày</span></div>
-              <div class="plan-desc">Sử dụng không giới hạn trong 30 ngày. Tự động cấp Key và mở khóa ngay sau khi chuyển khoản.</div>
-              <button class="btn btn-accent" onclick="createOrder('rent_30d')">Thanh toán 49.000đ</button>
+              <div id="rent30Desc" class="plan-desc">Sử dụng không giới hạn trong 30 ngày. Gia hạn cộng dồn ngày khi mua thêm.</div>
+              <button id="rent30Btn" class="btn btn-accent" onclick="createOrder('rent_30d')">Thanh toán 49.000đ</button>
             </div>
 
             <div class="plan-card highlight">
               <div style="font-weight:700;font-size:16px;">👑 Key Vĩnh viễn</div>
               <div class="plan-price">499.000đ <span style="font-size:13px;font-weight:500;color:var(--muted);">/ Trọn đời</span></div>
               <div class="plan-desc">Mua 1 lần dùng vĩnh viễn không cần gia hạn hàng tháng. Bao gồm mọi bản cập nhật mới.</div>
-              <button class="btn btn-green" onclick="createOrder('lifetime')">Mua Key Vĩnh viễn 499k</button>
+              <button id="lifetimeBtn" class="btn btn-green" onclick="createOrder('lifetime')">Mua Key Vĩnh viễn 499k</button>
             </div>
           </div>
 
@@ -1055,6 +1055,9 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         const badge = document.getElementById('topPlanBadge');
         const detail = document.getElementById('licenseDetailText');
         const trialBtn = document.getElementById('startTrialBtn');
+        const rent30Btn = document.getElementById('rent30Btn');
+        const rent30Desc = document.getElementById('rent30Desc');
+        const lifetimeBtn = document.getElementById('lifetimeBtn');
 
         if (st.active) {
           const leftTxt = st.is_lifetime ? 'Vĩnh viễn' : `Còn ${st.days_left} ngày ${st.hours_left}h`;
@@ -1066,6 +1069,25 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           detail.innerHTML = `Gói hiện tại: <b>${st.plan_label}</b>${isTrial ? ' <span style="font-size:12px;color:var(--muted);">(Tối đa 1 lần / thiết bị)</span>' : ''} · Key: <code class="key-code">${st.key}</code> · Hạn: <b>${st.expires_at_text}</b>`;
           trialBtn.disabled = true;
           trialBtn.textContent = isTrial ? 'Đang dùng thử (1 lần/thiết bị)' : 'Đã kích hoạt';
+          if (rent30Btn && lifetimeBtn) {
+            if (st.is_lifetime) {
+              rent30Btn.disabled = true;
+              rent30Btn.textContent = 'Đã sở hữu Vĩnh viễn';
+              lifetimeBtn.disabled = true;
+              lifetimeBtn.textContent = '✅ Đang sử dụng Vĩnh viễn';
+            } else if (st.plan === 'rent_30d') {
+              rent30Btn.disabled = false;
+              rent30Btn.textContent = '➕ Gia hạn tiếp +30 ngày (49.000đ)';
+              if (rent30Desc) rent30Desc.textContent = 'Bạn đang dùng gói 30 ngày — bấm để gia hạn cộng dồn thêm +30 ngày vào hạn hiện tại.';
+              lifetimeBtn.disabled = false;
+              lifetimeBtn.textContent = 'Nâng cấp Vĩnh viễn 499k';
+            } else {
+              rent30Btn.disabled = false;
+              rent30Btn.textContent = 'Thanh toán 49.000đ';
+              lifetimeBtn.disabled = false;
+              lifetimeBtn.textContent = 'Mua Key Vĩnh viễn 499k';
+            }
+          }
         } else {
           pill.className = st.trial_eligible ? 'license-pill warn' : 'license-pill bad';
           pill.textContent = st.trial_eligible ? 'Free 3 ngày' : 'Hết hạn';
@@ -1074,6 +1096,13 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           detail.textContent = st.locked_reason || 'Chưa kích hoạt bản quyền.';
           trialBtn.disabled = !st.trial_eligible;
           trialBtn.textContent = st.trial_eligible ? 'Kích hoạt Free 3 ngày' : 'Đã hết lượt (1 lần/thiết bị)';
+          if (rent30Btn && lifetimeBtn) {
+            rent30Btn.disabled = false;
+            rent30Btn.textContent = 'Thanh toán 49.000đ';
+            if (rent30Desc) rent30Desc.textContent = 'Sử dụng không giới hạn trong 30 ngày. Gia hạn cộng dồn ngày khi mua thêm.';
+            lifetimeBtn.disabled = false;
+            lifetimeBtn.textContent = 'Mua Key Vĩnh viễn 499k';
+          }
         }
       } catch {}
     }
