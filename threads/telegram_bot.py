@@ -275,17 +275,17 @@ def _match_theme_for_pinned_comment(
     if any(w in text for w in ("phối đồ", "ăn mặc", "tối giản", "mặc đồ", "outfit")):
         return (
             "Mấy bà thuộc team mặc tối giản mỗi ngày hay thích phối nhiều lớp cầu kỳ? "
-            "Comment gu của mấy bà bên dưới cho Mèo biết nha 🐾👇"
+            "Comment gu của mấy bà bên dưới cho mình biết nha 🐾👇"
         )
     if kw or topic == "affiliate" or _SHOP_INTENT_RE.search(text):
         if kw:
             return (
-                f"Món {kw} này nhiều bà hỏi lắm nè ✨ Ai dùng qua rồi cho Mèo xin thêm "
+                f"Món {kw} này nhiều bà hỏi lắm nè ✨ Ai dùng qua rồi cho mình xin thêm "
                 "cảm nhận thật bên dưới để mọi người cùng tham khảo nha 👇"
             )
         return (
             "Mấy bà đang ưng loại nào nhất hoặc từng mua món này rồi có thấy đáng tiền không? "
-            "Comment chia sẻ bên dưới cho Mèo với nha 🐾👇"
+            "Comment chia sẻ bên dưới cho mình với nha 🐾👇"
         )
     if any(w in text for w in ("sa thải", "layoff", "thất nghiệp", "chuyển nghề", "đầu bếp", "nghỉ việc")):
         return (
@@ -300,7 +300,7 @@ def _match_theme_for_pinned_comment(
     if topic == "tinh_yeu" or any(w in text for w in ("ở chung", "first date", "chia tay", "crush", "người yêu", "hẹn hò")):
         return (
             "Trong chuyện tình cảm đúng là lúc sống chung hay va chạm thực tế mới hiểu nhau rõ nhất mọi người nhỉ 💔 "
-            "Bạn nào từng trải qua cảm giác giống vậy chưa, kể Mèo nghe với 👇"
+            "Bạn nào từng trải qua cảm giác giống vậy chưa, kể mình nghe với 👇"
         )
     if topic == "tam_su" or any(w in text for w in ("áp lực", "mệt mỏi", "toxic", "overthinking", "ovtk", "khóc", "cô đơn", "tâm sự")):
         return (
@@ -337,7 +337,7 @@ def build_pinned_comment(
         return matched
     return (
         "Đọc xong câu chuyện này mỗi người một góc nhìn khác nhau thật 👀 "
-        "Còn bạn thì sao, bạn thấy hướng xử lý thế nào là ổn nhất? Comment cho Mèo biết nha 🐾👇"
+        "Còn bạn thì sao, bạn thấy hướng xử lý thế nào là ổn nhất? Comment cho mình biết nha 🐾👇"
     )
 
 
@@ -497,7 +497,7 @@ def build_social_post_kit(
         "affiliate": "🛒 Mấy bà hay hỏi món này nè 👇 Ghé giỏ hàng góc trái xem chi tiết nha ✨",
         "cong_so": "💼 Chọn áp lực lương cao hay bình yên sống khoẻ? Chia sẻ góc nhìn của bạn bên dưới nhé!",
         "tai_chinh": "💸 Chia khoản kiểu này mọi người thấy ổn không? Để lại kinh nghiệm chi tiêu bên dưới nhé!",
-        "tinh_yeu": "💔 Gặp chuyện này bạn xử lý thế nào? Comment tâm sự cùng Mèo bên dưới nhé!",
+        "tinh_yeu": "💔 Gặp chuyện này bạn xử lý thế nào? Comment tâm sự cùng mình bên dưới nhé!",
         "tam_su": "🌙 Ai đang trải qua cảm giác tương tự cứ bình luận cho nhẹ lòng nhé!",
     }
     tt_cta = cta_by_topic.get(effective_topic, "💬 Bạn nghĩ sao về câu chuyện này? Để lại bình luận bên dưới nhé!")

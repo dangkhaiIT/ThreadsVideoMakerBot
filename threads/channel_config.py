@@ -56,7 +56,7 @@ def get_channel_branding(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, str]
         youtube_handle = f"@{youtube_handle}"
     brand_name = str(resolved.get("brand_name") or "Mèo").strip()
     outro_signature = str(
-        resolved.get("outro_signature") or f"Comment chia sẻ cùng {brand_name} nha 🐾"
+        resolved.get("outro_signature") or "Comment cho mình biết nha 👇"
     ).strip()
     tiktok_tag = "#" + tiktok_handle.lstrip("@").split(".")[0] if tiktok_handle else "#chiasethat"
     return {
