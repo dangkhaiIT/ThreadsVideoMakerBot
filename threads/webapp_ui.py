@@ -861,9 +861,9 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           </div>
 
           <div class="panel-box" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-            <span style="font-size:13px;font-weight:600;">Thông tin người mua <span style="color:var(--red);">*</span> <span style="font-weight:400;color:var(--muted);">(bắt buộc để hỗ trợ &amp; bảo hành Key)</span>:</span>
-            <input id="buyerNameInput" class="input" style="width:200px;" placeholder="Tên của bạn *" required oninput="this.style.borderColor=''" />
-            <input id="buyerContactInput" class="input" style="width:240px;" placeholder="Zalo / SĐT / Email *" required oninput="this.style.borderColor=''" />
+            <span style="font-size:13px;font-weight:600;">Thông tin người mua <span style="font-weight:400;color:var(--muted);">(tuỳ chọn — điền Zalo/SĐT để Shop hỗ trợ nhanh nếu chuyển nhầm)</span>:</span>
+            <input id="buyerNameInput" class="input" style="width:200px;" placeholder="Tên của bạn (tuỳ chọn)" />
+            <input id="buyerContactInput" class="input" style="width:240px;" placeholder="Zalo / SĐT / Email (tuỳ chọn)" />
           </div>
 
           <div class="plans-grid">
@@ -1103,16 +1103,6 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       const contactEl = document.getElementById('buyerContactInput');
       const buyer_name = (nameEl?.value || '').trim();
       const buyer_contact = (contactEl?.value || '').trim();
-      if (buyer_name.length < 2) {
-        if (nameEl) { nameEl.style.borderColor = 'var(--red)'; nameEl.focus(); }
-        showToast('Vui lòng nhập Tên của bạn trước khi tạo mã thanh toán!', 'error');
-        return alert('Vui lòng nhập Tên của bạn vào ô "Thông tin người mua *" trước khi thanh toán để shop hỗ trợ nếu có lỗi chuyển khoản.');
-      }
-      if (buyer_contact.length < 5) {
-        if (contactEl) { contactEl.style.borderColor = 'var(--red)'; contactEl.focus(); }
-        showToast('Vui lòng nhập Zalo / SĐT / Email liên hệ!', 'error');
-        return alert('Vui lòng nhập Zalo / SĐT / Email liên hệ vào ô "Thông tin người mua *" trước khi thanh toán!');
-      }
       const seq = ++orderRequestSeq;
       const boxEl = document.getElementById('paymentBox');
       const stEl = document.getElementById('ordStatus');
