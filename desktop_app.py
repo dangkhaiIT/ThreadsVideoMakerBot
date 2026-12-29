@@ -106,6 +106,17 @@ def main() -> None:
                 server.shutdown()
         return
 
+    icon_path = root_dir / "assets" / "app_icon.png"
+    if platform.system().lower() == "darwin" and icon_path.is_file():
+        try:
+            from AppKit import NSApplication, NSImage  # type: ignore
+
+            app_img = NSImage.alloc().initWithContentsOfFile_(str(icon_path))
+            if app_img is not None:
+                NSApplication.sharedApplication().setApplicationIconImage_(app_img)
+        except Exception:
+            pass
+
     webview.create_window(
         "Threads Video v1.0.0",
         app_url,

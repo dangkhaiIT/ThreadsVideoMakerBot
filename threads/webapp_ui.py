@@ -1086,15 +1086,25 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       } catch (e) { alert(e.message); }
     }
 
+    let isActivatingKey = false;
+
     async function activateKey() {
+      if (isActivatingKey) return;
       const key = document.getElementById('activateKeyInput').value.trim();
-      if (!key) return alert('Vui lòng nhập mã Key!');
+      if (!key) return showToast('Vui lòng nhập mã Key!', 'error');
+      isActivatingKey = true;
+      showToast('⏳ Đang kiểm tra & kích hoạt Key...', 'info');
       try {
         await api('/api/license/activate', 'POST', { device_id: getDeviceId(), key });
         document.getElementById('activateKeyInput').value = '';
         await refreshLicenseStatus();
-        alert('Kích hoạt License Key thành công!');
-      } catch (e) { alert(e.message); }
+        showToast('✅ Kích hoạt License Key thành công!', 'success');
+      } catch (e) {
+        await refreshLicenseStatus();
+        showToast('ℹ️ ' + e.message, 'info');
+      } finally {
+        isActivatingKey = false;
+      }
     }
 
     let orderRequestSeq = 0;
