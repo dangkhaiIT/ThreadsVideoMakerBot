@@ -450,6 +450,10 @@ def activate_license_key(device_id: str, raw_key: str) -> Dict[str, Any]:
             if lic["status"] == "revoked":
                 raise PermissionError("Mã Key này đã bị khóa/thu hồi.")
 
+            if dev["active_key"] == key and lic["status"] == "active":
+                if bool(lic["is_lifetime"]) or (lic["expires_at"] and int(lic["expires_at"]) > now):
+                    raise ValueError("Mã Key này đang được kích hoạt trên thiết bị của bạn rồi.")
+
             plan = lic["plan"]
             if plan in ("trial_3d", "trial_7d") and int(dev["trial_used"]) == 1 and lic["bound_device_id"] != clean_dev:
                 raise PermissionError("Thiết bị này đã hết lượt dùng thử 3 ngày miễn phí, không thể nhập thêm key dùng thử.")
