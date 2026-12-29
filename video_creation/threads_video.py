@@ -446,6 +446,8 @@ def generate_threads_tts(
                 limit_dur = max(max_duration, 110.0) if goal_norm == "affiliate_reviews" else max_duration
             if item_idx >= 2 and (current_t + effective_dur) > limit_dur:
                 clip_path.unlink(missing_ok=True)
+                if current_t < limit_dur * 0.72:
+                    continue
                 break
 
         if item_idx > 0 and silence_duration > 0:
