@@ -3657,8 +3657,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     "--card-theme", str(data.get("card_theme", "light")),
                     "--bg-audio-preset", str(data.get("bg_audio_preset", "auto")),
                     "--bg-volume", str(data.get("bg_volume", 0.28)),
-                    "--max-comments", str(data.get("max_comments", 8)),
-                    "--max-duration", str(data.get("max_duration", 65)),
+                    "--max-comments", str(data.get("max_comments", 12)),
+                    "--max-duration", str(data.get("max_duration", 120)),
                     "--sort", str(data.get("sort", "likes")),
                 ]
                 if data.get("director_prompt"):
