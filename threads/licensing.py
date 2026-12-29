@@ -27,6 +27,15 @@ PLANS: Dict[str, Dict[str, Any]] = {
         "prefix": "TVM3D",
         "description": "Trải nghiệm đầy đủ tính năng tạo video Threads trong 3 ngày miễn phí (mỗi thiết bị 1 lần).",
     },
+    "gift_7d": {
+        "id": "gift_7d",
+        "name": "Key Tặng 7 ngày (Test)",
+        "price_vnd": 0,
+        "duration_days": 7,
+        "is_lifetime": False,
+        "prefix": "TVM7D",
+        "description": "Key trải nghiệm 7 ngày dành tặng bạn bè / tester.",
+    },
     "rent_30d": {
         "id": "rent_30d",
         "name": "Thuê App 30 ngày",
