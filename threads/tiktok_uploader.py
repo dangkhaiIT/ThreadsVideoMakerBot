@@ -294,14 +294,39 @@ def upload_tiktok_video(
             publish_note = ""
             sched_str = ""
             if mode_norm == "draft":
-                draft_btn = page.locator("button").filter(has_text=re.compile(r"Bản nháp|Lưu bản nháp|Save draft|^Draft$", re.I)).first
+                draft_btn = page.locator('button[data-e2e="save_draft_button"]').first
+                if draft_btn.count() == 0:
+                    draft_btn = page.locator("button").filter(has_text=re.compile(r"^(Bản nháp|Lưu bản nháp|Save draft|Draft)$", re.I)).first
                 if draft_btn.count() > 0:
-                    try:
-                        draft_btn.scroll_into_view_if_needed(timeout=3000)
-                    except Exception:
-                        pass
-                    draft_btn.click(force=True)
-                    page.wait_for_timeout(5000)
+                    saved_ok = False
+                    for _attempt in range(3):
+                        _dismiss_tiktok_studio_overlays(page)
+                        try:
+                            draft_btn.scroll_into_view_if_needed(timeout=3000)
+                        except Exception:
+                            pass
+                        _dismiss_tiktok_studio_overlays(page)
+                        try:
+                            draft_btn.click(timeout=5000)
+                        except Exception:
+                            draft_btn.evaluate("el => el.click()")
+                        # Wait up to 8s for redirect to /content or saved-to-draft confirmation
+                        for _w in range(8):
+                            page.wait_for_timeout(1000)
+                            if "/tiktokstudio/content" in (page.url or ""):
+                                saved_ok = True
+                                break
+                            try:
+                                body_t = (page.inner_text("body") or "").lower()
+                                if any(k in body_t for k in ("saved to draft", "đã lưu vào bản nháp", "lưu bản nháp thành công", "draft saved")):
+                                    saved_ok = True
+                                    break
+                            except Exception:
+                                pass
+                        if saved_ok:
+                            break
+                    if not saved_ok:
+                        raise RuntimeError("Đã bấm Save draft nhưng TikTok Studio không xác nhận lưu bản nháp (thử lại hoặc kiểm tra trình duyệt).")
                     publish_note = "Đã lưu vào Bản nháp TikTok Studio."
                 else:
                     raise RuntimeError("Không tìm thấy nút Lưu bản nháp trên TikTok Studio.")
