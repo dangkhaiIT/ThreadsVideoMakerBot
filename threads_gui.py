@@ -3783,7 +3783,6 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     voice=str(data.get("voice", "auto")),
                     speed=float(data.get("speed", 1.15)),
                 )
-                import time
 
                 self._send_json({"ok": True, "url": f"/preview-voice.mp3?t={int(time.time() * 1000)}"})
             except Exception as exc:
@@ -3796,7 +3795,6 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             speed = float(data.get("speed", 1.15))
             bg_vol = float(data.get("bg_volume", 0.28))
             try:
-                import time
 
                 plan = build_video_edit_plan(
                     threads_obj={"thread_title": prompt},
