@@ -641,6 +641,9 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               </select>
               <button class="btn" id="scanRedditBtn" onclick="scanRedditHot()">🔍 Quét bài hot Reddit</button>
             </div>
+            <div style="margin-top:8px;font-size:12px;color:var(--muted);">
+              💡 <b>Lưu ý Reddit tại Việt Nam:</b> Nhà mạng VN thường chặn Reddit — hãy bật <a href="https://1.1.1.1/" target="_blank" style="color:var(--accent);font-weight:600;">1.1.1.1 (WARP)</a> hoặc VPN trước khi quét/lấy link Reddit (dán văn bản hoặc Facebook không cần 1.1.1.1).
+            </div>
           </div>
           <div id="redditListBox" style="display:flex;flex-direction:column;gap:10px;"></div>
         </div>
@@ -778,7 +781,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
             <div class="panel-box">
               <h4 style="margin:0 0 8px;">4. Kể chuyện &amp; Đăng đa kênh</h4>
               <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--text);">
-                <li>Tab <b>📖 Kể chuyện</b>: dán link Reddit / Facebook hoặc nội dung truyện dài để tạo video lồng tiếng.</li>
+                <li>Tab <b>📖 Kể chuyện</b>: dán link Reddit / Facebook hoặc nội dung truyện dài để tạo video lồng tiếng. <i>(Nếu dùng Reddit tại VN, hãy bật <a href="https://1.1.1.1/" target="_blank" style="color:var(--accent);font-weight:600;">1.1.1.1 WARP</a> hoặc VPN để không bị nhà mạng chặn).</i></li>
                 <li>Tab <b>🎞️ Kho Video</b>: xem lại video đã xuất, đẩy thẳng lên <b>YouTube Shorts, TikTok Studio, Facebook Reels</b>.</li>
                 <li>Tab <b>⚙️ Cài đặt</b>: gắn API Key Gemini (sửa chính tả thông minh), Telegram Bot nhận video tự động về điện thoại.</li>
               </ul>
