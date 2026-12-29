@@ -1920,7 +1920,7 @@ _OUTRO_RULES: Tuple[Tuple[Tuple[str, ...], str], ...] = (
         (
             "tiết kiệm",
             "chi tiêu",
-            "tài chính",
+            "tài chính cá nhân",
             "thuê trọ",
             "mua nhà",
             "tiền nhà",
@@ -1929,9 +1929,8 @@ _OUTRO_RULES: Tuple[Tuple[Tuple[str, ...], str], ...] = (
             "nợ ",
             "để dành",
             "15tr",
-            "lương ",
         ),
-        "Tầm thu nhập này bạn chia tiền sao cho dư được chút đỉnh? Comment bí quyết cho Mèo biết nha 🐾",
+        "Tầm thu nhập này bạn chia tiền sao cho dư được chút đỉnh? Comment bí quyết cho mình biết nha 👇",
     ),
     (
         (
@@ -1948,7 +1947,7 @@ _OUTRO_RULES: Tuple[Tuple[Tuple[str, ...], str], ...] = (
             "hợp đồng",
             "yêu nhau",
         ),
-        "Nếu là bạn trong chuyện này thì bạn xử lý sao? Kể Mèo nghe bên dưới nha 🐾",
+        "Nếu là bạn trong chuyện này thì bạn xử lý sao? Kể mình nghe bên dưới nha 👇",
     ),
     (
         (
@@ -1964,7 +1963,7 @@ _OUTRO_RULES: Tuple[Tuple[Tuple[str, ...], str], ...] = (
             "phỏng vấn",
             "tăng ca",
         ),
-        "Đi làm gặp tình huống này bạn chọn nhịn cho êm hay nói thẳng? Comment cho Mèo biết nha 🐾",
+        "Đi làm gặp tình huống này bạn chọn nhịn cho êm hay nói thẳng? Comment cho mình biết nha 👇",
     ),
     (
         (
@@ -1978,7 +1977,7 @@ _OUTRO_RULES: Tuple[Tuple[Tuple[str, ...], str], ...] = (
             "lấy vợ",
             "vợ chồng",
         ),
-        "Chuyện gia đình đúng là khó xử nhỉ... Bạn thấy sao mới vẹn đôi đường? Comment nha 🐾",
+        "Chuyện gia đình đúng là khó xử nhỉ... Bạn thấy sao mới vẹn đôi đường? Comment cho mình biết nha 👇",
     ),
     (
         (
@@ -1993,16 +1992,16 @@ _OUTRO_RULES: Tuple[Tuple[Tuple[str, ...], str], ...] = (
             "thi cử",
             "học hành",
         ),
-        "Ai cũng từng có lúc nặng lòng như vậy nhỉ... Comment tâm sự cùng Mèo cho nhẹ bớt nha 🐾",
+        "Ai cũng từng có lúc nặng lòng như vậy nhỉ... Comment tâm sự cùng mình cho nhẹ bớt nha 👇",
     ),
 )
 
 _OUTRO_TOPIC_FALLBACKS: Dict[str, str] = {
-    "affiliate": "Có bà nào dùng thử món này chưa cho Mèo xin review thật nhé? Comment bên dưới nha 🐾",
-    "tai_chinh": "Tầm thu nhập này bạn chia tiền sao cho dư được chút đỉnh? Comment bí quyết cho Mèo biết nha 🐾",
-    "tinh_yeu": "Nếu là bạn trong chuyện này thì bạn xử lý sao? Kể Mèo nghe bên dưới nha 🐾",
-    "cong_so": "Đi làm gặp tình huống này bạn chọn nhịn cho êm hay nói thẳng? Comment cho Mèo biết nha 🐾",
-    "tam_su": "Ai cũng từng có lúc nặng lòng như vậy nhỉ... Comment tâm sự cùng Mèo cho nhẹ bớt nha 🐾",
+    "affiliate": "Có bà nào dùng thử món này chưa cho mình xin review thật nhé? Comment bên dưới nha 👇",
+    "tai_chinh": "Tầm thu nhập này bạn chia tiền sao cho dư được chút đỉnh? Comment bí quyết cho mình biết nha 👇",
+    "tinh_yeu": "Nếu là bạn trong chuyện này thì bạn xử lý sao? Kể mình nghe bên dưới nha 👇",
+    "cong_so": "Đi làm gặp tình huống này bạn chọn nhịn cho êm hay nói thẳng? Comment cho mình biết nha 👇",
+    "tam_su": "Ai cũng từng có lúc nặng lòng như vậy nhỉ... Comment tâm sự cùng mình cho nhẹ bớt nha 👇",
 }
 
 
