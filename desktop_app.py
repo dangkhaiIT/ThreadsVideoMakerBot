@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import platform
+import shutil
 import socket
 import subprocess
 import sys
@@ -80,19 +81,27 @@ def _prepare_runtime_dirs() -> tuple[Path, Path]:
     (data_dir / "results" / "threads").mkdir(parents=True, exist_ok=True)
     (data_dir / "video_creation" / "data").mkdir(parents=True, exist_ok=True)
     os.environ["THREADS_DATA_DIR"] = str(data_dir)
-    for folder_name in ("assets", "voices", "fonts", "video_creation"):
-        src = bundle_dir / folder_name
-        dst = data_dir / folder_name
-        if src.exists() and not dst.exists():
-            try:
-                dst.symlink_to(src)
-            except Exception:
-                pass
+    # Keep generated media outside the signed bundle, including on Windows.
+    assets = data_dir / "assets"
+    if assets.is_symlink() and not assets.exists():
+        assets.unlink()
+    if assets.is_symlink() and assets.resolve() == (bundle_dir / "assets").resolve():
+        assets.unlink()
+    assets.mkdir(exist_ok=True)
+    fonts = bundle_dir / "fonts"
+    if fonts.is_dir() and not (data_dir / "fonts").exists():
+        shutil.copytree(fonts, data_dir / "fonts", dirs_exist_ok=True)
     return bundle_dir, data_dir
 
 
 def main() -> None:
     bundle_dir, root_dir = _prepare_runtime_dirs()
+    tools = [bundle_dir / "bin"]
+    if sys.platform == "darwin":
+        tools.extend([Path("/opt/homebrew/bin"), Path("/usr/local/bin")])
+    os.environ["PATH"] = os.pathsep.join([
+        *(str(path) for path in tools if path.is_dir()), os.environ.get("PATH", "")
+    ])
     os.chdir(root_dir)
     for p in (str(bundle_dir), str(root_dir)):
         if p not in sys.path:

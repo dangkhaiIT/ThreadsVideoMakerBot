@@ -374,6 +374,13 @@ def generate_threads_tts(
         model=ai_spellcheck_model,
     )
 
+    # Keep the screenshot and original post intact. Add narration after spellchecking.
+    if threads_obj.get("opening_hook"):
+        corrected_texts = [
+            f"{_finalize_spoken_punctuation(threads_obj['opening_hook'])} {text}" if name == "title" else text
+            for (name, _, _), text in zip(cleaned_items, corrected_texts)
+        ]
+
     concat_files: List[Path] = []
     segments: List[Tuple[Path, float, float]] = []
     current_t = 0.0
@@ -536,7 +543,7 @@ def generate_threads_tts(
 
     has_product_ad = bool(
         goal_norm in ("affiliate_ad", "affiliate_reviews")
-        and ((product_image or "").strip() or (product_url or "").strip() or (product_title or "").strip())
+        and ((product_image or "").strip() or (product_url or "").strip() or (product_title or "").strip() or (product_pitch or "").strip())
     )
     clean_outro = "" if has_product_ad else resolve_outro_text_for_threads(
         threads_obj=threads_obj,
@@ -589,7 +596,7 @@ def generate_threads_tts(
     clean_prod_title = (product_title or "").strip()
     clean_prod_pitch = (product_pitch or "").strip()
 
-    if clean_prod_img:
+    if clean_prod_img or has_product_ad:
         prod_png = png_dir / "product_showcase.png"
         created_prod = create_product_showcase_card(
             prod_png,
@@ -597,6 +604,11 @@ def generate_threads_tts(
             product_title=clean_prod_title,
             theme=card_theme,
         )
+        if not created_prod and has_product_ad:
+            caption = clean_prod_title or clean_prod_pitch
+            if not caption:
+                raise ValueError("Không tải được ảnh sản phẩm. Hãy kiểm tra ảnh hoặc nhập tên sản phẩm.")
+            created_prod = create_subtitle_card_image(prod_png, caption, badge_text="SẢN PHẨM")
         if created_prod and created_prod.is_file():
             pitch_raw = clean_prod_pitch
             if not pitch_raw:
@@ -1490,13 +1502,13 @@ def render_threads_video(
         current_v = base_stream
 
     # Card PNG inputs
-    card_w_target = _even(int(width * (0.91 if layout == "overlay" else 0.90)))
+    card_w_target = _even(int(width * (0.91 if layout in ("overlay", "top") else 0.90)))
     max_card_h = max(240, (video_y - 110) if layout == "split" else int(height * 0.65))
 
     for seg_idx, (png_path, start_t, end_t) in enumerate(segments):
         overlay_png = (
             _add_card_shadow(png_path, temp_dir / f"shadow_{seg_idx}.png")
-            if layout == "overlay"
+            if layout in ("overlay", "top")
             else png_path
         )
         with Image.open(overlay_png) as im:
@@ -1517,7 +1529,7 @@ def render_threads_video(
             # Anchor compact subtitle pill in lower-third safe zone above TikTok UI bar.
             card_y = max(140, height - scaled_h - 330)
         else:
-            card_y = (height - scaled_h) // 2
+            card_y = int(height * 0.06) if layout == "top" else (height - scaled_h) // 2
 
         cmd.extend(["-loop", "1", "-t", f"{total_duration:.3f}", "-i", str(overlay_png)])
         card_idx = input_idx
@@ -1693,6 +1705,15 @@ def render_threads_video(
                 )
         except Exception:
             pass
+    # Persist publishing metadata alongside the video, outside disposable temp files.
+    final_path.with_suffix(".source.json").write_text(
+        json.dumps({
+            "thread_title": threads_obj.get("thread_title", ""),
+            "thread_author": threads_obj.get("thread_author", ""),
+            "thread_url": threads_obj.get("thread_url", ""),
+            "thread_id": threads_obj.get("thread_id", ""),
+        }, ensure_ascii=False, indent=2), encoding="utf-8",
+    )
     return final_path
 
 

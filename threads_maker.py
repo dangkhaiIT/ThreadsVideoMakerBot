@@ -14,6 +14,7 @@ from threads.discovery import (
     discover_threads_posts,
     mark_thread_done,
 )
+from threads.hook_agent import CRITERIA, STYLES, review_post
 from threads.scraper import extract_threads_post, parse_threads_url, save_threads_login_state
 from threads.story_sources import _rebuild_story_pngs
 from threads.telegram_bot import (
@@ -37,10 +38,16 @@ from video_creation.threads_video import (
 )
 
 
+class ReviewSkipped(Exception):
+    """Candidate did not pass the requested editorial filter."""
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Generate vertical Reel/TikTok videos from Threads posts and top comments."
     )
+    parser.add_argument("--hook-style", choices=("off", "auto", *STYLES))
+    parser.add_argument("--min-viral-score", type=int)
     parser.add_argument(
         "url",
         nargs="?",
@@ -187,12 +194,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--max-comments",
         type=int,
         default=8,
-        help="Maximum number of top comments to extract per post (default: 8).",
-    )
-    parser.add_argument(
-        "--selected-comment-ids",
-        default="",
-        help="Comma-separated comment IDs selected from WebApp UI.",
+        help=argparse.SUPPRESS,
     )
     parser.add_argument(
         "--min-length",
@@ -312,7 +314,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--video-goal",
         choices=["view", "affiliate_ad", "affiliate_reviews"],
         default="view",
-        help="Video mode: 'view' (engagement), 'affiliate_ad' (product ad end-card), or 'affiliate_reviews' (positive Threads + 5-star reviews + product ad).",
+        help="Video mode: 'view' (engagement), 'affiliate_ad' (product ad end-card), or 'affiliate_reviews' (supplied reviews + product ad).",
     )
     parser.add_argument(
         "--extra-reviews-json",
@@ -390,7 +392,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--layout",
-        choices=["split", "overlay", "subtitle"],
+        choices=["split", "overlay", "subtitle", "top"],
         default="overlay",
         help="Video layout: 'overlay' (centered card), 'split' (top card + bottom clip), or 'subtitle' (bottom ASMR pill captions). Default: overlay.",
     )
@@ -459,12 +461,9 @@ def _process_single_thread(
     _, shortcode = parse_threads_url(url)
     temp_dir = Path("assets/temp") / shortcode
 
-    raw_sel_ids = [s.strip() for s in str(getattr(args, "selected_comment_ids", "") or "").split(",") if s.strip()]
-    fetch_max_cmts = max(30, int(args.max_comments)) if raw_sel_ids else args.max_comments
-
     threads_obj = extract_threads_post(
         url=url,
-        max_comments=fetch_max_cmts,
+        max_comments=0,
         min_comment_length=args.min_length,
         max_comment_length=args.max_length,
         sort_mode=args.sort,
@@ -478,11 +477,29 @@ def _process_single_thread(
         output_dir=temp_dir,
     )
 
-    if raw_sel_ids:
-        sel_set = set(raw_sel_ids)
-        filtered = [c for c in (threads_obj.get("comments") or []) if str(c.get("comment_id") or "") in sel_set]
-        if filtered or str(getattr(args, "selected_comment_ids", "")).strip() == "__NONE__":
-            threads_obj["comments"] = filtered
+    threads_obj["comments"] = []
+
+    if args.hook_style != "off" or args.min_viral_score:
+        try:
+            scores, hooks, best = review_post(
+                threads_obj["thread_title"], args.topic, args.ai_spellcheck,
+                args.ai_api_key, args.ai_model, blocked_words,
+            )
+        except ValueError as exc:
+            if args.min_viral_score:
+                raise ReviewSkipped(str(exc)) from exc
+            print_substep(f"{exc} Tiếp tục với bài gốc.", style="yellow")
+        else:
+            score = sum(scores)
+            detail = " · ".join(f"{k} {v}/20" for k, v in zip(CRITERIA, scores))
+            print_step(f"Viral Score {score}/100 · {detail}")
+            if score < args.min_viral_score:
+                raise ReviewSkipped(f"{score} dưới ngưỡng {args.min_viral_score}")
+            if args.hook_style != "off":
+                choice = best if args.hook_style == "auto" else STYLES.index(args.hook_style)
+                for i, hook in enumerate(hooks):
+                    print_substep(f"{'✓' if i == choice else '·'} {STYLES[i]} — {hook}")
+                threads_obj["opening_hook"] = hooks[choice]
 
     if str(getattr(args, "layout", "overlay")).strip().lower() == "subtitle":
         _rebuild_story_pngs(
@@ -569,6 +586,13 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
     cfg = _load_auto_config(args.config)
+
+    if args.hook_style is None:
+        args.hook_style = cfg.get("auto_hook_style", "off") if args.auto else "off"
+    if args.min_viral_score is None:
+        args.min_viral_score = int(cfg.get("min_viral_score", 0)) if args.auto else 0
+    if args.hook_style not in ("off", "auto", *STYLES) or not 0 <= args.min_viral_score <= 100:
+        raise ValueError("Kiểm tra kiểu hook và ngưỡng điểm 0–100.")
 
     if args.login:
         save_threads_login_state(args.auth_file, cdp_url=args.cdp or cfg.get("cdp_url") or None)
@@ -916,12 +940,6 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
                     args=args,
                     blocked_words=blocked_words,
                 )
-                if not threads_obj.get("comments"):
-                    print_substep(
-                        f"Skipped {item['post_id']} (no qualifying comments after filtering).",
-                        style="yellow",
-                    )
-                    continue
                 mark_thread_done(
                     done_file=done_path,
                     post_id=threads_obj["thread_id"],
@@ -932,6 +950,9 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
                     title=threads_obj["thread_title"],
                 )
                 rendered_paths.append(out_path)
+            except ReviewSkipped as exc:
+                print_substep(f"Bỏ qua {item['post_id']} — {exc}", style="yellow")
+                continue
             except Exception as exc:
                 print_substep(f"Failed {item['url']} ({exc}); trying next candidate...", style="red")
                 continue

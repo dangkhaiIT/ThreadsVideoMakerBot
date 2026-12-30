@@ -151,6 +151,8 @@ class JobManager:
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
+                    encoding="utf-8", errors="replace",
+                    env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                     bufsize=1,
                 )
                 with self._lock:
@@ -372,7 +374,9 @@ def _build_post_kit_for_video(
     is_ad_video: bool = False,
 ) -> Optional[Dict[str, Any]]:
     post_id = extract_post_id_from_stem(video_path.stem)
-    data_file = ROOT_DIR / "assets" / "temp" / post_id / "threads_data.json"
+    data_file = video_path.with_suffix(".source.json")
+    if not data_file.is_file():
+        data_file = ROOT_DIR / "assets" / "temp" / post_id / "threads_data.json"
     if not data_file.is_file():
         return None
     try:
@@ -741,7 +745,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <header>
     <div>
       <h1>🎬 Threads Video Maker</h1>
-      <div class="subtitle">Tự động lấy bài &amp; top comment trên Threads → Giọng đọc tiếng Việt + Nhạc nền + Video 9:16 (0 token AI)</div>
+      <div class="subtitle">Tự động lấy bài gốc trên Threads → Giọng đọc tiếng Việt + Nhạc nền + Video 9:16 (0 token AI)</div>
     </div>
     <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
       <span class="status-pill"><span id="statusDot" class="dot"></span><span id="statusText">Sẵn sàng</span></span>
@@ -783,6 +787,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div id="tab-single" class="tab-pane active">
         <label>Link bài viết Threads</label>
         <input id="s_url" type="text" placeholder="https://www.threads.com/@user/post/..." />
+        <label for="s_hook">Câu mở đầu AI · Hook</label>
+          <select id="s_hook">
+            <option value="off">Giữ nguyên bài gốc</option>
+            <option value="auto">AI chọn 1 trong 3 câu</option>
+            <option value="drama">Kịch tính</option>
+            <option value="curiosity">Gợi tò mò</option>
+            <option value="debate">Gợi tranh luận</option>
+          </select>
+        <div class="subtitle">Bật AI sửa chính tả để tạo hook. Xem 3 câu và điểm trong nhật ký khi chạy.</div>
         <div class="actions" style="margin-top:12px;">
           <button id="btnRunSingle" class="btn btn-primary" onclick="runSingle()">▶ Tạo Video từ Link</button>
           <button class="btn btn-danger" onclick="stopJob()">⏹ Dừng</button>
@@ -863,6 +876,22 @@ HTML_PAGE = r"""<!DOCTYPE html>
             </div>
           </div>
         </div>
+
+        <div class="row">
+          <div><label for="a_hook">Câu mở đầu AI · Hook</label>
+          <select id="a_hook">
+            <option value="off">Giữ nguyên bài gốc</option>
+            <option value="auto">AI chọn 1 trong 3 câu</option>
+            <option value="drama">Kịch tính</option>
+            <option value="curiosity">Gợi tò mò</option>
+            <option value="debate">Gợi tranh luận</option>
+          </select></div>
+          <div>
+            <label for="a_score">Viral Score tối thiểu · 0 để tắt lọc</label>
+            <input type="number" id="a_score" min="0" max="100" value="0" required />
+          </div>
+        </div>
+        <div class="subtitle">Dùng AI sửa chính tả để đánh giá trước khi đọc. Điểm chỉ để tham khảo. Khi bật lọc, bài thiếu điểm sẽ bị bỏ qua.</div>
 
         <label>Từ khoá chặn (bỏ qua bài/comment rác)</label>
         <input id="a_blocked" type="text" />
@@ -1113,12 +1142,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <label>Thứ tự comment</label>
+      <div hidden>
       <select id="v_sort">
         <option value="auto">🤖 Tự động (Bài lớn theo Tim / Bài nhỏ theo Hàng đầu)</option>
         <option value="likes">Nhiều tim nhất lên trước</option>
         <option value="top">Theo thứ tự "Hàng đầu" của Threads</option>
-      </select>
+      </select></div>
 
       <div class="row">
         <div>
@@ -1290,7 +1319,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
       <div class="row">
         <div>
-          <label>Giọng 2 - Comment / Người 2</label>
+          <label>Giọng 2 · Kể chuyện</label>
           <select id="v_comment_tts" onchange="syncVoiceOptions()">
             <option value="">Giống giọng 1 (1 giọng cả video)</option>
             <option value="vieneu">VieNeu-TTS (Offline 0đ • Clone / Preset)</option>
@@ -1299,7 +1328,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           </select>
         </div>
         <div>
-          <label>Chọn giọng 2 (Người bình luận)</label>
+          <label>Chọn giọng 2 (Kể chuyện)</label>
           <div style="display:flex; gap:6px;">
             <select id="v_comment_voice"></select>
             <button type="button" class="btn btn-secondary" style="padding:8px 10px;white-space:nowrap;" onclick="previewVoice('comment')">🔊 Nghe thử</button>
@@ -1315,7 +1344,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       </div>
 
       <div class="row">
-        <div>
+        <div hidden>
           <label>Số Top Comment tối đa</label>
           <input id="v_max_comments" type="number" min="1" max="20" value="8" />
         </div>
@@ -1422,7 +1451,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         outro_text: 'auto',
         max_duration: 75,
         max_comments: 6,
-        alertMsg: '✅ Đã bật & lưu Chuẩn TikTok (@tiemnhameo.rcm): Trần 75s (vùng 35s-70s triệu view) + 6 comment chất!',
+        alertMsg: '✅ Đã bật & lưu Chuẩn TikTok (@tiemnhameo.rcm): Trần 75s (vùng 35s-70s triệu view)!',
       },
       youtube: {
         keywords: 'tâm sự,đi làm,sa thải,lương tháng,chi tiêu,tình yêu',
@@ -1743,6 +1772,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
       feed: document.getElementById('a_feed').checked,
       vietnamese_only: document.getElementById('a_vi_only').checked,
       count: Number(document.getElementById('a_count').value || 2),
+      auto_hook_style: document.getElementById('a_hook').value,
+      min_viral_score: Number(document.getElementById('a_score').value),
       min_likes: Number(document.getElementById('a_min_likes').value || 50),
       min_replies: Number(document.getElementById('a_min_replies').value || 10),
       blocked_words: splitCsv(document.getElementById('a_blocked').value),
@@ -1819,6 +1850,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     localMedia = mres || localMedia;
     document.getElementById('a_keywords').value = (cfg.keywords || []).join(', ');
     document.getElementById('a_users').value = (cfg.users || []).join(', ');
+    document.getElementById('a_hook').value = cfg.auto_hook_style || 'off';
+    document.getElementById('a_score').value = cfg.min_viral_score ?? 0;
     document.getElementById('a_count').value = cfg.count ?? 2;
     document.getElementById('a_min_likes').value = cfg.min_likes ?? 50;
     document.getElementById('a_min_replies').value = cfg.min_replies ?? 10;
@@ -1915,9 +1948,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
   async function runSingle() {
     const url = document.getElementById('s_url').value.trim();
     if (!url) { alert('Bạn chưa dán link Threads!'); return; }
+    const hook_style = document.getElementById('s_hook').value;
+    if (hook_style !== 'off' && document.getElementById('v_ai_provider').value === 'none')
+      return alert('Chọn nhà cung cấp AI ở mục sửa chính tả trước khi tạo hook.');
     const shared = collectSharedConfig();
     await api('/api/config', 'POST', shared);
-    const res = await api('/api/run', 'POST', { mode: 'single', url, ...shared });
+    const res = await api('/api/run', 'POST', { mode: 'single', url, hook_style, ...shared });
     if (!res.ok) alert(res.error || 'Không thể chạy');
     refreshStatus();
   }
@@ -1980,6 +2016,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
   }
 
   async function runAuto() {
+    const score = document.getElementById('a_score');
+    if (!score.reportValidity()) return;
+    if ((Number(score.value) || document.getElementById('a_hook').value !== 'off')
+        && document.getElementById('v_ai_provider').value === 'none')
+      return alert('Chọn nhà cung cấp AI ở mục sửa chính tả để tạo hook hoặc chấm điểm.');
     await api('/api/config', 'POST', collectSharedConfig());
     const res = await api('/api/run', 'POST', { mode: 'auto' });
     if (!res.ok) alert(res.error || 'Không thể chạy');
@@ -3123,6 +3164,22 @@ _TIKTOK_UPLOAD_JOBS: Dict[str, Dict[str, Any]] = {}
 _TIKTOK_UPLOAD_LOCK = threading.Lock()
 
 
+def _desktop_product_args(data: Dict[str, Any]) -> List[str]:
+    goal = str(data.get("video_goal") or "view")
+    if goal == "view":
+        return ["--video-goal", "view"]
+    if goal not in ("affiliate_ad", "affiliate_reviews"):
+        raise ValueError("Chế độ video không hợp lệ.")
+    args = ["--video-goal", goal]
+    for key in ("product_title", "product_image", "product_pitch"):
+        value = str(data.get(key) or "").strip()
+        if value:
+            args.append(f"--{key.replace('_', '-')}={value}")
+    if len(args) == 2:
+        raise ValueError("Nhập tên, ảnh hoặc lời giới thiệu sản phẩm trước khi tạo video.")
+    return args
+
+
 class ThreadsGUIHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         return
@@ -3214,6 +3271,15 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/studio-logo.png":
+            body = (Path(__file__).resolve().parent / "threads" / "studio-logo.png").read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "private, max-age=86400")
             self.end_headers()
             self.wfile.write(body)
             return
@@ -3486,8 +3552,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             try:
                 post = extract_threads_post(
                     url=url,
-                    max_comments=30,
-                    scroll_rounds=5,
+                    max_comments=0,
+                    scroll_rounds=1,
                     mask_author=bool(data.get("hide_author", True)),
                     headless=True,
                     storage_state="threads_auth.json",
@@ -3512,27 +3578,28 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "Thiếu link Threads."}, status=400)
                 return
             cfg_now = _read_auto_config()
-            sel_ids = data.get("selected_comment_ids")
-            sel_arg = ",".join(str(x) for x in sel_ids) if isinstance(sel_ids, list) and sel_ids else "__NONE__"
             args = [
                 url,
                 "--tts", str(data.get("tts") or "vieneu"),
                 "--voice", str(data.get("voice") or "clone:nho-ngot-ngao"),
                 "--speed", str(data.get("speed") or 1.15),
-                "--layout", str(data.get("layout") or "overlay"),
+                "--layout", "overlay" if data.get("layout") == "center" else "top",
                 "--card-theme", str(data.get("card_theme") or "light"),
                 "--bg-audio-preset", str(data.get("bg_audio_preset") or "lofi"),
                 "--bg-volume", str(data.get("bg_volume") if data.get("bg_volume") is not None else 0.28),
-                "--max-comments", "30",
-                "--selected-comment-ids", sel_arg,
-                "--max-duration", "95",
+                "--max-duration", str(data.get("max_duration", 95)),
+                "--hook-style", str(data.get("hook_style", "off")),
                 "--sort", str(data.get("sort") or "top"),
                 "--outro-text", "none",
-                "--video-goal", "view",
             ]
+            try:
+                args.extend(_desktop_product_args(data))
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
             ai_p = str(data.get("ai_spellcheck_provider") or "gemini")
+            args.extend(["--ai-spellcheck", ai_p])
             if ai_p != "none":
-                args.extend(["--ai-spellcheck", ai_p])
                 if cfg_now.get("ai_spellcheck_api_key"):
                     args.extend(["--ai-api-key", str(cfg_now["ai_spellcheck_api_key"])])
             if data.get("bg_video_preset"):
@@ -3672,6 +3739,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     "--max-duration", str(data.get("max_duration", 120)),
                     "--sort", str(data.get("sort", "likes")),
                 ]
+                if data.get("hook_style"):
+                    args.extend(["--hook-style", str(data["hook_style"])])
                 if data.get("director_prompt"):
                     args.extend(["--director-prompt", str(data["director_prompt"])])
                 outro_val = str(data.get("outro_text") or "").strip()
@@ -3696,7 +3765,7 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     args.append("--alternate-voices")
                 if data.get("ai_spellcheck_provider") and data.get("ai_spellcheck_provider") != "none":
                     args.extend(["--ai-spellcheck", str(data["ai_spellcheck_provider"])])
-                if data.get("ai_spellcheck_api_key"):
+                if data.get("ai_spellcheck_api_key") and "***" not in str(data["ai_spellcheck_api_key"]):
                     args.extend(["--ai-api-key", str(data["ai_spellcheck_api_key"])])
                 if data.get("ai_spellcheck_model"):
                     args.extend(["--ai-model", str(data["ai_spellcheck_model"])])
