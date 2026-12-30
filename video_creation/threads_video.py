@@ -895,7 +895,7 @@ def record_recent_bg_clips(clips: List[Path]) -> None:
         if name in hist:
             hist.remove(name)
         hist.append(name)
-    state["clips"] = hist[-18:]
+    state["clips"] = hist[-80:]
     _save_recent_bg_state(state)
 
 
@@ -1082,12 +1082,27 @@ def resolve_background_video(
         record_recent_bg_clips([local])
         return local
 
+    bg_dir = Path("assets/backgrounds/video")
     if preset in ("auto-rotate", "auto-rotate-tiktok", "auto-rotate-youtube"):
+        # Pick directly from ALL clean local clips not used in the last 80 renders (zero repeats!)
+        if bg_dir.is_dir():
+            all_clips = [
+                f for f in bg_dir.iterdir()
+                if f.is_file() and f.suffix.lower() in VIDEO_EXTS and f.stat().st_size > 50_000
+            ]
+            if preset == "auto-rotate-tiktok" and len(all_clips) >= 10:
+                non_anime = [f for f in all_clips if not f.name.startswith("auto_anime_")]
+                if non_anime:
+                    all_clips = non_anime
+            fresh, _ = _rank_by_recency(all_clips)
+            if fresh:
+                chosen = random.choice(fresh)
+                record_recent_bg_clips([chosen])
+                print_substep(f"🎞️ Chọn nền MỚI không trùng ({len(fresh)} clip chưa dùng): {chosen.name}", style="cyan")
+                return chosen
         ch_key = preset.replace("auto-rotate-", "") if "-" in preset[len("auto-rotate") :] else "all"
         preset = pick_rotating_bg_preset(ch_key)
         print_substep(f"🎲 Xoay vòng kiểu nền ({ch_key}): {preset}", style="cyan")
-
-    bg_dir = Path("assets/backgrounds/video")
     if preset == "auto-director" or director_prompt.strip():
         plan = build_video_edit_plan(
             threads_obj=threads_obj,
