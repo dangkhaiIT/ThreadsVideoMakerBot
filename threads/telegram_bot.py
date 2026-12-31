@@ -2341,6 +2341,8 @@ def _run_telegram_poll_loop(
                         "  <code>/radar</code> — Top chủ đề hot đang hợp gu từ Bộ nhớ Agent\n"
                         "• <b>Sửa code từ xa (Codex CLI — chỉ chủ sở hữu):</b>\n"
                         "  <code>/code &lt;yêu cầu sửa code&gt;</code> — Tạo branch riêng, chạy test &amp; đẩy lên GitHub\n"
+                        "• <b>Story2D Studio (hoạt hình 2D kiểu Hồ Sơ Ma):</b>\n"
+                        "  <code>/2d &lt;tiêu đề&gt; | &lt;phụ đề&gt; | &lt;kịch bản&gt;</code> — Render video 2D dọc gửi thẳng về đây\n"
                         "• Hoặc dán trực tiếp link Threads để dựng video + nhận bộ copy TikTok/YouTube + Bình luận ghim!",
                     )
                 elif text.startswith("/phantichtiktok") or text.startswith("/phantich"):
@@ -2687,6 +2689,45 @@ def _run_telegram_poll_loop(
                     from threads.agent_skills import build_trend_radar_telegram
 
                     client.send_message(sender_chat_id, build_trend_radar_telegram())
+                elif text.startswith(("/2d", "/story2d")):
+                    from threads.story2d_skill import (
+                        check_story2d_readiness,
+                        format_story2d_not_ready,
+                        parse_2d_command,
+                        render_story2d_video,
+                    )
+
+                    raw_2d = text.split(maxsplit=1)[1] if len(text.split(maxsplit=1)) > 1 else ""
+                    parsed_2d = parse_2d_command(raw_2d)
+                    if not parsed_2d["script"]:
+                        st_2d = check_story2d_readiness()
+                        client.send_message(
+                            sender_chat_id,
+                            (
+                                "👻 <b>Story2D Studio sẵn sàng!</b>\nCú pháp: <code>/2d ĐÊM THỨ HAI. | BÓNG ĐÈN | Kịch bản...</code>"
+                                if st_2d["ok"]
+                                else format_story2d_not_ready(st_2d)
+                            ),
+                        )
+                    else:
+                        client.send_message(
+                            sender_chat_id,
+                            f"👻 Đang render video 2D <b>{html.escape(parsed_2d['title'])}</b>...",
+                        )
+                        res_2d = render_story2d_video(
+                            title=parsed_2d["title"],
+                            subtitle=parsed_2d["subtitle"],
+                            script=parsed_2d["script"],
+                        )
+                        if not res_2d.get("ok"):
+                            err = str(res_2d.get("error") or "Lỗi không rõ.")
+                            client.send_message(sender_chat_id, err if res_2d.get("html") else f"❌ {html.escape(err)}")
+                        else:
+                            client.send_video(
+                                sender_chat_id,
+                                Path(res_2d["path"]),
+                                caption=f"👻 <b>{html.escape(parsed_2d['title'])}</b>\n<i>{html.escape(parsed_2d['subtitle'])}</i>",
+                            )
                 elif text.startswith("/code"):
                     from threads.code_agent import check_codex_readiness, format_readiness_error, run_codex_task
 
