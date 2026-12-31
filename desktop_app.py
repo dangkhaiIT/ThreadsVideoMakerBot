@@ -123,12 +123,28 @@ def main() -> None:
     port = 4500
     server = None
     if not _is_existing_app_running(port):
-        from threads_gui import ThreadingHTTPServer as _Srv, ThreadsGUIHandler
+        from threads_gui import (
+            AUTO_CONFIG_PATH as _AUTO_CFG_PATH,
+            TG_BOT as _TG_BOT,
+            ThreadingHTTPServer as _Srv,
+            ThreadsGUIHandler,
+            load_runtime_config as _load_rt_cfg,
+        )
 
         port = _pick_free_port(4500)
         server = _Srv(("127.0.0.1", port), ThreadsGUIHandler)
         t = threading.Thread(target=server.serve_forever, daemon=True)
         t.start()
+        try:
+            cfg = _load_rt_cfg(_AUTO_CFG_PATH)
+            if (
+                str(cfg.get("telegram_bot_token", "")).strip()
+                and str(cfg.get("telegram_chat_id", "")).strip()
+                and cfg.get("telegram_auto_schedule")
+            ):
+                _TG_BOT.start()
+        except Exception:
+            pass
         time.sleep(0.35)
 
     app_url = f"http://127.0.0.1:{port}/app?hw_id={urllib.parse.quote(hw_id)}"
