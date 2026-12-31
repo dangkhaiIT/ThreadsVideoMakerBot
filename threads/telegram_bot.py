@@ -2139,6 +2139,27 @@ def _run_telegram_poll_loop(
         subs = [str(s).strip() for s in state.get("subscribers", []) if str(s).strip()]
         daily_recipients = sorted({*( [chat_id] if chat_id else [] ), *(subs if is_public else [])})
 
+        # Auto Hub Report at 08:30 and 21:00 (Vietnam time UTC+7)
+        if chat_id:
+            try:
+                from datetime import timedelta, timezone
+
+                vn_now = datetime.now(timezone(timedelta(hours=7)))
+                slot = ""
+                if (vn_now.hour, vn_now.minute) >= (8, 30) and (vn_now.hour, vn_now.minute) < (8, 35):
+                    slot = f"{vn_now.strftime('%Y-%m-%d')}-0830"
+                elif (vn_now.hour, vn_now.minute) >= (21, 0) and (vn_now.hour, vn_now.minute) < (21, 5):
+                    slot = f"{vn_now.strftime('%Y-%m-%d')}-2100"
+                if slot and state.get("last_hub_report_slot") != slot:
+                    from threads.agent_skills import build_daily_hub_report
+                    from threads.publish_tracker import build_publish_report
+
+                    client.send_message(chat_id, build_daily_hub_report(cfg, publish_report=build_publish_report()))
+                    state["last_hub_report_slot"] = slot
+                    _save_json_dict(state_file, state)
+            except Exception:
+                pass
+
         # Check daily scheduled push / auto-build
         if daily_recipients and _should_run_daily_schedule(cfg, state):
             sched_mode = str(cfg.get("telegram_schedule_mode", "auto_render") or "auto_render")
@@ -2309,6 +2330,12 @@ def _run_telegram_poll_loop(
                         "• <b>Dạy &amp; nuôi bộ nhớ Agent:</b>\n"
                         "  <code>/teach &lt;ghi chú gu/quy tắc&gt;</code> — Lưu quy tắc dài hạn cho Agent\n"
                         "  <code>/memory</code> (hoặc <code>/nho</code>) — Xem những gì Agent đã học từ 👍/👎\n"
+                        "• <b>Báo cáo &amp; Bán hàng (Toolmmo Studio):</b>\n"
+                        "  <code>/baocao</code> — Báo cáo kho video + doanh thu + bộ nhớ Agent (tự gửi 08:30 &amp; 21:00)\n"
+                        "  <code>/doanhthu</code> — Kiểm tra đơn hàng &amp; doanh thu Key Toolmmo Studio\n"
+                        "• <b>Đăng đa kênh qua Buffer API (non-tech):</b>\n"
+                        "  <code>/buffer</code> — Kiểm tra kết nối &amp; danh sách kênh Buffer\n"
+                        "  <code>/bufferpost &lt;channel_id&gt; | &lt;link_mp4&gt; | &lt;caption&gt;</code> — Đẩy video vào Buffer\n"
                         "• Hoặc dán trực tiếp link Threads để dựng video + nhận bộ copy TikTok/YouTube + Bình luận ghim!",
                     )
                 elif text.startswith("/phantichtiktok") or text.startswith("/phantich"):
@@ -2605,6 +2632,44 @@ def _run_telegram_poll_loop(
                     from threads.agent_memory import format_memory_telegram
 
                     client.send_message(sender_chat_id, format_memory_telegram())
+                elif text.startswith(("/baocao", "/hub")):
+                    from threads.agent_skills import build_daily_hub_report
+                    from threads.publish_tracker import build_publish_report
+
+                    pub_rep = build_publish_report()
+                    client.send_message(sender_chat_id, build_daily_hub_report(cfg, publish_report=pub_rep))
+                elif text.startswith(("/doanhthu", "/sales")):
+                    from threads.agent_skills import format_sales_telegram
+
+                    client.send_message(sender_chat_id, format_sales_telegram(cfg))
+                elif text.startswith("/bufferpost"):
+                    from threads.buffer_uploader import create_buffer_video_post, resolve_buffer_api_key
+
+                    raw_arg = text.split(maxsplit=1)[1] if len(text.split(maxsplit=1)) > 1 else ""
+                    parts_bp = [p.strip() for p in raw_arg.split("|", 2)]
+                    if len(parts_bp) < 3 or not all(parts_bp):
+                        client.send_message(
+                            sender_chat_id,
+                            "ℹ️ Cú pháp: <code>/bufferpost &lt;channel_id&gt; | &lt;link_mp4_cong_khai&gt; | &lt;caption&gt;</code>",
+                        )
+                    else:
+                        try:
+                            post = create_buffer_video_post(
+                                api_key=resolve_buffer_api_key(cfg),
+                                channel_id=parts_bp[0],
+                                video_url=parts_bp[1],
+                                text=parts_bp[2],
+                            )
+                            client.send_message(
+                                sender_chat_id,
+                                f"✅ Đã đẩy video vào Buffer!\n• Post ID: <code>{html.escape(str(post.get('id') or ''))}</code>\n• Trạng thái: <code>{html.escape(str(post.get('status') or 'queued'))}</code>",
+                            )
+                        except Exception as exc:
+                            client.send_message(sender_chat_id, f"❌ Lỗi Buffer: <code>{html.escape(str(exc)[:220])}</code>")
+                elif text.startswith("/buffer"):
+                    from threads.buffer_uploader import format_buffer_status_telegram
+
+                    client.send_message(sender_chat_id, format_buffer_status_telegram(cfg))
                 elif text.startswith(("/reply", "/rep")):
                     raw_parts = text.split(maxsplit=1)
                     body_txt = raw_parts[1].strip() if len(raw_parts) > 1 else ""
