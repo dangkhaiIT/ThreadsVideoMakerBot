@@ -2020,6 +2020,13 @@ def _deliver_rendered_video_to_telegram(
                 {"text": "🗑️ Xoá", "callback_data": f"del:{pid_key}"},
             ]
         )
+    if len(f"mem:dislike:{pid_key}") <= 64:
+        kb_rows.append(
+            [
+                {"text": "👍 Gu này ngon", "callback_data": f"mem:like:{pid_key}"},
+                {"text": "👎 Né dạng này", "callback_data": f"mem:dislike:{pid_key}"},
+            ]
+        )
     kit_markup = {"inline_keyboard": kb_rows} if kb_rows else None
     client.send_message(chat_id, kit_msg, reply_markup=kit_markup)
 
@@ -2299,6 +2306,9 @@ def _run_telegram_poll_loop(
                         "• <b>Trợ lý trả lời comment (an toàn 100%):</b>\n"
                         "  <code>/reply nội dung bình luận</code> — Gợi ý 3 kiểu trả lời giọng Mèo bấm-là-copy\n"
                         "  Hoặc <b>gửi thẳng ảnh chụp bình luận TikTok/YouTube</b> vào đây để AI đọc &amp; soạn sẵn!\n"
+                        "• <b>Dạy &amp; nuôi bộ nhớ Agent:</b>\n"
+                        "  <code>/teach &lt;ghi chú gu/quy tắc&gt;</code> — Lưu quy tắc dài hạn cho Agent\n"
+                        "  <code>/memory</code> (hoặc <code>/nho</code>) — Xem những gì Agent đã học từ 👍/👎\n"
                         "• Hoặc dán trực tiếp link Threads để dựng video + nhận bộ copy TikTok/YouTube + Bình luận ghim!",
                     )
                 elif text.startswith("/phantichtiktok") or text.startswith("/phantich"):
@@ -2575,6 +2585,26 @@ def _run_telegram_poll_loop(
                             client.send_message(sender_chat_id, f"❌ Không lấy/dựng được bài từ link: {exc}")
                         finally:
                             update_state(active_job=None, last_finished_at=int(time.time()))
+                elif text.startswith(("/teach", "/day")):
+                    from threads.agent_memory import add_lesson, format_memory_telegram
+
+                    parts = text.split(maxsplit=1)
+                    note = parts[1].strip() if len(parts) > 1 else ""
+                    if not note:
+                        client.send_message(
+                            sender_chat_id,
+                            "ℹ️ Cách dùng: <code>/teach ưu tiên bài tâm sự công sở dưới 90s, né chủ đề chính trị</code>",
+                        )
+                    else:
+                        add_lesson(note)
+                        client.send_message(
+                            sender_chat_id,
+                            f"🧠 Đã ghi nhớ: <i>{html.escape(note)}</i>\n\n{format_memory_telegram()}",
+                        )
+                elif text.startswith(("/memory", "/nho")):
+                    from threads.agent_memory import format_memory_telegram
+
+                    client.send_message(sender_chat_id, format_memory_telegram())
                 elif text.startswith(("/reply", "/rep")):
                     raw_parts = text.split(maxsplit=1)
                     body_txt = raw_parts[1].strip() if len(raw_parts) > 1 else ""
@@ -2792,6 +2822,27 @@ def _run_telegram_poll_loop(
                         )
                     except Exception:
                         pass
+                    continue
+
+                if cb_data.startswith("mem:"):
+                    from threads.agent_memory import record_feedback
+
+                    parts = cb_data.split(":", 2)
+                    kind = parts[1] if len(parts) > 1 else "like"
+                    pid_val = parts[2] if len(parts) > 2 else ""
+                    mp4_path = find_video_by_id_or_stem(pid_val) if pid_val else None
+                    label = mp4_path.stem.replace("_", " ") if mp4_path else pid_val
+                    if mp4_path:
+                        src_json = mp4_path.with_suffix(".source.json")
+                        if src_json.is_file():
+                            try:
+                                meta = json.loads(src_json.read_text(encoding="utf-8"))
+                                label = str(meta.get("thread_title") or label)
+                            except Exception:
+                                pass
+                    record_feedback(kind=kind, label=label)
+                    toast = "👍 Đã lưu gu ngon vào bộ nhớ Agent!" if kind == "like" else "👎 Đã ghi nhớ để né dạng bài này!"
+                    client.answer_callback_query(cb_id, toast)
                     continue
 
                 if cb_data.startswith("skip:"):
