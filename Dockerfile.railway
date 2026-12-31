@@ -1,0 +1,51 @@
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    THREADS_NO_BROWSER=1 \
+    THREADS_DATA_DIR=/data
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    fonts-noto-core \
+    fonts-dejavu-core \
+    curl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Lean cloud dependencies (skips heavy torch/transformers/spacy/pywebview for fast Railway builds)
+RUN pip install --no-cache-dir \
+    "playwright==1.49.1" \
+    "edge-tts>=6.1.12" \
+    "gTTS==2.5.4" \
+    "requests==2.32.3" \
+    "Pillow>=10.0.0" \
+    "yt-dlp==2025.10.22" \
+    "moviepy==2.2.1" \
+    "ffmpeg-python==0.2.0" \
+    "rich==13.9.4" \
+    "toml==0.10.2" \
+    "tomlkit==0.13.2" \
+    "praw==7.8.1" \
+    "clean-text==0.6.0" \
+    "unidecode==1.4.0" \
+    "Flask==3.1.1" \
+    "google-api-python-client>=2.100.0" \
+    "google-auth-oauthlib>=1.1.0" \
+    && playwright install chromium \
+    && playwright install-deps chromium
+
+COPY . .
+
+RUN mkdir -p /data/results/threads /data/video_creation/data \
+    results/threads assets/temp assets/backgrounds/video assets/backgrounds/audio video_creation/data
+
+# Symlink persistent config/auth/data files from Railway Volume (/data) into /app
+CMD ["sh", "-c", "mkdir -p /data/results/threads /data/video_creation/data && \
+    [ -f /data/threads_auto.json ] && ln -sf /data/threads_auto.json /app/threads_auto.json || true; \
+    [ -f /data/threads_auth.json ] && ln -sf /data/threads_auth.json /app/threads_auth.json || true; \
+    [ -f /data/threads_tiktok_auth.json ] && ln -sf /data/threads_tiktok_auth.json /app/threads_tiktok_auth.json || true; \
+    [ -d /data/video_creation/data ] && rm -rf /app/video_creation/data && ln -s /data/video_creation/data /app/video_creation/data || true; \
+    exec python -u threads_maker.py --telegram-bot"]
