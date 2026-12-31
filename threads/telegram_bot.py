@@ -2339,6 +2339,8 @@ def _run_telegram_poll_loop(
                         "• <b>Khử mùi AI &amp; Radar xu hướng:</b>\n"
                         "  <code>/humanize &lt;đoạn text&gt;</code> — Viết lại tự nhiên như người (lọc văn AI)\n"
                         "  <code>/radar</code> — Top chủ đề hot đang hợp gu từ Bộ nhớ Agent\n"
+                        "• <b>Sửa code từ xa (Codex CLI — chỉ chủ sở hữu):</b>\n"
+                        "  <code>/code &lt;yêu cầu sửa code&gt;</code> — Tạo branch riêng, chạy test &amp; đẩy lên GitHub\n"
                         "• Hoặc dán trực tiếp link Threads để dựng video + nhận bộ copy TikTok/YouTube + Bình luận ghim!",
                     )
                 elif text.startswith("/phantichtiktok") or text.startswith("/phantich"):
@@ -2685,6 +2687,46 @@ def _run_telegram_poll_loop(
                     from threads.agent_skills import build_trend_radar_telegram
 
                     client.send_message(sender_chat_id, build_trend_radar_telegram())
+                elif text.startswith("/code"):
+                    from threads.code_agent import check_codex_readiness, format_readiness_error, run_codex_task
+
+                    if bool(cfg.get("telegram_public_mode", True)):
+                        client.send_message(sender_chat_id, "⛔ Chặn lệnh <code>/code</code> khi chế độ công khai đang bật.")
+                    else:
+                        task_prompt = text.split(maxsplit=1)[1].strip() if len(text.split(maxsplit=1)) > 1 else ""
+                        if not task_prompt:
+                            st = check_codex_readiness()
+                            client.send_message(
+                                sender_chat_id,
+                                (
+                                    "🧑‍💻 <b>Codex Agent sẵn sàng!</b>\nCú pháp: <code>/code &lt;yêu cầu sửa code&gt;</code>"
+                                    if st["ok"]
+                                    else format_readiness_error(st)
+                                ),
+                            )
+                        else:
+                            client.send_message(
+                                sender_chat_id,
+                                f"🧑‍💻 Đang giao Codex sửa trên nhánh mới:\n<i>{html.escape(task_prompt[:240])}</i>\n(Sẽ báo diff + kết quả test khi xong...)",
+                            )
+                            res = run_codex_task(task_prompt)
+                            if not res.get("ok"):
+                                err = str(res.get("error") or "Lỗi không rõ.")
+                                client.send_message(
+                                    sender_chat_id,
+                                    err if res.get("html") else f"❌ {html.escape(err)}",
+                                )
+                            else:
+                                test_badge = "✅ PASS" if res.get("tests_passed") else "⚠️ CÓ LỖI TEST"
+                                push_badge = f"✅ Đã push nhánh <code>{html.escape(res['branch'])}</code>" if res.get("pushed") else "⚠️ Chưa push được nhánh"
+                                client.send_message(
+                                    sender_chat_id,
+                                    f"🧑‍💻 <b>Codex hoàn tất!</b>\n"
+                                    f"• Repo: <code>{html.escape(res['repo'])}</code>\n"
+                                    f"• Nhánh: {push_badge}\n"
+                                    f"• Test: {test_badge}\n"
+                                    f"<pre>{html.escape(res.get('diff_stat') or '')}</pre>",
+                                )
                 elif text.startswith(("/reply", "/rep")):
                     raw_parts = text.split(maxsplit=1)
                     body_txt = raw_parts[1].strip() if len(raw_parts) > 1 else ""
