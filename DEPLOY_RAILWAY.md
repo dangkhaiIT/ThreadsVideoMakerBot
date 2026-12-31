@@ -1,10 +1,11 @@
 # Triển khai Bot Telegram 24/7 lên Railway (hoặc Coolify / VPS)
 
-`Dockerfile.railway` đã được tối ưu nhẹ (bỏ `torch`, `transformers`, `spacy`, `pywebview`) để build nhanh trên cloud và chạy thẳng **`threads_maker.py --telegram-bot`**.
+`Dockerfile.railway` đã được tối ưu nhẹ (bỏ `torch`, `transformers`, `spacy`, `pywebview`) nhưng **vẫn giữ nguyên `vieneu==3.8.7` (chạy ONNX CPU, không cần `torch`)** để dùng đúng giọng **`clone:nho-ngot-ngao` / `clone:vitkechuyen`**, cache model tại `/data/hf_cache` để không phải tải lại khi redeploy, và chạy thẳng **`threads_maker.py --telegram-bot`**.
 
-> **Khuyến nghị trên cloud:** Trong `threads_auto.json`, đặt `"tts": "edgetts"` (nhẹ, nhanh, 0đ) và **luôn giữ khóa whitelist**:
+> **Bảo mật trên cloud:** Trong `/data/threads_auto.json`, **luôn giữ khóa whitelist**:
 > - `"telegram_public_mode": false`
 > - `"telegram_allowed_chat_ids": ["5531918382"]`
+> - *(Nếu dùng Railway cấu hình thấp thấy render giọng chậm, có thể đổi tạm sang `"tts": "edgetts"`.)*
 
 ## Bước 1 — Tạo project trên Railway
 1. Đăng nhập https://railway.com → **New Project** → **Deploy from GitHub repo**.

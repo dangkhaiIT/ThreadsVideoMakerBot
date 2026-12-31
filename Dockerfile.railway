@@ -3,7 +3,8 @@ FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     THREADS_NO_BROWSER=1 \
-    THREADS_DATA_DIR=/data
+    THREADS_DATA_DIR=/data \
+    HF_HOME=/data/hf_cache
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
@@ -15,10 +16,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Lean cloud dependencies (skips heavy torch/transformers/spacy/pywebview for fast Railway builds)
+# Lean cloud dependencies + VieNeu ONNX TTS (skips heavy torch/transformers/spacy/pywebview)
 RUN pip install --no-cache-dir \
     "playwright==1.49.1" \
     "edge-tts>=6.1.12" \
+    "vieneu==3.8.7" \
     "gTTS==2.5.4" \
     "requests==2.32.3" \
     "Pillow>=10.0.0" \
