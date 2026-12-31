@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from threads.app_update import APP_VERSION
+
 WEBAPP_HTML = r"""<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Threads Video v1.0.0 — Studio Tạo Video Tự Động</title>
+  <title>Threads Video v__APP_VERSION__ — Studio Tạo Video Tự Động</title>
   <style>
     :root {
       --bg: #f3f4f6;
@@ -238,8 +240,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     .btn-green { background: var(--green); color: #fff; border-color: var(--green); }
     .btn-danger { background: var(--red); color: #fff; border-color: var(--red); }
 
-    .toolbar-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
-    .comments-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 4px; }
+    .post-content { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 4px; }
     .cmt-item {
       border: 1px solid var(--border);
       border-radius: 12px;
@@ -249,7 +250,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       cursor: pointer;
       background: var(--panel);
     }
-    .cmt-item.selected { border-color: var(--text); background: var(--panel-2); }
+    #postContainer .cmt-item { cursor:default }
     .cmt-avatar {
       width: 34px; height: 34px; border-radius: 999px; background: #e5e7eb;
       display: flex; align-items: center; justify-content: center;
@@ -387,21 +388,111 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     .modal-box { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 16px; max-width: 500px; width: 100%; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.3); }
     details.adv-box { border: 1px dashed var(--border); border-radius: 10px; padding: 8px 10px; background: var(--panel-2); }
     details.adv-box summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+    /* Studio workspace */
+    :root {
+      --bg:#f4f5fa; --panel-2:#f7f8fc; --text:#202338; --muted:#626b82;
+      --border:#e2e5ef; --shadow:0 3px 10px #23234706;
+      --primary:#5946d6; --accent:#5946d6; --tint:#efedff;
+    }
+    body.dark {
+      --primary:#7161e8; --primary-text:white; --accent:#b3a8ff; --tint:#302b53;
+    }
+    button,input,select,textarea { font-family:inherit; min-width:0 }
+    .sidebar { overflow-y:auto; gap:4px; width:88px }
+    .sidebar>* { flex-shrink:0 }
+    .brand-logo, .studio-mark {
+      background: url("/studio-logo.png") center / cover no-repeat;
+      border-radius:50%;
+    }
+    .studio-mark {
+      width:clamp(130px,22vh,210px); aspect-ratio:1; margin:0 auto 26px;
+      box-shadow:0 12px 42px #644ff238, -10px -6px 32px #12c7ff20;
+    }
+    .nav-btn { padding:9px 0; gap:6px }
+    .nav-btn svg { width:21px; height:21px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round }
+    .nav-btn.active,.seg-btn.active,.start-panel .btn { color:var(--accent); background:var(--tint); box-shadow:none; border-color:transparent }
+    .app-version-tag,#sidebarLicensePill { display:none }
+    .topbar { height:56px }
+    .topbar-left { font-size:16px; letter-spacing:-.3px }
+    .badge { letter-spacing:normal }
+    .creator-grid { grid-template-columns:minmax(0,1.26fr) minmax(310px,1fr) minmax(255px,.92fr) }
+    .card-col { min-width:0; padding:16px }
+    .col-header { min-height:30px; margin-bottom:16px; font-size:16px; gap:6px; flex-wrap:wrap }
+    .col-header>span:first-child { display:flex; gap:9px; align-items:center }
+    .creator-grid { counter-reset:stage }
+    .creator-grid .col-header>span:first-child:before {
+      counter-increment:stage; content:counter(stage); width:24px; height:24px; display:grid; place-items:center;
+      border-radius:8px; font-size:12px; color:var(--accent); background:var(--tint)
+    }
+    .url-bar { margin-bottom:16px }
+    .url-bar>* { height:40px }
+    .start-panel { text-align:center; margin:auto; padding:20px 0 12%; max-width:300px }
+    .start-panel h2 { font-size:18px; margin:15px 0 8px; letter-spacing:-.35px }
+    .start-panel p { color:var(--muted); font-size:14px; line-height:1.6; margin:0 auto 18px }
+    .btn { border-radius:9px; min-width:max-content }
+    .btn-primary:hover { opacity:1; filter:brightness(1.09) }
+    #renderBtn { padding:11px 25px; box-shadow:0 3px 9px #5741cf30; font-size:14px }
+    #bottomStatus:before { content:''; display:inline-block; background:var(--accent); border-radius:50%; width:7px; height:7px; margin-right:8px }
+    .input,select,textarea { border-radius:9px; font-size:13px; min-height:36px }
+    select { appearance:none; -webkit-appearance:none; padding-right:27px; text-overflow:ellipsis; cursor:pointer;
+      background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%, transparent 50%);
+      background-position:right 15px center,right 10px center; background-size:5px 5px; background-repeat:no-repeat }
+    :focus-visible,.switch input:focus-visible+.slider { outline:2px solid var(--accent); outline-offset:1px }
+    .settings-scroll { gap:14px; padding:2px 5px 10px 2px }
+    .settings-scroll>* { flex-shrink:0 }
+    .studio-group { border-bottom:1px solid var(--border); padding-bottom:14px }
+    .studio-group summary { list-style:none; cursor:pointer; font-size:14px; font-weight:650 }
+    .studio-group summary::-webkit-details-marker { display:none }
+    .studio-group summary:after { content:'+'; float:right; color:var(--accent); font-size:17px; line-height:1 }
+    .studio-group[open] summary:after { content:'−' }
+    .studio-fields { display:grid; grid-template-columns:minmax(0,1fr); gap:11px; padding-top:13px }
+    .field-group label b { color:var(--accent); float:right }
+    #hookHint { color:var(--muted); font-size:12px }
+    input[type=range] { margin:4px 0; accent-color:var(--primary); cursor:pointer }
+    .preview-stage { position:relative; background-color:var(--panel-2); background-image:radial-gradient(var(--border) .85px,transparent 1px); background-size:14px 14px; border-radius:12px; padding:14px 14px 56px; container-type:size }
+    .phone-frame { flex:none; width:min(100%, 47cqh, 290px); max-width:none; padding:18px 10px;
+      background:radial-gradient(ellipse at 100% 90%,#967afc,transparent 55%),radial-gradient(ellipse at 0 75%,#5541d7,transparent 60%),linear-gradient(145deg,#13122e,#362270 72%,#5041ba);
+      box-shadow:0 10px 22px #25194633 }
+    .preview-card { overflow:auto; overflow-wrap:anywhere }
+    .mini-log { position:absolute; bottom:12px; width:calc(100% - 24px); max-height:13%; background:var(--panel); white-space:pre-wrap; overflow-wrap:anywhere }
+    @media(max-height:790px) {
+      .nav-btn { padding:6px 0; gap:4px }
+      .sidebar { gap:2px }
+      .card-col { padding:12px }
+    }
+    @media(max-width:1080px) {
+      #deviceIdLabel { display:none }
+      .creator-grid { grid-template-columns:minmax(0,1fr) minmax(300px,1fr); flex:none }
+      .creator-grid .card-col:first-child { grid-column:1/-1; min-height:330px; max-height:55vh }
+      .creator-grid .card-col:not(:first-child) { height:640px }
+      .start-panel { padding:0 }
+      .studio-mark { width:78px; margin-bottom:12px }
+    }
+    @media(max-width:760px) {
+      .creator-grid { grid-template-columns:minmax(0,1fr); overflow-x:clip }
+      .topbar-right,.topbar-left .badge,.bottom-status { display:none }
+      .bottom-bar { overflow:auto }
+      .bottom-actions { flex-wrap:wrap }
+      .sidebar { width:70px }
+      .tab-view { padding:7px }
+      .url-bar { flex-wrap:wrap }
+      .url-bar .input { flex:1 0 130px }
+    }
   </style>
 </head>
 <body>
   <div class="app-shell">
     <!-- Sidebar -->
     <aside class="sidebar">
-      <div class="brand-logo">TV</div>
-      <button class="nav-btn active" onclick="switchTab('creator', this)"><span class="ico">🎬</span><span>Tạo video</span></button>
-      <button class="nav-btn" onclick="switchTab('trends', this)"><span class="ico">🔥</span><span>Săn Trend</span></button>
-      <button class="nav-btn" onclick="switchTab('story', this)"><span class="ico">📖</span><span>Kể chuyện</span></button>
-      <button class="nav-btn" onclick="switchTab('videos', this)"><span class="ico">🎞️</span><span>Kho Video</span></button>
-      <button class="nav-btn" onclick="switchTab('voices', this)"><span class="ico">🎙️</span><span>Giọng đọc</span></button>
-      <button class="nav-btn" onclick="switchTab('settings', this)"><span class="ico">⚙️</span><span>Cài đặt</span></button>
-      <button class="nav-btn" onclick="switchTab('guide', this)"><span class="ico">📘</span><span>Hướng dẫn</span></button>
-      <button class="nav-btn" onclick="switchTab('billing', this)"><span class="ico">🔑</span><span>Mua Key</span></button>
+      <div class="brand-logo" role="img" aria-label="ToolMMO Studio"></div>
+      <button class="nav-btn active" onclick="switchTab('creator', this)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h13v14H3z M16 10l5-3v10l-5-3"/></svg><span>Tạo video</span></button>
+      <button class="nav-btn" onclick="switchTab('trends', this)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 18l8-8 4 4 8-9 M15 5h7v7"/></svg><span>Săn Trend</span></button>
+      <button class="nav-btn" onclick="switchTab('story', this)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 7Q8 4 2 5v14q6-1 10 2 4-3 10-2V5q-6-1-10 2v14"/></svg><span>Kể chuyện</span></button>
+      <button class="nav-btn" onclick="switchTab('videos', this)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h18v14H3z M6 3h12 M10 11l5 3-5 3z"/></svg><span>Kho Video</span></button>
+      <button class="nav-btn" onclick="switchTab('voices', this)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z M5 10a7 7 0 0 0 14 0 M12 17v5 M9 22h6"/></svg><span>Giọng đọc</span></button>
+      <button class="nav-btn" onclick="switchTab('settings', this)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 17h10m4 0h4M8 4h4v4H8zM13 15h4v4h-4z"/></svg><span>Cài đặt</span></button>
+      <button class="nav-btn" onclick="switchTab('guide', this)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M9 9a3 3 0 1 1 4 3l-1 1v1 M12 17h.01"/></svg><span>Hướng dẫn</span></button>
+      <button class="nav-btn" onclick="switchTab('billing', this)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 14a6.5 6.5 0 1 1 3 3l-2 2H8v3H2v-4z M16 8h.01"/></svg><span>Mua Key</span></button>
 
       <div class="sidebar-spacer"></div>
       <div id="sidebarLicensePill" class="license-pill warn" onclick="switchTab('billing')">Đang kiểm tra...</div>
@@ -410,17 +501,18 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         <button id="themeBtnDark" class="theme-opt" onclick="setThemeMode('dark')" title="Tối">🌙</button>
         <button id="themeBtnSystem" class="theme-opt" onclick="setThemeMode('system')" title="Theo hệ thống">🖥️</button>
       </div>
-      <div class="app-version-tag">v1.0.0</div>
+      <div class="app-version-tag">v__APP_VERSION__</div>
     </aside>
 
     <div class="main-area">
       <!-- Topbar -->
       <header class="topbar">
         <div class="topbar-left">
-          <span>Threads Video Studio <span style="font-size:12px;color:var(--muted);font-weight:600;">v1.0.0</span></span>
+          <span>Threads Video Studio <span style="font-size:12px;color:var(--muted);font-weight:600;">v__APP_VERSION__</span></span>
           <span class="badge" id="topPlanBadge">Đang kiểm tra...</span>
         </div>
         <div class="topbar-right">
+          <button id="checkUpdateBtn" class="btn" onclick="checkAppUpdate(true)">Kiểm tra cập nhật</button>
           <span id="deviceIdLabel">ID: ...</span>
           <button class="btn" onclick="switchTab('billing')">Gia hạn / Nhập Key</button>
         </div>
@@ -429,29 +521,23 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       <!-- TAB 1: CREATOR (3-COLUMN UI) -->
       <section id="tab-creator" class="tab-view active">
         <div class="creator-grid">
-          <!-- Column 1: Threads Input & Comments -->
+          <!-- Column 1: Threads post -->
           <div class="card-col">
             <div class="col-header">
-              <span>Threads Video</span>
+              <span>Nội dung</span>
               <span class="col-sub" id="selectionSummary">Chưa lấy bài viết</span>
             </div>
             <div class="url-bar">
-              <input id="threadUrlInput" class="input" placeholder="Dán link bài viết Threads (https://www.threads.com/@.../post/...)" />
+              <input id="threadUrlInput" aria-label="Liên kết Threads" onkeydown="if(event.key==='Enter') document.getElementById('fetchBtn').click()" class="input" placeholder="Dán liên kết Threads…" />
               <button class="btn" onclick="pasteUrl()">Dán</button>
               <button class="btn btn-primary" id="fetchBtn" onclick="fetchThreadPost()">Lấy bài</button>
             </div>
-            <div class="toolbar-row">
-              <button class="btn" onclick="selectOneMinute()">Vừa đủ 1 phút</button>
-              <button class="btn" onclick="selectAllCards(true)">Chọn hết</button>
-              <button class="btn" onclick="selectAllCards(false)">Bỏ hết</button>
-              <select id="sortSelect" style="width:auto;margin-left:auto;" onchange="renderCardList()">
-                <option value="top">Thứ tự gốc</option>
-                <option value="likes">Nhiều tim nhất</option>
-              </select>
-            </div>
-            <div id="commentsContainer" class="comments-list">
-              <div style="text-align:center;color:var(--muted);padding:36px 16px;font-size:13px;">
-                Dán link Threads ở trên rồi bấm <b>Lấy bài</b> để chọn các bình luận muốn đưa vào video, hoặc sang tab <b>🔥 Săn Trend</b> để tìm bài hot tự động.
+            <div id="postContainer" class="post-content">
+              <div class="start-panel">
+                <div class="studio-mark" aria-hidden="true"></div>
+                <h2>Bắt đầu từ một bài Threads</h2>
+                <p>Dán liên kết ở trên và nhấn <b>Lấy bài</b> để xem trước nội dung video.</p>
+                <button class="btn" onclick="switchTab('trends')">Khám phá bài thịnh hành →</button>
               </div>
             </div>
           </div>
@@ -461,11 +547,14 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
             <div class="col-header">
               <span>Tùy chỉnh</span>
               <div style="display:flex;gap:4px;">
-                <button class="btn" style="padding:4px 8px;font-size:11px;" onclick="applyPreset('tiktok')">Chuẩn TikTok</button>
-                <button class="btn" style="padding:4px 8px;font-size:11px;" onclick="applyPreset('youtube')">Chuẩn YT</button>
+                <button class="btn" style="padding:4px 8px;font-size:11px;" onclick="applyPreset('tiktok')">TikTok</button>
+                <button class="btn" style="padding:4px 8px;font-size:11px;" onclick="applyPreset('youtube')">YouTube</button>
               </div>
             </div>
             <div class="settings-scroll">
+              <details class="studio-group" open>
+                <summary>Lời đọc</summary>
+                <div class="studio-fields">
               <div class="field-group">
                 <label>Giọng đọc</label>
                 <div class="row-inline">
@@ -481,10 +570,26 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               </div>
 
               <div class="toggle-row">
-                <span>Đọc tiếng Anh theo âm Việt</span>
+                <span>AI sửa chính tả · Gemini</span>
                 <label class="switch"><input id="spellcheckToggle" type="checkbox" checked /><span class="slider"></span></label>
               </div>
 
+              <div class="field-group">
+                <label for="hookStyle">Câu mở đầu AI</label>
+                <select id="hookStyle" onchange="document.getElementById('hookHint').hidden=this.value==='off'">
+                  <option value="off">Giữ nguyên bài gốc</option>
+                  <option value="auto">AI chọn câu hay nhất</option>
+                  <option value="drama">Kịch tính</option>
+                  <option value="curiosity">Gợi tò mò</option>
+                  <option value="debate">Gợi tranh luận</option>
+                </select>
+                <small id="hookHint" hidden>Bật AI sửa chính tả để tạo câu dẫn và chấm điểm bài khi xuất video.</small>
+              </div>
+                </div>
+              </details>
+              <details class="studio-group" open>
+                <summary>Hình ảnh</summary>
+                <div class="studio-fields">
               <div class="field-group">
                 <label>Nền video</label>
                 <div class="seg-tabs">
@@ -504,7 +609,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               </div>
 
               <div class="field-group">
-                <label>Tên kênh, in mờ phía trên thẻ</label>
+                <label>Tên kênh trên thẻ</label>
                 <input id="channelWatermark" class="input" placeholder="Ví dụ: @chuyenthreads" oninput="updateLivePreview()" />
               </div>
 
@@ -512,6 +617,11 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               <div class="toggle-row"><span>Đặt thẻ ở giữa khung</span><label class="switch"><input id="centerCardToggle" type="checkbox" onchange="updateLivePreview()" /><span class="slider"></span></label></div>
               <div class="toggle-row"><span>Che tên người đăng</span><label class="switch"><input id="hideAuthorToggle" type="checkbox" checked onchange="updateLivePreview()" /><span class="slider"></span></label></div>
 
+                </div>
+              </details>
+              <details class="studio-group">
+                <summary>Nhạc nền</summary>
+                <div class="studio-fields">
               <div class="field-group">
                 <label>Nhạc nền</label>
                 <select id="bgAudioSelect">
@@ -527,19 +637,21 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
                 <input id="bgVolRange" type="range" min="0" max="60" step="2" value="28" style="width:100%;" oninput="document.getElementById('bgVolLabel').textContent=this.value+'%';" />
               </div>
 
+                </div>
+              </details>
               <div class="field-group">
-                <label>Thời lượng tối đa (bài nhiều cmt sâu)</label>
+                <label>Thời lượng mục tiêu</label>
                 <select id="maxDurationSelect">
                   <option value="45">45s — Gọn nhanh TikTok</option>
                   <option value="65">65s — Cân bằng</option>
                   <option value="90">90s — Kể chuyện vừa</option>
-                  <option value="120" selected>120s — Chi tiết, nhiều cmt sâu</option>
-                  <option value="150">150s — Chiều sâu tối đa</option>
+                  <option value="120" selected>120 giây · Chi tiết</option>
+                  <option value="150">150 giây · Bài dài</option>
                 </select>
               </div>
 
               <details class="adv-box">
-                <summary>🛒 Chế độ Video Q/C Affiliate (Tuỳ chọn)</summary>
+                <summary>Tiếp thị liên kết</summary>
                 <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
                   <select id="videoGoalSelect">
                     <option value="view">Video Viral (kéo view bình thường)</option>
@@ -567,11 +679,11 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
                     <span id="previewAuthor">@threads_user</span>
                     <span style="color:var(--muted);font-weight:400;">1 ngày</span>
                   </div>
-                  <div id="previewBody">Dán link Threads và bấm "Lấy bài" để xem trước nội dung thẻ và tạo video nhanh chóng.</div>
+                  <div id="previewBody">Bài viết của bạn sẽ hiển thị ở đây.</div>
                 </div>
                 <video id="previewVideoPlayer" class="preview-video" controls style="display:none;"></video>
               </div>
-              <div id="miniLogBox" class="mini-log">Nhật ký chạy sẽ hiển thị tại đây...</div>
+              <div id="miniLogBox" class="mini-log">Chưa có hoạt động</div>
             </div>
           </div>
         </div>
@@ -757,7 +869,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           <div class="panel-box">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
               <h3 style="margin:0;">📘 Hướng dẫn sử dụng Threads Video Studio</h3>
-              <span class="badge">Phiên bản v1.0.0</span>
+              <span class="badge">Phiên bản v__APP_VERSION__</span>
             </div>
             <p style="margin:0;font-size:13px;color:var(--muted);">Tài liệu hướng dẫn nhanh giúp bạn tạo video ngắn TikTok / YouTube Shorts / Facebook Reels từ Threads chỉ trong 1 phút.</p>
           </div>
@@ -776,7 +888,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               <h4 style="margin:0 0 8px;">2. Tạo Video từ 1 Link Threads</h4>
               <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--text);">
                 <li>Copy link bài viết trên Threads -&gt; vào tab <b>🎬 Tạo video</b> -&gt; bấm <b>Dán</b> -&gt; <b>Lấy bài</b>.</li>
-                <li>Tick chọn các bình luận hay hoặc bấm <b>Vừa đủ 1 phút</b>.</li>
+                <li>Kiểm tra bài gốc và chọn giọng đọc.</li>
                 <li>Chọn giọng đọc, nền video, nhạc nền, thẻ đen/trắng ở cột giữa -&gt; bấm <b>▶ Tạo video</b>.</li>
               </ul>
             </div>
@@ -855,7 +967,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
                 <a id="contactFacebook" href="https://www.facebook.com/khaideptraivodoi" target="_blank" style="color:var(--accent);text-decoration:none;font-weight:600;">facebook.com/khaideptraivodoi</a>
               </div>
             </div>
-            <p style="margin:10px 0 0;font-size:12px;color:var(--muted);">Phiên bản ứng dụng: <b>Threads Video Studio v1.0.0</b> · Hỗ trợ macOS &amp; Windows.</p>
+            <p style="margin:10px 0 0;font-size:12px;color:var(--muted);">Phiên bản ứng dụng: <b>Threads Video Studio v__APP_VERSION__</b> · Hỗ trợ macOS &amp; Windows.</p>
           </div>
         </div>
       </section>
@@ -935,7 +1047,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
 
       <!-- Bottom status bar -->
       <footer class="bottom-bar">
-        <div id="bottomStatus" class="bottom-status">Sẵn sàng. Dán link Threads và bấm Lấy bài, hoặc qua tab Săn Trend.</div>
+        <div id="bottomStatus" class="bottom-status">Sẵn sàng tạo video</div>
         <div id="bottomProgWrap" class="prog-wrap">
           <div class="prog-track"><div id="bottomProgFill" class="prog-fill"></div></div>
           <span id="bottomProgTxt" class="prog-txt">0% · 00:00</span>
@@ -949,6 +1061,16 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     </div>
   </div>
 
+  <div id="appUpdateModal" class="modal-backdrop">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="updateTitle">
+      <h2 id="updateTitle">Có phiên bản mới <span id="updateVersion"></span></h2>
+      <p id="updateMachine"></p>
+      <div id="updateNotes" style="white-space:pre-wrap;max-height:240px;overflow:auto;"></div>
+      <p>Chọn bộ cài đúng loại máy. Tải xong, đóng app rồi thay bản cũ. Giữ thư mục dữ liệu ThreadsVideoStudio.</p>
+      <a class="btn btn-primary" href="https://github.com/dangkhaiIT/ThreadsVideoMakerBot/releases" target="_blank" rel="noopener noreferrer">Mở trang tải bản mới</a>
+      <button class="btn" onclick="document.getElementById('appUpdateModal').classList.remove('open')">Để sau</button>
+    </div>
+  </div>
   <div id="toastBox" class="toast-box"></div>
 
   <!-- Lock Modal -->
@@ -986,8 +1108,6 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
 
   <script>
     let currentPost = null;
-    let selectedCommentIds = new Set();
-    let includeMainPost = true;
     let bgMode = 'preset';
     let lastRenderedVideoUrl = '';
     let currentOrderId = '';
@@ -1037,7 +1157,8 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       const target = document.getElementById('tab-' + name);
       if (target) target.classList.add('active');
       document.querySelectorAll('.sidebar .nav-btn').forEach(b => b.classList.remove('active'));
-      if (btnEl) btnEl.classList.add('active');
+      const nav = btnEl || document.querySelector(`.nav-btn[onclick*="'${name}'"]`);
+      if (nav) nav.classList.add('active');
       if (name === 'billing') refreshLicenseStatus();
       if (name === 'trends') loadTrendsList();
       if (name === 'videos') loadVideosList();
@@ -1279,14 +1400,12 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     }
 
     function applyPreset(kind) {
+      document.getElementById('maxDurationSelect').value = kind === 'tiktok' ? '45' : '90';
       if (kind === 'tiktok') {
         document.getElementById('speedRange').value = '1.15';
         document.getElementById('speedLabel').textContent = '1.15x';
         document.getElementById('bgPresetSelect').value = 'auto-rotate-tiktok';
         document.getElementById('bgAudioSelect').value = 'lofi';
-        if (typeof fitCommentsToDuration === 'function' && Array.isArray(currentComments) && currentComments.length) {
-          fitCommentsToDuration(42);
-        }
         document.getElementById('bottomStatus').textContent = 'Đã áp dụng cấu hình chuẩn TikTok (35–45s tăng giữ chân, tốc độ 1.15x).';
       } else {
         document.getElementById('speedRange').value = '1.1';
@@ -1309,7 +1428,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       if (!url) return alert('Vui lòng nhập link Threads!');
       const btn = document.getElementById('fetchBtn');
       btn.disabled = true; btn.textContent = 'Đang lấy...';
-      document.getElementById('bottomStatus').textContent = 'Đang lấy bài viết & bình luận từ Threads...';
+      document.getElementById('bottomStatus').textContent = 'Đang lấy bài viết từ Threads...';
       try {
         const res = await api('/api/webapp/fetch-thread', 'POST', {
           url,
@@ -1318,9 +1437,8 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           card_theme: document.getElementById('darkCardToggle').checked ? 'dark' : 'light',
         });
         currentPost = res.post;
-        includeMainPost = true;
-        selectOneMinute();
-        document.getElementById('bottomStatus').textContent = `Đã lấy bài của @${currentPost.thread_author} và ${(currentPost.comments || []).length} bình luận.`;
+        renderPost();
+        document.getElementById('bottomStatus').textContent = 'Đã lấy bài của @' + currentPost.thread_author;
         updateLivePreview();
       } catch (e) {
         if (e.status !== 402) alert(e.message);
@@ -1328,34 +1446,6 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       } finally {
         btn.disabled = false; btn.textContent = 'Lấy bài';
       }
-    }
-
-    function getSortedComments() {
-      if (!currentPost) return [];
-      const arr = [...(currentPost.comments || [])];
-      if (document.getElementById('sortSelect').value === 'likes') arr.sort((a, b) => (b.comment_likes || 0) - (a.comment_likes || 0));
-      return arr;
-    }
-
-    function selectOneMinute() {
-      if (!currentPost) return;
-      selectedCommentIds = new Set();
-      let estSec = estimateSeconds(currentPost.thread_title || '');
-      for (const c of getSortedComments()) {
-        const s = estimateSeconds(c.comment_body || '');
-        if (estSec + s <= 62 || selectedCommentIds.size === 0) {
-          selectedCommentIds.add(c.comment_id);
-          estSec += s;
-        }
-      }
-      renderCardList();
-    }
-
-    function selectAllCards(on) {
-      if (!currentPost) return;
-      selectedCommentIds = new Set();
-      if (on) (currentPost.comments || []).forEach(c => selectedCommentIds.add(c.comment_id));
-      renderCardList();
     }
 
     function estimateSeconds(text) {
@@ -1366,21 +1456,17 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
 
     function updateEstimate() {
       if (!currentPost) return;
-      const cmts = currentPost.comments || [];
-      let sec = includeMainPost ? estimateSeconds(currentPost.thread_title || '') : 0;
-      cmts.forEach(c => { if (selectedCommentIds.has(c.comment_id)) sec += estimateSeconds(c.comment_body || ''); });
+      const sec = Math.round(estimateSeconds(currentPost.thread_title || ''));
       const mm = Math.floor(sec / 60);
       const ss = Math.round(sec % 60).toString().padStart(2, '0');
-      document.getElementById('selectionSummary').textContent = `Đã chọn ${selectedCommentIds.size + (includeMainPost ? 1 : 0)}/${cmts.length + 1} · khoảng ${mm}:${ss}`;
+      document.getElementById('selectionSummary').textContent = `Bài gốc · khoảng ${mm}:${ss}`;
     }
 
-    function renderCardList() {
-      const box = document.getElementById('commentsContainer');
-      if (!currentPost) return;
-      box.innerHTML = '';
+    function renderPost() {
+      const box = document.getElementById('postContainer');
+      box.replaceChildren();
       const mainEl = document.createElement('div');
-      mainEl.className = 'cmt-item' + (includeMainPost ? ' selected' : '');
-      mainEl.onclick = () => { includeMainPost = !includeMainPost; renderCardList(); updateLivePreview(); };
+      mainEl.className = 'cmt-item';
       mainEl.innerHTML = `<div class="cmt-avatar">${(currentPost.thread_author || 'T')[0].toUpperCase()}</div>
         <div class="cmt-body">
           <div class="cmt-meta"><span><span class="cmt-author">@${escapeHtml(currentPost.thread_author)}</span> · Bài gốc</span><span class="cmt-idx">1</span></div>
@@ -1389,23 +1475,6 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         </div>`;
       box.appendChild(mainEl);
 
-      getSortedComments().forEach((c, idx) => {
-        const isSel = selectedCommentIds.has(c.comment_id);
-        const el = document.createElement('div');
-        el.className = 'cmt-item' + (isSel ? ' selected' : '');
-        el.onclick = () => {
-          if (selectedCommentIds.has(c.comment_id)) selectedCommentIds.delete(c.comment_id);
-          else selectedCommentIds.add(c.comment_id);
-          renderCardList(); updateLivePreview(c);
-        };
-        el.innerHTML = `<div class="cmt-avatar">${(c.comment_author || 'U')[0].toUpperCase()}</div>
-          <div class="cmt-body">
-            <div class="cmt-meta"><span class="cmt-author">@${escapeHtml(c.comment_author || 'user')}</span><span class="cmt-idx">${idx + 2}</span></div>
-            <div class="cmt-text">${escapeHtml(c.comment_body || '')}</div>
-            <div class="cmt-stats"><span>❤️ ${c.comment_likes || 0}</span></div>
-          </div>`;
-        box.appendChild(el);
-      });
       updateEstimate();
     }
 
@@ -1417,7 +1486,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       document.getElementById('bgFileSelect').style.display = mode === 'file' ? 'block' : 'none';
     }
 
-    function updateLivePreview(focusComment = null) {
+    function updateLivePreview() {
       const frame = document.getElementById('phoneFrame');
       const card = document.getElementById('previewCard');
       const ch = document.getElementById('previewChannel');
@@ -1427,10 +1496,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       card.classList.toggle('dark', document.getElementById('darkCardToggle').checked);
       ch.textContent = document.getElementById('channelWatermark').value.trim();
       const hide = document.getElementById('hideAuthorToggle').checked;
-      if (focusComment) {
-        auth.textContent = hide ? '@người_dùng' : '@' + (focusComment.comment_author || 'user');
-        body.textContent = focusComment.comment_body || '';
-      } else if (currentPost) {
+      if (currentPost) {
         auth.textContent = hide ? '@tác_giả' : '@' + (currentPost.thread_author || 'user');
         body.textContent = currentPost.thread_title || '';
       }
@@ -1456,7 +1522,8 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       const payload = {
         device_id: getDeviceId(),
         url,
-        selected_comment_ids: Array.from(selectedCommentIds),
+        max_duration: Number(document.getElementById('maxDurationSelect').value),
+        hook_style: document.getElementById('hookStyle').value,
         tts, voice,
         speed: parseFloat(document.getElementById('speedRange').value || '1.15'),
         ai_spellcheck_provider: document.getElementById('spellcheckToggle').checked ? 'gemini' : 'none',
@@ -1467,12 +1534,13 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         hide_author: document.getElementById('hideAuthorToggle').checked,
         bg_audio_preset: document.getElementById('bgAudioSelect').value,
         bg_volume: parseFloat(document.getElementById('bgVolRange').value || '28') / 100,
-        sort: document.getElementById('sortSelect').value,
         video_goal: document.getElementById('videoGoalSelect').value,
         product_title: document.getElementById('qcProductTitle').value.trim(),
         product_pitch: document.getElementById('qcProductPitch').value.trim(),
         product_image: document.getElementById('qcProductImage').value.trim(),
       };
+      if (payload.hook_style !== 'off' && payload.ai_spellcheck_provider === 'none')
+        return alert('Bật AI sửa chính tả trong mục Lời đọc để dùng câu mở đầu AI.');
       const btn = document.getElementById('renderBtn');
       btn.disabled = true; btn.textContent = 'Đang render...';
       document.getElementById('bottomStatus').textContent = 'Đang tạo giọng đọc và render video...';
@@ -1634,12 +1702,6 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
               ${cTags.affiliate_fit ? `<span class="trend-tag-fit">${escapeHtml(cTags.affiliate_fit)}</span>` : ''}
               ${(cTags.recommended_tags || []).length ? `<span style="font-size:11.5px;color:var(--muted);font-family:ui-monospace,monospace;">${escapeHtml(cTags.recommended_tags.join(' '))}</span>` : ''}
             </div>` : '';
-          const cmtsHtml = (it.top_comments || []).slice(0, 4).map(c => `
-            <div class="trend-cmt">
-              <span class="trend-cmt-author">@${escapeHtml(c.author || 'ẩn_danh')}</span>
-              <span style="color:var(--muted);font-size:11.5px;">(${(c.likes || 0).toLocaleString('vi-VN')} ❤️):</span>
-              <span>${escapeHtml(c.text || '')}</span>
-            </div>`).join('');
           const aff = it.affiliate_research;
           const affHtml = (aff && aff.primary_keyword) ? `
             <div style="padding:9px 11px;border-radius:9px;background:var(--panel);border:1px solid var(--border);font-size:12px;">
@@ -1658,12 +1720,11 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
             <div class="trend-reason">✨ ${escapeHtml(reasonText)}</div>
             ${tagHtml}
             <div style="font-size:13.5px;line-height:1.55;white-space:pre-line;">${escapeHtml(it.title || it.text || '')}</div>
-            ${cmtsHtml ? `<div class="trend-cmts">${cmtsHtml}</div>` : ''}
             ${affHtml}
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
-              <button class="btn btn-primary" onclick="quickRenderFromTrend('${escapeHtml(it.url)}')">🎬 Tạo Video Viral (Flow cũ)</button>
+              <button class="btn btn-primary" onclick="quickRenderFromTrend('${escapeHtml(it.url)}')">🎬 Tạo video</button>
               <button class="btn" style="border-color:#ea580c;color:#f97316;background:rgba(234,88,12,0.08);" onclick='prepareQcFromTrend(${JSON.stringify(it.url)}, ${JSON.stringify((aff && (aff.vision_product_name || aff.primary_keyword)) || "")})'>📢 Làm Video Q/C (Bán hàng)</button>
-              <button class="btn" onclick="loadTrendToCreator('${escapeHtml(it.url)}')">📥 Chọn bình luận</button>
+              <button class="btn" onclick="loadTrendToCreator('${escapeHtml(it.url)}')">📥 Xem bài gốc</button>
               <a class="btn" style="text-decoration:none;" href="${escapeHtml(it.url)}" target="_blank">🔗 Mở trên Threads</a>
             </div>`;
           box.appendChild(card);
@@ -1706,7 +1767,6 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           url,
           device_id: getDeviceId(),
           max_duration: maxDur,
-          max_comments: 12,
         });
         switchTab('creator');
         pollRenderUntilDone();
@@ -2191,13 +2251,43 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       await api('/api/open-results', 'POST', { name }).catch(() => {});
     }
 
+    async function checkAppUpdate(manual = false) {
+      const button = document.getElementById('checkUpdateBtn');
+      if (button.disabled) return;
+      button.disabled = true;
+      button.textContent = 'Đang kiểm tra…';
+      try {
+        const result = await api('/api/app-update');
+        if (result.error) {
+          if (manual) alert(result.error);
+          return;
+        }
+        if (result.available) {
+          document.getElementById('updateVersion').textContent = result.latest;
+          document.getElementById('updateNotes').textContent = result.notes || 'Có bản cập nhật mới.';
+          document.getElementById('updateMachine').textContent = result.platform + ' · ' + result.architecture;
+          document.getElementById('appUpdateModal').classList.add('open');
+        } else if (manual) {
+          alert('Bạn đang dùng bản mới nhất được công bố (' + result.current + ').');
+        }
+      } catch (error) {
+        if (manual) alert('Không kiểm tra được cập nhật. Hãy thử lại sau.');
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Kiểm tra cập nhật';
+      }
+    }
+
     (function init() {
       const savedMode = localStorage.getItem('tvm_theme_mode') || 'light';
       setThemeMode(savedMode);
       refreshLicenseStatus();
       loadVoicesAndMedia();
+      checkAppUpdate();
     })();
   </script>
 </body>
 </html>
 """
+
+WEBAPP_HTML = WEBAPP_HTML.replace("__APP_VERSION__", APP_VERSION)

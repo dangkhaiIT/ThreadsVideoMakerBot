@@ -1,6 +1,8 @@
 boto3==1.36.8
 botocore==1.36.8
 gTTS==2.5.4
+click==8.1.8
+pywebview>=5
 moviepy==2.2.1
 playwright==1.49.1
 praw==7.8.1

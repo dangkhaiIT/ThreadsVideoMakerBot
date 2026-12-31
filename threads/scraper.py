@@ -1033,7 +1033,8 @@ def extract_threads_post(
                 continue
 
             _dismiss_popups(page)
-            _ensure_top_sort(page)
+            if max_comments > 0:
+                _ensure_top_sort(page)
 
             collected_by_id = {}
             main_post = None
@@ -1053,7 +1054,7 @@ def extract_threads_post(
                         main_post = card
                     elif main_post is None and card["index"] == 0 and on_target_page:
                         main_post = card
-                    elif pid != (main_post["post_id"] if main_post else shortcode):
+                    elif max_comments > 0 and pid != (main_post["post_id"] if main_post else shortcode):
                         # Skip unrelated suggested/topic posts that Threads inserts below replies when logged out
                         if card.get("has_topic_tag"):
                             continue
@@ -1061,7 +1062,7 @@ def extract_threads_post(
                             card["_orig_idx"] = len(collected_by_id)
                             collected_by_id[pid] = card
 
-                if len(collected_by_id) >= max_comments * 3:
+                if (max_comments <= 0 and main_post) or (max_comments > 0 and len(collected_by_id) >= max_comments * 3):
                     break
                 if scroll_idx < scroll_rounds - 1:
                     page.mouse.wheel(0, 1400)

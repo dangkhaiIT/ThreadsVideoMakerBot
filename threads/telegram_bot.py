@@ -1421,12 +1421,11 @@ def render_video_from_config(
         cfg=cfg,
     )
     use_sort = smart_sort if explicit_channel else str(cfg.get("sort", smart_sort) or smart_sort)
-    use_max_cmts = smart_cmts if explicit_channel else int(cfg.get("max_comments", smart_cmts))
     use_max_dur = smart_dur if explicit_channel else float(cfg.get("max_duration", smart_dur))
 
     threads_obj = extract_threads_post(
         url=url,
-        max_comments=use_max_cmts,
+        max_comments=0,
         sort_mode=use_sort,
         mask_author=bool(cfg.get("hide_author", False)),
         headless=headless,
