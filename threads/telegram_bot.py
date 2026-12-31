@@ -2336,6 +2336,9 @@ def _run_telegram_poll_loop(
                         "• <b>Đăng đa kênh qua Buffer API (non-tech):</b>\n"
                         "  <code>/buffer</code> — Kiểm tra kết nối &amp; danh sách kênh Buffer\n"
                         "  <code>/bufferpost &lt;channel_id&gt; | &lt;link_mp4&gt; | &lt;caption&gt;</code> — Đẩy video vào Buffer\n"
+                        "• <b>Khử mùi AI &amp; Radar xu hướng:</b>\n"
+                        "  <code>/humanize &lt;đoạn text&gt;</code> — Viết lại tự nhiên như người (lọc văn AI)\n"
+                        "  <code>/radar</code> — Top chủ đề hot đang hợp gu từ Bộ nhớ Agent\n"
                         "• Hoặc dán trực tiếp link Threads để dựng video + nhận bộ copy TikTok/YouTube + Bình luận ghim!",
                     )
                 elif text.startswith("/phantichtiktok") or text.startswith("/phantich"):
@@ -2670,6 +2673,18 @@ def _run_telegram_poll_loop(
                     from threads.buffer_uploader import format_buffer_status_telegram
 
                     client.send_message(sender_chat_id, format_buffer_status_telegram(cfg))
+                elif text.startswith(("/humanize", "/muot")):
+                    from threads.humanizer import humanize_vi
+
+                    raw_txt = text.split(maxsplit=1)[1] if len(text.split(maxsplit=1)) > 1 else ""
+                    if not raw_txt.strip():
+                        client.send_message(sender_chat_id, "ℹ️ Cách dùng: <code>/humanize &lt;đoạn caption hoặc hook&gt;</code>")
+                    else:
+                        client.send_message(sender_chat_id, f"✍️ <b>Bản tự nhiên hơn:</b>\n\n{html.escape(humanize_vi(raw_txt))}")
+                elif text.startswith("/radar"):
+                    from threads.agent_skills import build_trend_radar_telegram
+
+                    client.send_message(sender_chat_id, build_trend_radar_telegram())
                 elif text.startswith(("/reply", "/rep")):
                     raw_parts = text.split(maxsplit=1)
                     body_txt = raw_parts[1].strip() if len(raw_parts) > 1 else ""
