@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from threads.app_update import APP_VERSION
+
 import hashlib
 import os
 import platform
@@ -158,7 +160,7 @@ def main() -> None:
             pass
 
     webview.create_window(
-        "Threads Video v1.0.0",
+        f"Threads Video v{APP_VERSION}",
         app_url,
         width=1360,
         height=860,

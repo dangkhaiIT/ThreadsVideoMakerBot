@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from threads.app_update import APP_VERSION
+
 WEBAPP_HTML = r"""<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Threads Video v1.0.0 — Studio Tạo Video Tự Động</title>
+  <title>Threads Video v__APP_VERSION__ — Studio Tạo Video Tự Động</title>
   <style>
     :root {
       --bg: #f3f4f6;
@@ -499,17 +501,18 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
         <button id="themeBtnDark" class="theme-opt" onclick="setThemeMode('dark')" title="Tối">🌙</button>
         <button id="themeBtnSystem" class="theme-opt" onclick="setThemeMode('system')" title="Theo hệ thống">🖥️</button>
       </div>
-      <div class="app-version-tag">v1.0.0</div>
+      <div class="app-version-tag">v__APP_VERSION__</div>
     </aside>
 
     <div class="main-area">
       <!-- Topbar -->
       <header class="topbar">
         <div class="topbar-left">
-          <span>Threads Video Studio <span style="font-size:12px;color:var(--muted);font-weight:600;">v1.0.0</span></span>
+          <span>Threads Video Studio <span style="font-size:12px;color:var(--muted);font-weight:600;">v__APP_VERSION__</span></span>
           <span class="badge" id="topPlanBadge">Đang kiểm tra...</span>
         </div>
         <div class="topbar-right">
+          <button id="checkUpdateBtn" class="btn" onclick="checkAppUpdate(true)">Kiểm tra cập nhật</button>
           <span id="deviceIdLabel">ID: ...</span>
           <button class="btn" onclick="switchTab('billing')">Gia hạn / Nhập Key</button>
         </div>
@@ -866,7 +869,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
           <div class="panel-box">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
               <h3 style="margin:0;">📘 Hướng dẫn sử dụng Threads Video Studio</h3>
-              <span class="badge">Phiên bản v1.0.0</span>
+              <span class="badge">Phiên bản v__APP_VERSION__</span>
             </div>
             <p style="margin:0;font-size:13px;color:var(--muted);">Tài liệu hướng dẫn nhanh giúp bạn tạo video ngắn TikTok / YouTube Shorts / Facebook Reels từ Threads chỉ trong 1 phút.</p>
           </div>
@@ -964,7 +967,7 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
                 <a id="contactFacebook" href="https://www.facebook.com/khaideptraivodoi" target="_blank" style="color:var(--accent);text-decoration:none;font-weight:600;">facebook.com/khaideptraivodoi</a>
               </div>
             </div>
-            <p style="margin:10px 0 0;font-size:12px;color:var(--muted);">Phiên bản ứng dụng: <b>Threads Video Studio v1.0.0</b> · Hỗ trợ macOS &amp; Windows.</p>
+            <p style="margin:10px 0 0;font-size:12px;color:var(--muted);">Phiên bản ứng dụng: <b>Threads Video Studio v__APP_VERSION__</b> · Hỗ trợ macOS &amp; Windows.</p>
           </div>
         </div>
       </section>
@@ -1058,6 +1061,16 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
     </div>
   </div>
 
+  <div id="appUpdateModal" class="modal-backdrop">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="updateTitle">
+      <h2 id="updateTitle">Có phiên bản mới <span id="updateVersion"></span></h2>
+      <p id="updateMachine"></p>
+      <div id="updateNotes" style="white-space:pre-wrap;max-height:240px;overflow:auto;"></div>
+      <p>Chọn bộ cài đúng loại máy. Tải xong, đóng app rồi thay bản cũ. Giữ thư mục dữ liệu ThreadsVideoStudio.</p>
+      <a class="btn btn-primary" href="https://github.com/dangkhaiIT/ThreadsVideoMakerBot/releases" target="_blank" rel="noopener noreferrer">Mở trang tải bản mới</a>
+      <button class="btn" onclick="document.getElementById('appUpdateModal').classList.remove('open')">Để sau</button>
+    </div>
+  </div>
   <div id="toastBox" class="toast-box"></div>
 
   <!-- Lock Modal -->
@@ -2238,13 +2251,43 @@ WEBAPP_HTML = r"""<!DOCTYPE html>
       await api('/api/open-results', 'POST', { name }).catch(() => {});
     }
 
+    async function checkAppUpdate(manual = false) {
+      const button = document.getElementById('checkUpdateBtn');
+      if (button.disabled) return;
+      button.disabled = true;
+      button.textContent = 'Đang kiểm tra…';
+      try {
+        const result = await api('/api/app-update');
+        if (result.error) {
+          if (manual) alert(result.error);
+          return;
+        }
+        if (result.available) {
+          document.getElementById('updateVersion').textContent = result.latest;
+          document.getElementById('updateNotes').textContent = result.notes || 'Có bản cập nhật mới.';
+          document.getElementById('updateMachine').textContent = result.platform + ' · ' + result.architecture;
+          document.getElementById('appUpdateModal').classList.add('open');
+        } else if (manual) {
+          alert('Bạn đang dùng bản mới nhất được công bố (' + result.current + ').');
+        }
+      } catch (error) {
+        if (manual) alert('Không kiểm tra được cập nhật. Hãy thử lại sau.');
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Kiểm tra cập nhật';
+      }
+    }
+
     (function init() {
       const savedMode = localStorage.getItem('tvm_theme_mode') || 'light';
       setThemeMode(savedMode);
       refreshLicenseStatus();
       loadVoicesAndMedia();
+      checkAppUpdate();
     })();
   </script>
 </body>
 </html>
 """
+
+WEBAPP_HTML = WEBAPP_HTML.replace("__APP_VERSION__", APP_VERSION)

@@ -3266,6 +3266,10 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             return
         if not self._require_auth():
             return
+        if parsed.path == "/api/app-update":
+            from threads.app_update import check_update
+            self._send_json(check_update())
+            return
         if parsed.path == "/":
             body = HTML_PAGE.encode("utf-8")
             self.send_response(HTTPStatus.OK)
