@@ -193,8 +193,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-comments",
         type=int,
-        default=8,
-        help=argparse.SUPPRESS,
+        default=12,
+        help="Maximum number of top comments to extract per post (default: 12).",
+    )
+    parser.add_argument(
+        "--selected-comment-ids",
+        default="",
+        help="Comma-separated comment IDs selected from WebApp UI.",
     )
     parser.add_argument(
         "--min-length",
@@ -461,9 +466,12 @@ def _process_single_thread(
     _, shortcode = parse_threads_url(url)
     temp_dir = Path("assets/temp") / shortcode
 
+    raw_sel_ids = [s.strip() for s in str(getattr(args, "selected_comment_ids", "") or "").split(",") if s.strip()]
+    fetch_max_cmts = max(30, int(args.max_comments)) if raw_sel_ids else int(args.max_comments)
+
     threads_obj = extract_threads_post(
         url=url,
-        max_comments=0,
+        max_comments=fetch_max_cmts,
         min_comment_length=args.min_length,
         max_comment_length=args.max_length,
         sort_mode=args.sort,
@@ -477,7 +485,14 @@ def _process_single_thread(
         output_dir=temp_dir,
     )
 
-    threads_obj["comments"] = []
+    if raw_sel_ids:
+        sel_set = set(raw_sel_ids)
+        if str(getattr(args, "selected_comment_ids", "")).strip() == "__NONE__":
+            threads_obj["comments"] = []
+        else:
+            filtered = [c for c in (threads_obj.get("comments") or []) if str(c.get("comment_id") or "") in sel_set]
+            if filtered:
+                threads_obj["comments"] = filtered
 
     if args.hook_style != "off" or args.min_viral_score:
         try:

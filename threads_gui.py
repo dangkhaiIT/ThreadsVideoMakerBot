@@ -3556,8 +3556,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             try:
                 post = extract_threads_post(
                     url=url,
-                    max_comments=0,
-                    scroll_rounds=1,
+                    max_comments=30,
+                    scroll_rounds=5,
                     mask_author=bool(data.get("hide_author", True)),
                     headless=True,
                     storage_state="threads_auth.json",
@@ -3582,6 +3582,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "Thiếu link Threads."}, status=400)
                 return
             cfg_now = _read_auto_config()
+            sel_ids = data.get("selected_comment_ids")
+            max_cmts_val = int(data.get("max_comments") or cfg_now.get("max_comments") or 12)
             args = [
                 url,
                 "--tts", str(data.get("tts") or "vieneu"),
@@ -3591,11 +3593,14 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 "--card-theme", str(data.get("card_theme") or "light"),
                 "--bg-audio-preset", str(data.get("bg_audio_preset") or "lofi"),
                 "--bg-volume", str(data.get("bg_volume") if data.get("bg_volume") is not None else 0.28),
+                "--max-comments", str(max(30, max_cmts_val) if isinstance(sel_ids, list) and sel_ids else max_cmts_val),
                 "--max-duration", str(data.get("max_duration", 95)),
                 "--hook-style", str(data.get("hook_style", "off")),
                 "--sort", str(data.get("sort") or "top"),
                 "--outro-text", "none",
             ]
+            if isinstance(sel_ids, list) and sel_ids:
+                args.extend(["--selected-comment-ids", ",".join(str(x) for x in sel_ids)])
             try:
                 args.extend(_desktop_product_args(data))
             except ValueError as exc:

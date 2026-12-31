@@ -12,17 +12,17 @@ from video_creation import threads_video as video
 
 
 class DesktopRenderTests(unittest.TestCase):
-    def test_post_only_even_with_stale_configuration(self):
+    def test_respects_max_comments_and_selected_ids(self):
         args = maker.build_arg_parser().parse_args(
-            ["--max-comments", "50", "--hook-style", "off", "--min-viral-score", "0"]
+            ["--max-comments", "12", "--hook-style", "off", "--min-viral-score", "0"]
         )
-        post = {"thread_title": "Gốc", "comments": [{"comment_body": "Không đọc"}]}
+        post = {"thread_title": "Gốc", "comments": [{"comment_id": "c1", "comment_body": "Bình luận 1"}]}
         with patch.object(maker, "extract_threads_post", return_value=post) as fetch, \
                 patch.object(maker, "generate_threads_tts", side_effect=StopIteration) as tts, \
                 self.assertRaises(StopIteration):
             maker._process_single_thread("https://www.threads.com/@demo/post/abc123", args, [])
-        self.assertEqual(fetch.call_args.kwargs["max_comments"], 0)
-        self.assertEqual(tts.call_args.kwargs["threads_obj"]["comments"], [])
+        self.assertEqual(fetch.call_args.kwargs["max_comments"], 12)
+        self.assertEqual(len(tts.call_args.kwargs["threads_obj"]["comments"]), 1)
 
     def test_no_stale_product(self):
         self.assertEqual(_desktop_product_args({"product_title": "old"}), ["--video-goal", "view"])
