@@ -2152,9 +2152,8 @@ def _run_telegram_poll_loop(
                     slot = f"{vn_now.strftime('%Y-%m-%d')}-2100"
                 if slot and state.get("last_hub_report_slot") != slot:
                     from threads.agent_skills import build_daily_hub_report
-                    from threads.publish_tracker import build_publish_report
 
-                    client.send_message(chat_id, build_daily_hub_report(cfg, publish_report=build_publish_report()))
+                    client.send_message(chat_id, build_daily_hub_report(cfg, publish_report=build_publish_report_summary()))
                     state["last_hub_report_slot"] = slot
                     _save_json_dict(state_file, state)
             except Exception:
@@ -2636,9 +2635,8 @@ def _run_telegram_poll_loop(
                     client.send_message(sender_chat_id, format_memory_telegram())
                 elif text.startswith(("/baocao", "/hub")):
                     from threads.agent_skills import build_daily_hub_report
-                    from threads.publish_tracker import build_publish_report
 
-                    pub_rep = build_publish_report()
+                    pub_rep = build_publish_report_summary()
                     client.send_message(sender_chat_id, build_daily_hub_report(cfg, publish_report=pub_rep))
                 elif text.startswith(("/doanhthu", "/sales")):
                     from threads.agent_skills import format_sales_telegram
