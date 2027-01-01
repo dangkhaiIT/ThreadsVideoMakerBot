@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from threads.app_update import APP_VERSION
-
 import hashlib
 import os
 import platform
@@ -16,6 +14,8 @@ import urllib.request
 import uuid
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+
+from threads.app_update import APP_VERSION
 
 
 def get_hardware_device_id() -> str:
@@ -101,9 +101,9 @@ def main() -> None:
     tools = [bundle_dir / "bin"]
     if sys.platform == "darwin":
         tools.extend([Path("/opt/homebrew/bin"), Path("/usr/local/bin")])
-    os.environ["PATH"] = os.pathsep.join([
-        *(str(path) for path in tools if path.is_dir()), os.environ.get("PATH", "")
-    ])
+    os.environ["PATH"] = os.pathsep.join(
+        [*(str(path) for path in tools if path.is_dir()), os.environ.get("PATH", "")]
+    )
     os.chdir(root_dir)
     for p in (str(bundle_dir), str(root_dir)):
         if p not in sys.path:
@@ -123,13 +123,11 @@ def main() -> None:
     port = 4500
     server = None
     if not _is_existing_app_running(port):
-        from threads_gui import (
-            AUTO_CONFIG_PATH as _AUTO_CFG_PATH,
-            TG_BOT as _TG_BOT,
-            ThreadingHTTPServer as _Srv,
-            ThreadsGUIHandler,
-            load_runtime_config as _load_rt_cfg,
-        )
+        from threads_gui import AUTO_CONFIG_PATH as _AUTO_CFG_PATH
+        from threads_gui import TG_BOT as _TG_BOT
+        from threads_gui import ThreadingHTTPServer as _Srv
+        from threads_gui import ThreadsGUIHandler
+        from threads_gui import load_runtime_config as _load_rt_cfg
 
         port = _pick_free_port(4500)
         server = _Srv(("127.0.0.1", port), ThreadsGUIHandler)

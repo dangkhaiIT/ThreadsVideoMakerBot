@@ -20,22 +20,57 @@ from typing import Any, Dict, List, Optional, Tuple
 
 _PRODUCT_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("Áo nỉ / Sweater", re.compile(r"(?i)\b(?:áo nỉ|sweater|swt|hoodie|sweatshirt|smooth sweat)\b")),
-    ("Áo thun tay dài", re.compile(r"(?i)\b(?:áo thun tay dài|áo phông dài tay|long sleeve|longtee)\b")),
+    (
+        "Áo thun tay dài",
+        re.compile(r"(?i)\b(?:áo thun tay dài|áo phông dài tay|long sleeve|longtee)\b"),
+    ),
     ("Áo thun / Áo phông", re.compile(r"(?i)\b(?:áo thun|áo phông|tee|baby tee|croptop)\b")),
-    ("Áo khoác / Cardigan", re.compile(r"(?i)\b(?:áo khoác|áo gió|cardigan|blazer|jacket|bomber)\b")),
-    ("Quần jean / Quần suông", re.compile(r"(?i)\b(?:quần jean|quần ống rộng|quần suông|quần kaki|quần tây)\b")),
+    (
+        "Áo khoác / Cardigan",
+        re.compile(r"(?i)\b(?:áo khoác|áo gió|cardigan|blazer|jacket|bomber)\b"),
+    ),
+    (
+        "Quần jean / Quần suông",
+        re.compile(r"(?i)\b(?:quần jean|quần ống rộng|quần suông|quần kaki|quần tây)\b"),
+    ),
     ("Váy / Đầm", re.compile(r"(?i)\b(?:chân váy|váy|đầm)\b")),
     ("Đồ lót / Bra", re.compile(r"(?i)\b(?:áo ngực|bra|quần lót|quần sịp|boxer)\b")),
-    ("Son dưỡng / Son môi", re.compile(r"(?i)\b(?:son dưỡng|son tint|son kem|son lì|lip balm|son)\b")),
-    ("Chăm sóc da / Skincare", re.compile(r"(?i)\b(?:sữa rửa mặt|kem chống nắng|serum|toner|kem dưỡng|tẩy trang|miếng dán mụn|dưỡng ẩm)\b")),
+    (
+        "Son dưỡng / Son môi",
+        re.compile(r"(?i)\b(?:son dưỡng|son tint|son kem|son lì|lip balm|son)\b"),
+    ),
+    (
+        "Chăm sóc da / Skincare",
+        re.compile(
+            r"(?i)\b(?:sữa rửa mặt|kem chống nắng|serum|toner|kem dưỡng|tẩy trang|miếng dán mụn|dưỡng ẩm)\b"
+        ),
+    ),
     ("Dưỡng mi / Lens", re.compile(r"(?i)\b(?:dưỡng mi|kính áp tròng|lens|mascara)\b")),
-    ("Giày / Dép / Túi xách", re.compile(r"(?i)\b(?:giày|sneaker|boots|dép|túi xách|túi tote|balo)\b")),
-    ("Gia dụng / Nhà cửa", re.compile(r"(?i)\b(?:thoát nước|gia dụng|nồi chiên|máy sấy|bình giữ nhiệt|ga giường|chăn|đèn ngủ|kệ)\b")),
-    ("Phụ kiện công nghệ", re.compile(r"(?i)\b(?:tai nghe|sạc dự phòng|cáp sạc|ốp lưng|chuột|bàn phím|giá đỡ|quạt mini)\b")),
+    (
+        "Giày / Dép / Túi xách",
+        re.compile(r"(?i)\b(?:giày|sneaker|boots|dép|túi xách|túi tote|balo)\b"),
+    ),
+    (
+        "Gia dụng / Nhà cửa",
+        re.compile(
+            r"(?i)\b(?:thoát nước|gia dụng|nồi chiên|máy sấy|bình giữ nhiệt|ga giường|chăn|đèn ngủ|kệ)\b"
+        ),
+    ),
+    (
+        "Phụ kiện công nghệ",
+        re.compile(
+            r"(?i)\b(?:tai nghe|sạc dự phòng|cáp sạc|ốp lưng|chuột|bàn phím|giá đỡ|quạt mini)\b"
+        ),
+    ),
 )
 
 _ATTR_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
-    ("không bo gấu", re.compile(r"(?i)\b(?:không bo|k bo|ko bo|chỉ bo tay|bó mỗi tay|không chun|thẳng|gấu thả|xẻ tà)\b")),
+    (
+        "không bo gấu",
+        re.compile(
+            r"(?i)\b(?:không bo|k bo|ko bo|chỉ bo tay|bó mỗi tay|không chun|thẳng|gấu thả|xẻ tà)\b"
+        ),
+    ),
     ("form rộng", re.compile(r"(?i)\b(?:form rộng|oversize|rộng rãi|boxy|dáng suông)\b")),
     ("form vừa", re.compile(r"(?i)\b(?:form vừa|không quá rộng|gọn|fit)\b")),
     ("cotton dày dặn", re.compile(r"(?i)\b(?:cotton|cvc|dày dặn|vải dày)\b")),
@@ -181,10 +216,7 @@ def research_affiliate_products(
     if codes:
         summary_parts.append("Mã SP: " + ", ".join(codes[:2]))
 
-    tiktok_search_urls = [
-        {"keyword": kw, "url": _tiktok_search_url(kw)}
-        for kw in keywords[:5]
-    ]
+    tiktok_search_urls = [{"keyword": kw, "url": _tiktok_search_url(kw)} for kw in keywords[:5]]
 
     return {
         "has_product": bool(matched_category or _BUY_INTENT_RE.search(combined)),
@@ -197,7 +229,7 @@ def research_affiliate_products(
         "codes": codes[:4],
         "source_links": source_links[:5],
         "summary": " • ".join(summary_parts) if summary_parts else primary_query,
-        "tiktok_shop_tip": f"Vào TikTok Shop → Sàn sản phẩm → tìm: \"{primary_query}\"",
+        "tiktok_shop_tip": f'Vào TikTok Shop → Sàn sản phẩm → tìm: "{primary_query}"',
         "tiktok_search_urls": tiktok_search_urls,
         "shopee_url": f"https://shopee.vn/search?keyword={q_enc}",
         "tiktok_search_url": _tiktok_search_url(primary_query),
@@ -261,8 +293,7 @@ def search_tiktok_videos_for_keywords(
                         if "đăng nhập" in title_str or "log in" in title_str or "login" in title_str:
                             note = "TikTok yêu cầu đăng nhập trên trình duyệt ẩn danh; hãy bấm trực tiếp link 🎵 Tìm TikTok bên trên hoặc bật Chrome CDP."
                             break
-                        items = page.evaluate(
-                            """() => {
+                        items = page.evaluate("""() => {
                                 const out = [];
                                 const links = document.querySelectorAll('a[href*="/video/"]');
                                 for (const a of links) {
@@ -273,8 +304,7 @@ def search_tiktok_videos_for_keywords(
                                     out.push({ url: href.split('?')[0], title: text.slice(0, 140) });
                                 }
                                 return out;
-                            }"""
-                        )
+                            }""")
                         for item in items or []:
                             u = str(item.get("url") or "").strip()
                             if not u or u in seen_urls or "/video/" not in u:
@@ -332,12 +362,17 @@ def _extract_product_from_images_with_gemini(
         return None
     try:
         import os
+
         import requests
+
         from threads.channel_config import load_runtime_config
         from utils.vi_text import AI_SPELLCHECK_DEFAULTS
 
         cfg = load_runtime_config()
-        api_key = str(cfg.get("ai_spellcheck_api_key") or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
+        api_key = (
+            str(cfg.get("ai_spellcheck_api_key") or "").strip()
+            or os.environ.get("GEMINI_API_KEY", "").strip()
+        )
         if not api_key:
             return None
         model = str(cfg.get("ai_spellcheck_model") or "").strip() or AI_SPELLCHECK_DEFAULTS["gemini"]
@@ -360,7 +395,9 @@ def _extract_product_from_images_with_gemini(
             if len(raw_b) > 4_000_000:
                 continue
             mime = "image/png" if img_p.suffix.lower() == ".png" else "image/jpeg"
-            parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(raw_b).decode("ascii")}})
+            parts.append(
+                {"inline_data": {"mime_type": mime, "data": base64.b64encode(raw_b).decode("ascii")}}
+            )
 
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         resp = requests.post(
@@ -387,7 +424,7 @@ def _extract_product_from_images_with_gemini(
         )
         if not txt or "{" not in txt:
             return None
-        parsed, _ = json.JSONDecoder().raw_decode(txt[txt.find("{"):])
+        parsed, _ = json.JSONDecoder().raw_decode(txt[txt.find("{") :])
         return parsed if isinstance(parsed, dict) else None
     except Exception:
         return None
@@ -444,15 +481,19 @@ def create_affiliate_report_for_video(
         if v_brand and v_brand.lower() not in {b.lower() for b in (res.get("brands") or [])}:
             res["brands"] = [v_brand] + list(res.get("brands") or [])
         res["summary"] = f"👁️ AI đọc ảnh: {v_name}"
-        res["tiktok_shop_tip"] = f"Vào TikTok Shop → Sàn sản phẩm → tìm: \"{v_kw}\""
+        res["tiktok_shop_tip"] = f'Vào TikTok Shop → Sàn sản phẩm → tìm: "{v_kw}"'
         res["tiktok_search_url"] = _tiktok_search_url(v_kw)
-        res["tiktok_search_urls"] = [{"keyword": k, "url": _tiktok_search_url(k)} for k in res["keywords"][:3]]
+        res["tiktok_search_urls"] = [
+            {"keyword": k, "url": _tiktok_search_url(k)} for k in res["keywords"][:3]
+        ]
         res["shopee_url"] = f"https://shopee.vn/search?keyword={urllib.parse.quote(v_kw)}"
         res["google_url"] = f"https://www.google.com/search?tbm=shop&q={urllib.parse.quote(v_kw)}"
         res["has_product"] = True
 
     existing = load_affiliate_report_for_video(video_path) or {}
-    tiktok_videos = existing.get("tiktok_videos") if isinstance(existing.get("tiktok_videos"), list) else []
+    tiktok_videos = (
+        existing.get("tiktok_videos") if isinstance(existing.get("tiktok_videos"), list) else []
+    )
     scan_note = str(existing.get("tiktok_scan_note") or "")
     if fetch_tiktok_links:
         search_terms = list(res.get("keywords") or [])

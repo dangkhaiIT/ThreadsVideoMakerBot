@@ -59,6 +59,7 @@ def is_youtube_target(channel: str = "", cfg: Optional[Dict[str, Any]] = None) -
         return True
     return False
 
+
 DEEP_TOPIC_WORDS_RE = re.compile(
     r"(?i)(?:\b(?:tâm sự|chữa lành|cô đơn|buồn|khóc|nước mắt|áp lực|mệt mỏi|tủi thân|"
     r"gia đình|bố mẹ|mẹ ơi|thuê trọ|tiền trọ|layoff|thất nghiệp|nhảy việc|deal lương|"
@@ -71,7 +72,7 @@ LIGHT_TOPIC_WORDS_RE = re.compile(
     r"cute|đáng yêu|dễ thương|crush|first date|tỏ tình|người yêu|nữ chính|nam chính|"
     r"ngôn tình|troll|lầy|flex|kiếp nạn|cười xỉu|ảo thật|red flag|mắc ỉa|chúng mày|vãi|"
     r"rcm|recommend|xin link|gắn link|mua ở đâu|son dưỡng|áo thun|đồ gia dụng|review)\b|"
-    r"mấy mom|mấy bà|=+\)+|:\)+|\b(?:ny|nữ9|nam9|vl|vkl|vchg)\b)"
+    r"mấy mom|mấy bà|=\)+|:\)+|\b(?:ny|nữ9|nam9|vl|vkl|vchg)\b)"
 )
 COMMON_EN_TERMS_RE = re.compile(r"\b[a-zA-Z]{4,}\b")
 
@@ -179,10 +180,28 @@ MUSIC_PROFILES: Dict[str, MusicPlan] = {
 }
 
 _PROMPT_MOOD_RULES: Tuple[Tuple[str, re.Pattern[str]], ...] = (
-    ("dramatic_ambient", re.compile(r"(?i)(?:drama|căng|kịch tính|hồi hộp|bóc phốt|kinh dị|tâm linh|ma quái|suspense|dark)")),
-    ("acoustic_warm", re.compile(r"(?i)(?:guitar|acoustic|mộc|du lịch|bình yên|sáng sớm|nhẹ nhàng ấm)")),
-    ("sad_piano", re.compile(r"(?i)(?:piano|buồn|suy|tâm sự|chữa lành|cô đơn|khóc|thất tình|mưa đêm|deep|sad)")),
-    ("lofi_chill", re.compile(r"(?i)(?:lofi|chill|vui|hài|gen z|tình yêu|crush|ngôn tình|cafe|study|cute|affiliate|săn đồ|review|mua sắm|mỹ phẩm|thời trang|gia dụng|mấy mom|rcm|xin link)")),
+    (
+        "dramatic_ambient",
+        re.compile(
+            r"(?i)(?:drama|căng|kịch tính|hồi hộp|bóc phốt|kinh dị|tâm linh|ma quái|suspense|dark)"
+        ),
+    ),
+    (
+        "acoustic_warm",
+        re.compile(r"(?i)(?:guitar|acoustic|mộc|du lịch|bình yên|sáng sớm|nhẹ nhàng ấm)"),
+    ),
+    (
+        "sad_piano",
+        re.compile(
+            r"(?i)(?:piano|buồn|suy|tâm sự|chữa lành|cô đơn|khóc|thất tình|mưa đêm|deep|sad)"
+        ),
+    ),
+    (
+        "lofi_chill",
+        re.compile(
+            r"(?i)(?:lofi|chill|vui|hài|gen z|tình yêu|crush|ngôn tình|cafe|study|cute|affiliate|săn đồ|review|mua sắm|mỹ phẩm|thời trang|gia dụng|mấy mom|rcm|xin link)"
+        ),
+    ),
 )
 
 
@@ -192,7 +211,9 @@ def classify_threads_mood(
 ) -> Tuple[str, str]:
     """Classify post into `(mood_key, detail)` -> mood_key in {'non_vi', 'mixed_en', 'light', 'deep'}."""
     title = str(threads_obj.get("thread_title") or "")
-    comments_txt = " ".join(str(c.get("comment_body") or "") for c in threads_obj.get("comments", []))
+    comments_txt = " ".join(
+        str(c.get("comment_body") or "") for c in threads_obj.get("comments", [])
+    )
     full_text = f"{title}\n{comments_txt}".strip()
 
     if full_text and not is_vietnamese_text(full_text):
@@ -204,8 +225,12 @@ def classify_threads_mood(
         return "mixed_en", "Bài tiếng Việt xen nhiều tiếng Anh"
 
     hint = (topic_hint or str(threads_obj.get("topic") or "")).strip().lower()
-    deep_score = len(DEEP_TOPIC_WORDS_RE.findall(title)) * 2 + len(DEEP_TOPIC_WORDS_RE.findall(comments_txt))
-    light_score = len(LIGHT_TOPIC_WORDS_RE.findall(title)) * 2 + len(LIGHT_TOPIC_WORDS_RE.findall(comments_txt))
+    deep_score = len(DEEP_TOPIC_WORDS_RE.findall(title)) * 2 + len(
+        DEEP_TOPIC_WORDS_RE.findall(comments_txt)
+    )
+    light_score = len(LIGHT_TOPIC_WORDS_RE.findall(title)) * 2 + len(
+        LIGHT_TOPIC_WORDS_RE.findall(comments_txt)
+    )
 
     if hint in ("tam_su", "cong_so", "tai_chinh", "goc_nhin"):
         deep_score += 2
@@ -230,7 +255,9 @@ def analyze_music_brief(
     if prompt_clean:
         for mood_key, pat in _PROMPT_MOOD_RULES:
             if pat.search(prompt_clean):
-                effective_mood = "lofi_chill" if (youtube_safe and mood_key == "sad_piano") else mood_key
+                effective_mood = (
+                    "lofi_chill" if (youtube_safe and mood_key == "sad_piano") else mood_key
+                )
                 base = MUSIC_PROFILES[effective_mood]
                 return MusicPlan(
                     mood=base.mood,
@@ -243,7 +270,8 @@ def analyze_music_brief(
                     min_skip_sec=base.min_skip_sec,
                     duck_threshold=base.duck_threshold,
                     duck_ratio=base.duck_ratio,
-                    search_queries=(f"{prompt_clean} instrumental no copyright background music",) + base.search_queries,
+                    search_queries=(f"{prompt_clean} instrumental no copyright background music",)
+                    + base.search_queries,
                 )
         # Custom unknown prompt -> still build a custom lofi/ambient search plan
         base = MUSIC_PROFILES["lofi_chill"]
@@ -264,14 +292,14 @@ def analyze_music_brief(
     mood_key, detail = classify_threads_mood(threads_obj or {}, topic_hint=topic_hint)
     if mood_key == "deep" and not youtube_safe:
         base = MUSIC_PROFILES["sad_piano"]
-        return MusicPlan(
-            **{**base.__dict__, "reason": f"{detail} -> tự chọn nhạc piano buồn"}
-        )
+        return MusicPlan(**{**base.__dict__, "reason": f"{detail} -> tự chọn nhạc piano buồn"})
     base = MUSIC_PROFILES["lofi_chill"]
-    reason_suffix = "tránh nhạc bản quyền YouTube -> chọn lofi" if (mood_key == "deep" and youtube_safe) else "tự chọn nhạc lofi chill"
-    return MusicPlan(
-        **{**base.__dict__, "reason": f"{detail} -> {reason_suffix}"}
+    reason_suffix = (
+        "tránh nhạc bản quyền YouTube -> chọn lofi"
+        if (mood_key == "deep" and youtube_safe)
+        else "tự chọn nhạc lofi chill"
     )
+    return MusicPlan(**{**base.__dict__, "reason": f"{detail} -> {reason_suffix}"})
 
 
 def _probe_audio_duration(audio_path: Path) -> float:
@@ -333,7 +361,9 @@ def find_non_silent_offset(
         capture_output=True,
         text=True,
     )
-    silence_ends = [float(m.group(1)) for m in re.finditer(r"silence_end:\s*([0-9.]+)", res.stderr or "")]
+    silence_ends = [
+        float(m.group(1)) for m in re.finditer(r"silence_end:\s*([0-9.]+)", res.stderr or "")
+    ]
     if silence_ends:
         for end_t in silence_ends:
             if end_t >= 2.0:
@@ -350,7 +380,11 @@ def research_track_for_plan(
 ) -> Optional[Path]:
     """Find a local audio file matching plan, or optionally search & download via yt-dlp."""
     bg_dir.mkdir(parents=True, exist_ok=True)
-    candidates = [p for p in sorted(bg_dir.iterdir()) if p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".m4a")]
+    candidates = [
+        p
+        for p in sorted(bg_dir.iterdir())
+        if p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".m4a")
+    ]
     if youtube_safe:
         candidates = [p for p in candidates if is_youtube_safe_audio(p)]
 
@@ -371,7 +405,9 @@ def research_track_for_plan(
         try:
             import yt_dlp
 
-            with yt_dlp.YoutubeDL({"quiet": True, "extract_flat": "in_playlist", "socket_timeout": 12}) as ydl:
+            with yt_dlp.YoutubeDL(
+                {"quiet": True, "extract_flat": "in_playlist", "socket_timeout": 12}
+            ) as ydl:
                 for q in plan.search_queries:
                     info = ydl.extract_info(f"ytsearch6:{q}", download=False)
                     for entry in (info or {}).get("entries") or []:
@@ -392,7 +428,11 @@ def research_track_for_plan(
                             "outtmpl": str(out_stem) + ".%(ext)s",
                             "format": "bestaudio/best",
                             "postprocessors": [
-                                {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}
+                                {
+                                    "key": "FFmpegExtractAudio",
+                                    "preferredcodec": "mp3",
+                                    "preferredquality": "192",
+                                }
                             ],
                             "noplaylist": True,
                             "quiet": True,

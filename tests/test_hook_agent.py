@@ -15,13 +15,18 @@ class StopAtVoice(Exception):
 
 class HookTest(unittest.TestCase):
     def setUp(self):
-        self.response = dict(scores=[16]*5, hooks=["Bất ngờ quá!", "Chuyện gì xảy ra?", "Bạn thấy sao?"], best=1)
-        self.args = maker.build_arg_parser().parse_args(["--hook-style", "auto", "--min-viral-score", "80"])
+        self.response = dict(
+            scores=[16] * 5, hooks=["Bất ngờ quá!", "Chuyện gì xảy ra?", "Bạn thấy sao?"], best=1
+        )
+        self.args = maker.build_arg_parser().parse_args(
+            ["--hook-style", "auto", "--min-viral-score", "80"]
+        )
         self.post = {"thread_title": "Hôm qua mình đi ăn.", "comments": []}
 
     def process(self):
-        with patch.object(maker, "extract_threads_post", return_value=self.post), \
-             patch.object(maker, "generate_threads_tts", side_effect=StopAtVoice):
+        with patch.object(maker, "extract_threads_post", return_value=self.post), patch.object(
+            maker, "generate_threads_tts", side_effect=StopAtVoice
+        ):
             maker._process_single_thread("https://www.threads.com/@demo/post/abc123", self.args, [])
 
     @patch("threads.hook_agent.ai_generate_short_text")
@@ -53,7 +58,7 @@ class HookTest(unittest.TestCase):
 
     @patch("threads.hook_agent.ai_generate_short_text")
     def test_invalid_response(self, ai):
-        for change in ({"best": -1}, {"scores": [21]*5}, {"hooks": ["x"]*3}, {}):
+        for change in ({"best": -1}, {"scores": [21] * 5}, {"hooks": ["x"] * 3}, {}):
             ai.return_value = json.dumps({**self.response, **change})
             with self.assertRaises(ValueError):
                 review_post("post", "", "ollama", None, None, ["bất ngờ"])

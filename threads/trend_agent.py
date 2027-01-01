@@ -8,13 +8,13 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from threads.affiliate_agent import research_affiliate_products
 from threads.discovery import (
     DEFAULT_DONE_FILE,
     build_discovery_targets,
     get_done_thread_ids,
     rank_and_filter_candidates,
 )
-from threads.affiliate_agent import research_affiliate_products
 from threads.scraper import (
     _EXTRACT_CARDS_JS,
     _dismiss_popups,
@@ -48,7 +48,14 @@ TREND_TOPICS: Dict[str, Dict[str, Any]] = {
     },
     "tai_chinh": {
         "label": "💸 Nhà trọ & Tài chính",
-        "keywords": ["thuê trọ", "mua nhà", "tiết kiệm", "tài chính cá nhân", "lương tháng", "chi tiêu"],
+        "keywords": [
+            "thuê trọ",
+            "mua nhà",
+            "tiết kiệm",
+            "tài chính cá nhân",
+            "lương tháng",
+            "chi tiêu",
+        ],
     },
     "gen_z": {
         "label": "⚡ Trend Gen Z & Hỏi đáp",
@@ -78,19 +85,60 @@ def _auto_tag_for_channel(
     combined = f"{text}\n" + "\n".join(c.get("text", "") for c in top_comments[:4])
     low = combined.lower()
 
-    if any(w in low for w in ("áo", "quần", "váy", "phối đồ", "outfit", "giày", "túi", "mặc", "form", "local brand")):
+    if any(
+        w in low
+        for w in (
+            "áo",
+            "quần",
+            "váy",
+            "phối đồ",
+            "outfit",
+            "giày",
+            "túi",
+            "mặc",
+            "form",
+            "local brand",
+        )
+    ):
         return {
             "category_label": "👗 Phối đồ / Thời trang",
             "recommended_tags": ["#phoido", "#thoitrang", "#outfit", "#xuhuong", "#tiemnhameo"],
             "affiliate_fit": "🛒 Hợp gắn giỏ (nhớ chèn ảnh/clip SP cuối video)",
         }
-    if any(w in low for w in ("son", "kem", "dưỡng", "skincare", "makeup", "sữa rửa mặt", "da ", "tẩy tế bào", "mỹ phẩm", "spa")):
+    if any(
+        w in low
+        for w in (
+            "son",
+            "kem",
+            "dưỡng",
+            "skincare",
+            "makeup",
+            "sữa rửa mặt",
+            "da ",
+            "tẩy tế bào",
+            "mỹ phẩm",
+            "spa",
+        )
+    ):
         return {
             "category_label": "💄 Làm đẹp / Skincare",
             "recommended_tags": ["#lamdep", "#skincare", "#review", "#tips", "#tiemnhameo"],
             "affiliate_fit": "🛒 Hợp gắn giỏ (nhớ chèn ảnh/clip SP cuối video)",
         }
-    if any(w in low for w in ("người yêu", "first date", "chia tay", "crush", "con trai", "con gái", "tỏ tình", "red flag", "hẹn hò")):
+    if any(
+        w in low
+        for w in (
+            "người yêu",
+            "first date",
+            "chia tay",
+            "crush",
+            "con trai",
+            "con gái",
+            "tỏ tình",
+            "red flag",
+            "hẹn hò",
+        )
+    ):
         return {
             "category_label": "💔 Tình yêu / First Date",
             "recommended_tags": ["#tinhyeu", "#firstdate", "#henho", "#xuhuong", "#tiemnhameo"],
@@ -108,19 +156,83 @@ def _auto_tag_for_channel(
         "affiliate_fit": "🔥 Hợp kéo view / follow",
     }
 
+
 _AFFILIATE_INTENT_RE = re.compile(
     r"(?i)(?:\b(?:rcm|recommend|xin link|gắn link|mua ở đâu|hãng nào|loại nào|son|kem|dưỡng|"
     r"áo|quần|váy|giày|túi|gia dụng|shopee|tiktok shop|order|dùng ổn|pass|review)\b|mấy mom|mấy bà)"
 )
 
-_STOPWORDS_VI = frozenset({
-    "của", "và", "là", "có", "không", "được", "cho", "với", "trong", "này", "đó",
-    "những", "các", "một", "người", "mình", "bạn", "tôi", "anh", "em", "chị", "nó",
-    "thì", "mà", "nhưng", "nên", "nếu", "khi", "vì", "để", "từ", "đến", "về", "lại",
-    "cũng", "rất", "quá", "luôn", "thật", "vậy", "thế", "nào", "đây", "đấy", "nha",
-    "nhé", "ơi", "rồi", "đang", "sẽ", "đã", "bị", "làm", "nói", "biết", "thấy",
-    "hay", "còn", "như", "hơn", "nhiều", "ít", "chỉ", "hết", "cả", "mọi", "ai",
-})
+_STOPWORDS_VI = frozenset(
+    {
+        "của",
+        "và",
+        "là",
+        "có",
+        "không",
+        "được",
+        "cho",
+        "với",
+        "trong",
+        "này",
+        "đó",
+        "những",
+        "các",
+        "một",
+        "người",
+        "mình",
+        "bạn",
+        "tôi",
+        "anh",
+        "em",
+        "chị",
+        "nó",
+        "thì",
+        "mà",
+        "nhưng",
+        "nên",
+        "nếu",
+        "khi",
+        "vì",
+        "để",
+        "từ",
+        "đến",
+        "về",
+        "lại",
+        "cũng",
+        "rất",
+        "quá",
+        "luôn",
+        "thật",
+        "vậy",
+        "thế",
+        "nào",
+        "đây",
+        "đấy",
+        "nha",
+        "nhé",
+        "ơi",
+        "rồi",
+        "đang",
+        "sẽ",
+        "đã",
+        "bị",
+        "làm",
+        "nói",
+        "biết",
+        "thấy",
+        "hay",
+        "còn",
+        "như",
+        "hơn",
+        "nhiều",
+        "ít",
+        "chỉ",
+        "hết",
+        "cả",
+        "mọi",
+        "ai",
+    }
+)
 
 
 def resolve_topic_keywords(
@@ -187,10 +299,17 @@ def evaluate_post_with_comments(
     topic_key: str = "all",
 ) -> Dict[str, Any]:
     """Evaluate a candidate post alongside its replies and build a structured trend entry."""
-    blocked = list({w.strip().lower() for w in [*(blocked_words or []), *TIKTOK_UNSAFE_WORDS] if w.strip()})
+    blocked = list(
+        {w.strip().lower() for w in [*(blocked_words or []), *TIKTOK_UNSAFE_WORDS] if w.strip()}
+    )
     main_text_lower = (candidate.get("text") or "").lower()
     if blocked and any(w in main_text_lower for w in blocked):
-        return {**candidate, "trend_score": -9999.0, "reason": "Bị lọc do chứa từ khóa nhạy cảm", "top_comments": []}
+        return {
+            **candidate,
+            "trend_score": -9999.0,
+            "reason": "Bị lọc do chứa từ khóa nhạy cảm",
+            "top_comments": [],
+        }
     main_id = candidate["post_id"]
     seen_ids = {main_id}
     scored_comments: List[Dict[str, Any]] = []
@@ -231,9 +350,7 @@ def evaluate_post_with_comments(
     replies = int(candidate.get("replies") or 0)
     quality_count = sum(1 for c in scored_comments if len(c["text"]) >= 35)
     avg_len = (
-        round(sum(len(c["text"]) for c in top_comments) / len(top_comments))
-        if top_comments
-        else 0
+        round(sum(len(c["text"]) for c in top_comments) / len(top_comments)) if top_comments else 0
     )
     comment_bonus = sum(c["comment_score"] for c in top_comments[:3]) * 0.6
 
@@ -285,21 +402,35 @@ def evaluate_post_with_comments(
         "reason": " • ".join(reasons),
         "top_comments": top_comments,
         "channel_tags": channel_tags,
-        "affiliate_research": aff if (aff.get("has_product") or topic_key in ("affiliate", "tiem_nha_meo")) else None,
+        "affiliate_research": (
+            aff if (aff.get("has_product") or topic_key in ("affiliate", "tiem_nha_meo")) else None
+        ),
     }
 
 
 def load_trends_report(trends_file: Path = DEFAULT_TRENDS_FILE) -> Dict[str, Any]:
     """Load saved trend research report from disk."""
     if not trends_file.exists():
-        return {"topic": "all", "topic_label": TREND_TOPICS["all"]["label"], "updated_at": 0, "hot_terms": [], "items": []}
+        return {
+            "topic": "all",
+            "topic_label": TREND_TOPICS["all"]["label"],
+            "updated_at": 0,
+            "hot_terms": [],
+            "items": [],
+        }
     try:
         data = json.loads(trends_file.read_text(encoding="utf-8"))
         if isinstance(data, dict):
             return data
     except Exception:
         pass
-    return {"topic": "all", "topic_label": TREND_TOPICS["all"]["label"], "updated_at": 0, "hot_terms": [], "items": []}
+    return {
+        "topic": "all",
+        "topic_label": TREND_TOPICS["all"]["label"],
+        "updated_at": 0,
+        "hot_terms": [],
+        "items": [],
+    }
 
 
 def research_threads_trends(
@@ -320,7 +451,9 @@ def research_threads_trends(
     storage_state: Optional[str] = "threads_auth.json",
 ) -> Dict[str, Any]:
     """Scan Threads by topic, inspect comments on top posts, rank quality picks, and save report."""
-    topic_key, keywords = resolve_topic_keywords(topic, custom_keywords, exclusive_custom=exclusive_custom)
+    topic_key, keywords = resolve_topic_keywords(
+        topic, custom_keywords, exclusive_custom=exclusive_custom
+    )
     topic_label = (
         f"🔎 Từ khoá: {', '.join(keywords)}"
         if (custom_keywords and exclusive_custom)
@@ -391,14 +524,20 @@ def research_threads_trends(
         )
 
         inspect_pool = candidates[: max(limit + 3, 8)]
-        print_substep(f"Found {len(candidates)} Vietnamese candidates; deep-inspecting comments for top {len(inspect_pool)}...")
+        print_substep(
+            f"Found {len(candidates)} Vietnamese candidates; deep-inspecting comments for top {len(inspect_pool)}..."
+        )
 
         for idx, cand in enumerate(inspect_pool, 1):
-            print_substep(f"  Inspecting #{idx} @{cand['author']} ({cand['likes']} likes, {cand['replies']} replies)...")
+            print_substep(
+                f"  Inspecting #{idx} @{cand['author']} ({cand['likes']} likes, {cand['replies']} replies)..."
+            )
             replies_raw: List[Dict[str, Any]] = []
             try:
                 page.goto(cand["url"], wait_until="domcontentloaded", timeout=25000)
-                page.wait_for_selector('[role="region"] div[data-pressable-container="true"]', timeout=12000)
+                page.wait_for_selector(
+                    '[role="region"] div[data-pressable-container="true"]', timeout=12000
+                )
                 page.wait_for_timeout(900)
                 _dismiss_popups(page)
                 _ensure_top_sort(page)
@@ -435,5 +574,7 @@ def research_threads_trends(
     }
     trends_file.parent.mkdir(parents=True, exist_ok=True)
     trends_file.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print_substep(f"Saved {len(selected)} researched trend picks to {trends_file}", style="bold green")
+    print_substep(
+        f"Saved {len(selected)} researched trend picks to {trends_file}", style="bold green"
+    )
     return report

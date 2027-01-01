@@ -258,6 +258,7 @@ video_creation/data/telegram_*.json
 video_creation/data/telegram_bot.log
 video_creation/data/threads_*.json
 video_creation/data/youtube_*.json
+video_creation/data/youtube.key
 video_creation/data/tiktok_uploads.json
 video_creation/data/facebook_uploads.json
 video_creation/data/recent_bg_clips.json

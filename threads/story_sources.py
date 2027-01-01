@@ -68,7 +68,9 @@ def detect_story_source_kind(source_input: str) -> str:
     """Detect whether input is 'reddit_url', 'threads_url', 'facebook_url', or 'pasted_text'."""
     raw = (source_input or "").strip()
     low = raw.lower()
-    if re.search(r"https?://(?:www\.|old\.|np\.)?reddit\.com/", low) or re.search(r"https?://redd\.it/", low):
+    if re.search(r"https?://(?:www\.|old\.|np\.)?reddit\.com/", low) or re.search(
+        r"https?://redd\.it/", low
+    ):
         return "reddit_url"
     if re.search(r"https?://(?:www\.)?threads\.(?:com|net)/", low):
         return "threads_url"
@@ -222,9 +224,15 @@ def research_reddit_stories(
                 continue
             seen_ids.add(pid)
             permalink = str(post.get("permalink") or "")
-            full_url = f"https://www.reddit.com{permalink}" if permalink.startswith("/") else str(post.get("url") or "")
+            full_url = (
+                f"https://www.reddit.com{permalink}"
+                if permalink.startswith("/")
+                else str(post.get("url") or "")
+            )
             score = round(
-                math.log1p(ups) * 18.0 + math.log1p(num_cmts) * 24.0 + (25.0 if len(body) >= 150 else 0.0),
+                math.log1p(ups) * 18.0
+                + math.log1p(num_cmts) * 24.0
+                + (25.0 if len(body) >= 150 else 0.0),
                 1,
             )
             candidates.append(
@@ -281,7 +289,9 @@ def extract_reddit_story_post(url: str, max_comments: int = 6) -> Dict[str, Any]
 
     post_data = payload[0]["data"]["children"][0]["data"]
     if post_data.get("over_18"):
-        raise RuntimeError("Bài Reddit này được gắn nhãn 18+ (NSFW), tool tự bỏ qua để an toàn kênh.")
+        raise RuntimeError(
+            "Bài Reddit này được gắn nhãn 18+ (NSFW), tool tự bỏ qua để an toàn kênh."
+        )
 
     pid_raw = str(post_data.get("id") or _extract_reddit_id(clean_url))
     title = _clean_reddit_markdown(str(post_data.get("title") or ""))
@@ -358,8 +368,7 @@ def extract_facebook_public_post(url: str, headless: bool = True) -> Dict[str, A
                     "Facebook yêu cầu đăng nhập hoặc xác minh cho link này (nhóm riêng tư/bị giới hạn). "
                     "Bạn hãy copy nội dung bài tâm sự rồi dán trực tiếp vào ô văn bản hoặc lệnh `/story <nội dung>` nhé!"
                 )
-            article_texts: List[str] = page.evaluate(
-                """() => {
+            article_texts: List[str] = page.evaluate("""() => {
                     const out = [];
                     const nodes = document.querySelectorAll('[role="article"], [data-ad-comet-preview="message"], div[dir="auto"]');
                     for (const el of nodes) {
@@ -368,17 +377,15 @@ def extract_facebook_public_post(url: str, headless: bool = True) -> Dict[str, A
                         if (out.length >= 12) break;
                     }
                     return out;
-                }"""
-            ) or []
+                }""") or []
         finally:
             browser.close()
 
     # Heuristic check for login wall rendered inline without redirect
     low_body = page_text.lower()
     if (
-        ("đăng nhập hoặc đăng ký" in low_body or "log in to facebook" in low_body)
-        and not article_texts
-    ):
+        "đăng nhập hoặc đăng ký" in low_body or "log in to facebook" in low_body
+    ) and not article_texts:
         raise RuntimeError(
             "Bài viết Facebook này bị khoá yêu cầu đăng nhập khi đọc tự động. "
             "Bạn copy đoạn text bài viết rồi gửi trực tiếp qua `/story <nội dung>` là bot dựng được ngay!"
@@ -412,7 +419,13 @@ def parse_pasted_story_input(raw_text: str, author_label: str = "Tâm sự ẩn 
     if len(txt) < 25:
         raise ValueError("Nội dung kể chuyện quá ngắn (cần ít nhất ~25 ký tự).")
 
-    blocks = [b.strip() for b in re.split(r"\n\s*(?:---+|\[\s*cmt\s*\]|bình\s*luận\s*:)\s*\n", txt, flags=re.IGNORECASE) if b.strip()]
+    blocks = [
+        b.strip()
+        for b in re.split(
+            r"\n\s*(?:---+|\[\s*cmt\s*\]|bình\s*luận\s*:)\s*\n", txt, flags=re.IGNORECASE
+        )
+        if b.strip()
+    ]
     main_block = blocks[0]
     cmt_blocks = blocks[1:8]
 
@@ -466,7 +479,9 @@ def adapt_story_to_vietnamese(
     use_cmts = [c for c in comments[:max_comments] if (c.get("comment_body") or "").strip()]
     cmt_texts = [str(c["comment_body"]).strip() for c in use_cmts]
 
-    if (needs_translation or len(raw_body) > 220) and (ai_provider or "none").strip().lower() not in ("", "none", "off", "false", "0"):
+    if (needs_translation or len(raw_body) > 220) and (
+        ai_provider or "none"
+    ).strip().lower() not in ("", "none", "off", "false", "0"):
         user_payload = json.dumps(
             {
                 "title": raw_title,
@@ -488,26 +503,28 @@ def adapt_story_to_vietnamese(
                 json_mode=(str(ai_provider).strip().lower() == "gemini"),
             )
             if ai_raw:
-                cleaned_ai = re.sub(r"^```(?:json)?\s*|\s*```$", "", ai_raw.strip(), flags=re.IGNORECASE).strip()
+                cleaned_ai = re.sub(
+                    r"^```(?:json)?\s*|\s*```$", "", ai_raw.strip(), flags=re.IGNORECASE
+                ).strip()
                 obj = json.loads(cleaned_ai)
                 if isinstance(obj, dict) and obj.get("hook_title"):
                     hook_vi = str(obj["hook_title"]).strip()
                     parts_vi = [
-                        str(p).strip()
-                        for p in (obj.get("story_parts") or [])
-                        if str(p).strip()
+                        str(p).strip() for p in (obj.get("story_parts") or []) if str(p).strip()
                     ][:max_story_parts]
                     cmts_vi_list = [
-                        str(c).strip()
-                        for c in (obj.get("comments") or [])
-                        if str(c).strip()
+                        str(c).strip() for c in (obj.get("comments") or []) if str(c).strip()
                     ]
                     adapted_cmts: List[Dict[str, Any]] = []
                     for idx, orig_c in enumerate(use_cmts):
                         adapted_cmts.append(
                             {
                                 **orig_c,
-                                "comment_body": cmts_vi_list[idx] if idx < len(cmts_vi_list) else orig_c["comment_body"],
+                                "comment_body": (
+                                    cmts_vi_list[idx]
+                                    if idx < len(cmts_vi_list)
+                                    else orig_c["comment_body"]
+                                ),
                             }
                         )
                     return hook_vi, parts_vi, adapted_cmts
@@ -562,7 +579,13 @@ def build_story_threads_obj(
         )
         # If user requested ASMR subtitle style for a Threads post, re-render PNGs cleanly as bottom subtitles
         if use_subtitle and temp_dir:
-            _rebuild_story_pngs(raw_threads, temp_dir=temp_dir, style="subtitle", card_theme=card_theme, mask_author=mask_author)
+            _rebuild_story_pngs(
+                raw_threads,
+                temp_dir=temp_dir,
+                style="subtitle",
+                card_theme=card_theme,
+                mask_author=mask_author,
+            )
         return raw_threads
 
     if kind == "reddit_url":

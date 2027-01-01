@@ -1,4 +1,5 @@
 """Persistent long-term memory and feedback loop for the Telegram Agent."""
+
 from __future__ import annotations
 
 import json
@@ -9,12 +10,66 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 _STOP_WORDS = {
-    "la", "là", "va", "và", "cua", "của", "cho", "voi", "với", "nhu", "như",
-    "nay", "này", "nhung", "những", "cac", "các", "mot", "một", "nguoi", "người",
-    "khong", "không", "duoc", "được", "trong", "khi", "thi", "thì", "ma", "mà",
-    "minh", "mình", "ban", "bạn", "anh", "em", "tao", "tôi", "toi", "cai", "cái",
-    "co", "có", "da", "đã", "rat", "rất", "luon", "luôn", "roi", "rồi", "hay",
-    "threads", "video", "short", "shorts", "tiktok", "reels", "mp4",
+    "la",
+    "là",
+    "va",
+    "và",
+    "cua",
+    "của",
+    "cho",
+    "voi",
+    "với",
+    "nhu",
+    "như",
+    "nay",
+    "này",
+    "nhung",
+    "những",
+    "cac",
+    "các",
+    "mot",
+    "một",
+    "nguoi",
+    "người",
+    "khong",
+    "không",
+    "duoc",
+    "được",
+    "trong",
+    "khi",
+    "thi",
+    "thì",
+    "ma",
+    "mà",
+    "minh",
+    "mình",
+    "ban",
+    "bạn",
+    "anh",
+    "em",
+    "tao",
+    "tôi",
+    "toi",
+    "cai",
+    "cái",
+    "co",
+    "có",
+    "da",
+    "đã",
+    "rat",
+    "rất",
+    "luon",
+    "luôn",
+    "roi",
+    "rồi",
+    "hay",
+    "threads",
+    "video",
+    "short",
+    "shorts",
+    "tiktok",
+    "reels",
+    "mp4",
 }
 
 
@@ -93,12 +148,14 @@ def record_feedback(
     mem["keyword_scores"] = scores
 
     log: List[Dict[str, Any]] = list(mem.get("feedback_log") or [])
-    log.append({
-        "kind": kind_norm,
-        "label": (label or "")[:140],
-        "topic": (topic or "")[:40],
-        "ts": int(time.time()),
-    })
+    log.append(
+        {
+            "kind": kind_norm,
+            "label": (label or "")[:140],
+            "topic": (topic or "")[:40],
+            "ts": int(time.time()),
+        }
+    )
     mem["feedback_log"] = log[-100:]
     save_memory(mem, path)
     return mem
@@ -159,5 +216,7 @@ def format_memory_telegram(path: Optional[Path] = None) -> str:
         for i, item in enumerate(lessons[-10:], 1):
             lines.append(f"{i}. {item}")
     else:
-        lines.append("\n<i>Chưa có ghi chú riêng. Dùng /teach &lt;gu hoặc quy tắc&gt; để dạy Agent!</i>")
+        lines.append(
+            "\n<i>Chưa có ghi chú riêng. Dùng /teach &lt;gu hoặc quy tắc&gt; để dạy Agent!</i>"
+        )
     return "\n".join(lines)

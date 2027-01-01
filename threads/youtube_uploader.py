@@ -17,10 +17,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
+from cryptography.fernet import Fernet
 
 DEFAULT_YT_CLIENT_FILE = Path("video_creation/data/youtube_client_secret.json")
 DEFAULT_YT_TOKEN_FILE = Path("video_creation/data/youtube_token.json")
 DEFAULT_YT_UPLOADS_FILE = Path("video_creation/data/youtube_uploads.json")
+
+_ENCRYPTED_FIELD = "encrypted"
 
 _GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -37,7 +40,25 @@ _YT_SCOPES = " ".join(
     ]
 )
 
-_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024  # 8 MiB (multiple of 256 KiB required by Google resumable upload)
+_UPLOAD_CHUNK_BYTES = (
+    8 * 1024 * 1024
+)  # 8 MiB (multiple of 256 KiB required by Google resumable upload)
+
+
+def _fernet(path: Path) -> Fernet:
+    """Cipher for the saved OAuth files: YOUTUBE_TOKEN_KEY, else a key file beside `path`."""
+    env_value = os.environ.get("YOUTUBE_TOKEN_KEY", "").strip()
+    if env_value:
+        return Fernet(env_value.encode("ascii"))
+    key_file = path.with_name("youtube.key")
+    try:
+        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(Fernet.generate_key())
+    return Fernet(key_file.read_bytes().strip())
 
 
 def _load_json(path: Path) -> Dict[str, Any]:
@@ -57,6 +78,10 @@ def _load_json(path: Path) -> Dict[str, Any]:
         return {}
     try:
         obj = json.loads(path.read_text(encoding="utf-8"))
+        # Files written by hand or seeded from env are plain JSON and still load.
+        if isinstance(obj, dict) and _ENCRYPTED_FIELD in obj:
+            token = str(obj[_ENCRYPTED_FIELD]).encode("ascii")
+            obj = json.loads(_fernet(path).decrypt(token))
         return obj if isinstance(obj, dict) else {}
     except Exception:
         return {}
@@ -64,7 +89,12 @@ def _load_json(path: Path) -> Dict[str, Any]:
 
 def _save_json(path: Path, data: Dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    # These files hold OAuth secrets and tokens: readable by the owner only.
+    path.touch(mode=0o600, exist_ok=True)
+    path.chmod(0o600)
+    plain = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    sealed = _fernet(path).encrypt(plain).decode("ascii")
+    path.write_text(json.dumps({_ENCRYPTED_FIELD: sealed}), encoding="utf-8")
 
 
 def parse_youtube_client_config(raw: str | Dict[str, Any]) -> Tuple[str, str, List[str]]:
@@ -97,7 +127,9 @@ def save_youtube_client_secret(
         csec = (client_secret or "").strip()
         ruris = ["http://127.0.0.1"]
         if not cid or not csec:
-            raise ValueError("Vui lòng dán file JSON từ Google Cloud hoặc nhập đủ Client ID và Client Secret.")
+            raise ValueError(
+                "Vui lòng dán file JSON từ Google Cloud hoặc nhập đủ Client ID và Client Secret."
+            )
     payload = {
         "installed": {
             "client_id": cid,
@@ -194,7 +226,9 @@ def _refresh_access_token(
 
     refresh_token = str(tok.get("refresh_token") or "").strip()
     if not refresh_token:
-        raise RuntimeError("Token YouTube đã hết hạn và không có refresh_token; vui lòng kết nối lại Google.")
+        raise RuntimeError(
+            "Token YouTube đã hết hạn và không có refresh_token; vui lòng kết nối lại Google."
+        )
 
     cid = str(tok.get("client_id") or "").strip()
     csec = str(tok.get("client_secret") or "").strip()
@@ -268,7 +302,9 @@ def authenticate_youtube_oauth(
             else:
                 auth_result["error"] = (qs.get("error") or ["cancelled"])[0]
                 msg = f"<h2>❌ Không kết nối được YouTube</h2><p>{html.escape(auth_result['error'])}</p>"
-            body = f"<html><meta charset='utf-8'><body style='font-family:sans-serif;padding:32px'>{msg}</body></html>".encode("utf-8")
+            body = f"<html><meta charset='utf-8'><body style='font-family:sans-serif;padding:32px'>{msg}</body></html>".encode(
+                "utf-8"
+            )
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -523,7 +559,9 @@ def _perform_resumable_upload(
         timeout=30,
     )
     if not init_resp.ok:
-        raise RuntimeError(f"YouTube init upload HTTP {init_resp.status_code}: {init_resp.text[:350]}")
+        raise RuntimeError(
+            f"YouTube init upload HTTP {init_resp.status_code}: {init_resp.text[:350]}"
+        )
 
     upload_url = init_resp.headers.get("Location")
     if not upload_url:
@@ -553,7 +591,9 @@ def _perform_resumable_upload(
             if put_resp.status_code == 308:
                 offset = end + 1
                 continue
-            raise RuntimeError(f"YouTube upload chunk HTTP {put_resp.status_code}: {put_resp.text[:300]}")
+            raise RuntimeError(
+                f"YouTube upload chunk HTTP {put_resp.status_code}: {put_resp.text[:300]}"
+            )
 
     if final_resp is None or not final_resp.ok:
         raise RuntimeError("Upload video lên YouTube không hoàn tất.")
@@ -610,7 +650,9 @@ def _wait_for_video_processing(
         time.sleep(min(poll_interval, max(0.5, deadline - time.monotonic())))
 
 
-def _prepare_thumbnail_payload(thumb_path: Path, max_bytes: int = 2 * 1024 * 1024) -> Tuple[bytes, str]:
+def _prepare_thumbnail_payload(
+    thumb_path: Path, max_bytes: int = 2 * 1024 * 1024
+) -> Tuple[bytes, str]:
     """Read thumbnail bytes and compress JPEG via Pillow only if exceeding YouTube's 2 MiB limit."""
     suffix = thumb_path.suffix.lower()
     mime_type = "image/png" if suffix == ".png" else "image/jpeg"
@@ -619,6 +661,7 @@ def _prepare_thumbnail_payload(thumb_path: Path, max_bytes: int = 2 * 1024 * 102
         return data, mime_type
     try:
         from io import BytesIO
+
         from PIL import Image
 
         with Image.open(thumb_path) as im:
@@ -631,7 +674,9 @@ def _prepare_thumbnail_payload(thumb_path: Path, max_bytes: int = 2 * 1024 * 102
                     return raw, "image/jpeg"
     except Exception:
         pass
-    raise ValueError(f"Ảnh thumbnail vượt quá giới hạn 2MB của YouTube ({len(data) / (1024 * 1024):.2f}MB).")
+    raise ValueError(
+        f"Ảnh thumbnail vượt quá giới hạn 2MB của YouTube ({len(data) / (1024 * 1024):.2f}MB)."
+    )
 
 
 def upload_youtube_thumbnail(
@@ -652,7 +697,9 @@ def upload_youtube_thumbnail(
     if not thumb.is_file():
         return {"ok": False, "note": f"Không tìm thấy ảnh thumbnail: {thumb.name}"}
 
-    token = access_token or get_valid_access_token(client_file=client_file, token_file=token_file, cfg=cfg)
+    token = access_token or get_valid_access_token(
+        client_file=client_file, token_file=token_file, cfg=cfg
+    )
     proc_status = "skipped"
     if wait_processing:
         proc_status = _wait_for_video_processing(vid, token, max_wait_seconds=max_wait_seconds)
@@ -693,13 +740,17 @@ def upload_youtube_thumbnail(
         err_msg = resp.text[:220]
 
     low = err_msg.lower()
-    if resp.status_code == 403 and ("thumbnail" in low or "forbidden" in low or "permission" in low or "verify" in low):
+    if resp.status_code == 403 and (
+        "thumbnail" in low or "forbidden" in low or "permission" in low or "verify" in low
+    ):
         note = (
             "Video đã lên thành công nhưng API chưa gắn được thumbnail "
             "(kênh YouTube cần xác minh SĐT 'Tính năng trung cấp' trong Studio)."
         )
     else:
-        note = f"Video đã lên thành công nhưng gắn thumbnail lỗi (HTTP {resp.status_code}): {err_msg}"
+        note = (
+            f"Video đã lên thành công nhưng gắn thumbnail lỗi (HTTP {resp.status_code}): {err_msg}"
+        )
     return {
         "ok": False,
         "status_code": resp.status_code,

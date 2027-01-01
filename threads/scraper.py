@@ -270,8 +270,7 @@ def _dismiss_popups(page: Page) -> None:
 
     # Remove any remaining fixed/sticky dialogs, backdrops, or column headers without touching thread cards
     try:
-        page.evaluate(
-            """
+        page.evaluate("""
             () => {
                 for (const el of document.querySelectorAll('[role="dialog"], [aria-modal="true"], [role="tooltip"], [role="status"], [role="alert"]')) {
                     if (!el.querySelector('[role="region"], div[data-pressable-container="true"]')) {
@@ -298,8 +297,7 @@ def _dismiss_popups(page: Page) -> None:
                     }
                 }
             }
-            """
-        )
+            """)
     except Exception:
         pass
 
@@ -308,13 +306,17 @@ def _ensure_top_sort(page: Page) -> None:
     """Ensure the Threads replies sort dropdown is set to Top ('Hàng đầu' / 'Top')."""
     try:
         region = page.locator('[role="region"]').first
-        sort_btn = region.locator('[role="button"]:has-text("Mới đây"), [role="button"]:has-text("Recent")').first
+        sort_btn = region.locator(
+            '[role="button"]:has-text("Mới đây"), [role="button"]:has-text("Recent")'
+        ).first
         if sort_btn.is_visible(timeout=1000):
             print_substep("Switching Threads comment sort to Top (Hàng đầu)...")
             sort_btn.click()
             page.wait_for_timeout(400)
             for top_label in ("Hàng đầu", "Top"):
-                option = page.locator(f'[role="menuitem"]:has-text("{top_label}"), [role="button"]:has-text("{top_label}")').first
+                option = page.locator(
+                    f'[role="menuitem"]:has-text("{top_label}"), [role="button"]:has-text("{top_label}")'
+                ).first
                 if option.is_visible(timeout=1000):
                     option.click()
                     page.wait_for_timeout(1500)
@@ -528,8 +530,7 @@ def _round_card_corners(image_path: Path, radius: int = 24) -> None:
 def _reveal_card_hidden_media(locator: Any, page: Page) -> None:
     """Click Threads sensitive/spoiler overlay buttons (e.g. 'Spoiler', 'Tiết lộ nội dung') before capture."""
     try:
-        clicked = locator.evaluate(
-            """
+        clicked = locator.evaluate("""
             (card) => {
                 let count = 0;
                 const revealRe = /^(?:Spoiler|Tiết lộ|Tiết lộ nội dung|Hiển thị nội dung|Xem nội dung|Xem ảnh|Hiển thị ảnh|Xem spoiler|Show content|Reveal content|Show spoiler|Reveal spoiler|See photo|View content|Show media)$/i;
@@ -545,8 +546,7 @@ def _reveal_card_hidden_media(locator: Any, page: Page) -> None:
                 }
                 return count;
             }
-            """
-        )
+            """)
         if clicked:
             page.wait_for_timeout(650)
     except Exception:
@@ -557,8 +557,7 @@ def _capture_card_screenshot(locator: Any, output_path: Path, page: Page) -> Non
     """Center a card in viewport, reveal hidden media if gated, wait for images, hide sticky overlays, and screenshot."""
     locator.evaluate("el => el.scrollIntoView({ block: 'center', inline: 'nearest' })")
     _reveal_card_hidden_media(locator, page)
-    locator.evaluate(
-        """
+    locator.evaluate("""
         async (card) => {
             const imgs = Array.from(card.querySelectorAll('img'));
             await Promise.all(imgs.map(img => (img.complete && img.naturalWidth > 0) ? null : new Promise(r => {
@@ -567,8 +566,7 @@ def _capture_card_screenshot(locator: Any, output_path: Path, page: Page) -> Non
                 setTimeout(r, 4000);
             })));
         }
-        """
-    )
+        """)
     page.wait_for_timeout(250)
     _dismiss_popups(page)
     locator.screenshot(path=str(output_path))
@@ -763,8 +761,7 @@ def import_threads_cookies(
         )
 
     has_auth = any(
-        c.get("name") in ("sessionid", "ds_user_id") and c.get("value")
-        for c in cookies_out
+        c.get("name") in ("sessionid", "ds_user_id") and c.get("value") for c in cookies_out
     )
     if not has_auth:
         raise ValueError(
@@ -790,8 +787,10 @@ def has_valid_threads_session(auth_file: str | Path = "threads_auth.json") -> bo
         for c in data.get("cookies", []):
             name = c.get("name")
             domain = c.get("domain") or ""
-            if name in ("sessionid", "ds_user_id") and c.get("value") and (
-                "threads." in domain or "instagram." in domain
+            if (
+                name in ("sessionid", "ds_user_id")
+                and c.get("value")
+                and ("threads." in domain or "instagram." in domain)
             ):
                 return True
     except Exception:
@@ -818,7 +817,9 @@ def save_threads_login_state(
             has_session = any(
                 c.get("name") in ("sessionid", "ds_user_id")
                 and c.get("value")
-                and ("threads." in (c.get("domain") or "") or "instagram." in (c.get("domain") or ""))
+                and (
+                    "threads." in (c.get("domain") or "") or "instagram." in (c.get("domain") or "")
+                )
                 for c in cookies
             )
             if not has_session:
@@ -827,7 +828,9 @@ def save_threads_login_state(
                     "Hãy đăng nhập https://www.threads.com/ trên Chrome đó rồi bấm lại."
                 )
             context.storage_state(path=str(auth_path))
-        print_substep(f"Đã lưu phiên đăng nhập Threads từ Chrome CDP vào {auth_path}", style="bold green")
+        print_substep(
+            f"Đã lưu phiên đăng nhập Threads từ Chrome CDP vào {auth_path}", style="bold green"
+        )
         return auth_path
 
     print_step(
@@ -851,7 +854,9 @@ def save_threads_login_state(
             locale="vi-VN",
             timezone_id="Asia/Ho_Chi_Minh",
         )
-        context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+        context.add_init_script(
+            "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
+        )
         page = context.new_page()
         page.goto("https://www.threads.com/login", wait_until="domcontentloaded")
 
@@ -880,7 +885,11 @@ def save_threads_login_state(
                     # Navigate once to threads.com home if IG session just succeeded so threads.com cookies populate
                     if not has_threads_session and active_pages:
                         try:
-                            active_pages[-1].goto("https://www.threads.com/", wait_until="domcontentloaded", timeout=15000)
+                            active_pages[-1].goto(
+                                "https://www.threads.com/",
+                                wait_until="domcontentloaded",
+                                timeout=15000,
+                            )
                         except Exception:
                             pass
                     page.wait_for_timeout(1500)
@@ -938,7 +947,9 @@ def open_threads_page(
         if cdp_url:
             print_substep(f"Connecting to existing Chrome via CDP: {cdp_url}")
             browser = p.chromium.connect_over_cdp(cdp_url)
-            context = browser.contexts[0] if browser.contexts else browser.new_context(color_scheme=scheme)
+            context = (
+                browser.contexts[0] if browser.contexts else browser.new_context(color_scheme=scheme)
+            )
         else:
             browser = p.chromium.launch(headless=headless)
             own_browser = True
@@ -1015,7 +1026,9 @@ def extract_threads_post(
                 retry_without_auth = True
             else:
                 try:
-                    page.wait_for_selector('[role="region"] div[data-pressable-container="true"]', timeout=20000)
+                    page.wait_for_selector(
+                        '[role="region"] div[data-pressable-container="true"]', timeout=20000
+                    )
                 except Exception as exc:
                     raise RuntimeError(
                         "Could not load Threads post cards. If Threads requires login on this IP/post, "
@@ -1023,7 +1036,12 @@ def extract_threads_post(
                     ) from exc
 
                 page.wait_for_timeout(1500)
-                if attempt_storage and not cdp_url and shortcode and shortcode not in (page.url or ""):
+                if (
+                    attempt_storage
+                    and not cdp_url
+                    and shortcode
+                    and shortcode not in (page.url or "")
+                ):
                     print_substep(
                         f"Phiên đăng nhập ({attempt_storage}) bị Threads chuyển hướng sang {page.url}; thử tải lại không cần đăng nhập..."
                     )
@@ -1054,7 +1072,9 @@ def extract_threads_post(
                         main_post = card
                     elif main_post is None and card["index"] == 0 and on_target_page:
                         main_post = card
-                    elif max_comments > 0 and pid != (main_post["post_id"] if main_post else shortcode):
+                    elif max_comments > 0 and pid != (
+                        main_post["post_id"] if main_post else shortcode
+                    ):
                         # Skip unrelated suggested/topic posts that Threads inserts below replies when logged out
                         if card.get("has_topic_tag"):
                             continue
@@ -1062,7 +1082,9 @@ def extract_threads_post(
                             card["_orig_idx"] = len(collected_by_id)
                             collected_by_id[pid] = card
 
-                if (max_comments <= 0 and main_post) or (max_comments > 0 and len(collected_by_id) >= max_comments * 3):
+                if (max_comments <= 0 and main_post) or (
+                    max_comments > 0 and len(collected_by_id) >= max_comments * 3
+                ):
                     break
                 if scroll_idx < scroll_rounds - 1:
                     page.mouse.wheel(0, 1400)
@@ -1072,7 +1094,9 @@ def extract_threads_post(
                 raise RuntimeError("Failed to extract main post text from Threads page.")
 
             def _parse_thread_part(txt: str) -> Optional[tuple[int, int]]:
-                m = re.search(r"(?:^|[\s(])(\d{1,2})\s*/\s*(\d{1,2})(?:$|[\s).,!?:])", (txt or "").strip())
+                m = re.search(
+                    r"(?:^|[\s(])(\d{1,2})\s*/\s*(\d{1,2})(?:$|[\s).,!?:])", (txt or "").strip()
+                )
                 if not m:
                     return None
                 cur_n, tot_n = int(m.group(1)), int(m.group(2))
@@ -1080,7 +1104,9 @@ def extract_threads_post(
                     return (cur_n, tot_n)
                 return None
 
-            main_author_l = str(main_post.get("author") or author_handle or "").strip().lstrip("@").lower()
+            main_author_l = (
+                str(main_post.get("author") or author_handle or "").strip().lstrip("@").lower()
+            )
             main_part = _parse_thread_part(main_post.get("text", ""))
             author_chain_replies: List[Dict[str, Any]] = []
             community_candidates: List[Dict[str, Any]] = []
@@ -1098,17 +1124,25 @@ def extract_threads_post(
                     and r_author_l == main_author_l
                     and (
                         (r_part is not None and r_part[0] >= 2)
-                        or (main_part is not None and main_part[0] == 1 and reply.get("_orig_idx", 999) <= main_part[1] + 2)
+                        or (
+                            main_part is not None
+                            and main_part[0] == 1
+                            and reply.get("_orig_idx", 999) <= main_part[1] + 2
+                        )
                     )
                 )
                 if is_author_continuation:
-                    reply["_part_num"] = r_part[0] if r_part else (100 + int(reply.get("_orig_idx", 0)))
+                    reply["_part_num"] = (
+                        r_part[0] if r_part else (100 + int(reply.get("_orig_idx", 0)))
+                    )
                     reply["_is_author_chain"] = True
                     author_chain_replies.append(reply)
                 else:
                     community_candidates.append(reply)
 
-            author_chain_replies.sort(key=lambda c: (int(c.get("_part_num", 999)), int(c.get("_orig_idx", 0))))
+            author_chain_replies.sort(
+                key=lambda c: (int(c.get("_part_num", 999)), int(c.get("_orig_idx", 0)))
+            )
             if author_chain_replies:
                 print_substep(
                     f"Phát hiện chuỗi bài viết nối tiếp của tác giả ({len(author_chain_replies)} phần tiếp theo) — ưu tiên đọc & chụp đủ trước bình luận.",
@@ -1139,10 +1173,21 @@ def extract_threads_post(
                 resolved_sort = "likes" if main_likes >= 300 else "top"
 
             if resolved_sort == "likes":
-                valid_replies.sort(key=lambda c: (-c.get("_smart_score", 0.0), -c["likes"], c["_orig_idx"]))
+                valid_replies.sort(
+                    key=lambda c: (-c.get("_smart_score", 0.0), -c["likes"], c["_orig_idx"])
+                )
             else:
                 # For newer/smaller posts (<300 likes), keep Threads "Hàng đầu" relevance while floating rich/witty replies
-                valid_replies.sort(key=lambda c: (0 if len(c.get("text", "")) >= 30 or _WIT_CUE_RE.search(c.get("text", "")) else 1, c["_orig_idx"]))
+                valid_replies.sort(
+                    key=lambda c: (
+                        (
+                            0
+                            if len(c.get("text", "")) >= 30 or _WIT_CUE_RE.search(c.get("text", ""))
+                            else 1
+                        ),
+                        c["_orig_idx"],
+                    )
+                )
 
             selected_replies = author_chain_replies + valid_replies[:max_comments]
 

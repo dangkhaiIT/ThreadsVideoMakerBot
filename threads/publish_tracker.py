@@ -154,7 +154,13 @@ def toggle_video_published(
         posted=new_state,
         publish_file=publish_file,
     )
-    return {"stem": clean_id, "post_id": clean_id, "platform": plat, "posted": new_state, "entry": updated}
+    return {
+        "stem": clean_id,
+        "post_id": clean_id,
+        "platform": plat,
+        "posted": new_state,
+        "entry": updated,
+    }
 
 
 def delete_rendered_video(
@@ -299,15 +305,19 @@ def list_tracked_videos(
         tt_posted_at = int(tt_info.get("posted_at") or 0)
 
         yt_posted = bool(yt_manual.get("posted", False)) or bool(yt_auto and yt_auto.get("video_id"))
-        yt_posted_at = int(yt_manual.get("posted_at") or (yt_auto.get("uploaded_at") if yt_auto else 0) or 0)
+        yt_posted_at = int(
+            yt_manual.get("posted_at") or (yt_auto.get("uploaded_at") if yt_auto else 0) or 0
+        )
         yt_studio_url = str((yt_auto or {}).get("studio_url") or yt_manual.get("post_url") or "")
 
-        channel_hint = _infer_channel_hint(title, stored_hint=str(pub_entry.get("channel_hint") or ""))
-        stem_low = stem.lower()
-        is_ad_video = (
-            any(tok in stem_low for tok in ("affiliate_ad", "affiliate_reviews", "product_endcard", "_qc_", "qc_"))
-            or str(pub_entry.get("video_goal") or "").lower() in ("affiliate_ad", "affiliate_reviews")
+        channel_hint = _infer_channel_hint(
+            title, stored_hint=str(pub_entry.get("channel_hint") or "")
         )
+        stem_low = stem.lower()
+        is_ad_video = any(
+            tok in stem_low
+            for tok in ("affiliate_ad", "affiliate_reviews", "product_endcard", "_qc_", "qc_")
+        ) or str(pub_entry.get("video_goal") or "").lower() in ("affiliate_ad", "affiliate_reviews")
         thumb_path = results_dir / f"{stem}_thumb.jpg"
         videos.append(
             {
@@ -416,12 +426,16 @@ def format_publish_report_telegram(
                     f"   <i>{html.escape(_short_title(v['title']))}</i>"
                 )
             if len(tt_queue) > limit_per_group:
-                lines.append(f"<i>...và {len(tt_queue) - limit_per_group} video nữa trong Web GUI.</i>")
+                lines.append(
+                    f"<i>...và {len(tt_queue) - limit_per_group} video nữa trong Web GUI.</i>"
+                )
 
     if mode in ("all", "unposted", "chuadang", "youtube", "ytb"):
         yt_queue = report.get("unposted_youtube") or []
         lines.append("")
-        lines.append(f"▶️ <b>CHƯA ĐĂNG — YouTube Shorts {html.escape(yt_handle)} ({len(yt_queue)}):</b>")
+        lines.append(
+            f"▶️ <b>CHƯA ĐĂNG — YouTube Shorts {html.escape(yt_handle)} ({len(yt_queue)}):</b>"
+        )
         if not yt_queue:
             lines.append("<i>(Trống — đã đẩy hết video gợi ý cho YouTube)</i>")
         else:
@@ -432,14 +446,18 @@ def format_publish_report_telegram(
                     f"   <i>{html.escape(_short_title(v['title']))}</i>"
                 )
             if len(yt_queue) > limit_per_group:
-                lines.append(f"<i>...và {len(yt_queue) - limit_per_group} video nữa trong Web GUI.</i>")
+                lines.append(
+                    f"<i>...và {len(yt_queue) - limit_per_group} video nữa trong Web GUI.</i>"
+                )
 
     if mode in ("all", "posted", "dadang"):
         posted = report.get("posted_all") or []
         lines.append("")
         lines.append(f"✅ <b>ĐÃ ĐĂNG ({len(posted)}):</b>")
         if not posted:
-            lines.append("<i>(Chưa đánh dấu video nào — bấm nút bên dưới mỗi video sau khi đăng để lưu!)</i>")
+            lines.append(
+                "<i>(Chưa đánh dấu video nào — bấm nút bên dưới mỗi video sau khi đăng để lưu!)</i>"
+            )
         else:
             for idx, v in enumerate(posted[:limit_per_group], 1):
                 badges = []
@@ -453,11 +471,15 @@ def format_publish_report_telegram(
                 )
 
     lines.append("")
-    lines.append("💡 <i>Mẹo: Bấm nút bên dưới để đánh dấu Đã đăng, gửi lại file, hoặc xoá video không dùng!</i>")
+    lines.append(
+        "💡 <i>Mẹo: Bấm nút bên dưới để đánh dấu Đã đăng, gửi lại file, hoặc xoá video không dùng!</i>"
+    )
     return "\n".join(lines)[:4050]
 
 
-def build_publish_report_keyboard(report: Dict[str, Any], max_items: int = 4) -> Optional[Dict[str, Any]]:
+def build_publish_report_keyboard(
+    report: Dict[str, Any], max_items: int = 4
+) -> Optional[Dict[str, Any]]:
     """Build inline buttons for top unposted TikTok/YouTube videos so user can mark/resend/delete in 1 tap."""
     rows: List[List[Dict[str, str]]] = []
     tt_top = (report.get("unposted_tiktok") or [])[:2]
@@ -479,7 +501,9 @@ def build_publish_report_keyboard(report: Dict[str, Any], max_items: int = 4) ->
     return {"inline_keyboard": rows} if rows else None
 
 
-def filter_tracked_videos(videos: List[Dict[str, Any]], filter_mode: str = "unposted") -> List[Dict[str, Any]]:
+def filter_tracked_videos(
+    videos: List[Dict[str, Any]], filter_mode: str = "unposted"
+) -> List[Dict[str, Any]]:
     """Filter tracked videos by publish state / recommended channel."""
     mode = (filter_mode or "unposted").strip().lower()
     if mode in ("unposted", "chuadang"):
@@ -504,10 +528,14 @@ def format_video_visual_card_caption(v: Dict[str, Any], index: int) -> str:
     from threads.channel_config import get_channel_branding
 
     branding = get_channel_branding()
-    status_line = " • ".join(badges) if badges else (
-        f"⏳ <b>CHƯA ĐĂNG</b> — 📱 TikTok {html.escape(branding['tiktok_handle'])}"
-        if v.get("channel_hint") == "tiktok"
-        else f"⏳ <b>CHƯA ĐĂNG</b> — ▶️ YouTube Shorts {html.escape(branding['youtube_handle'])}"
+    status_line = (
+        " • ".join(badges)
+        if badges
+        else (
+            f"⏳ <b>CHƯA ĐĂNG</b> — 📱 TikTok {html.escape(branding['tiktok_handle'])}"
+            if v.get("channel_hint") == "tiktok"
+            else f"⏳ <b>CHƯA ĐĂNG</b> — ▶️ YouTube Shorts {html.escape(branding['youtube_handle'])}"
+        )
     )
     dt = _fmt_ts(int(v.get("mtime") or 0))
     title_clean = _short_title(str(v.get("title") or v.get("stem") or ""), 180)

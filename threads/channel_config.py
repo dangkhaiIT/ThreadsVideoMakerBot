@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_CONFIG_PATH = Path(os.environ.get("THREADS_CONFIG_PATH", str(ROOT_DIR / "threads_auto.json")))
+DEFAULT_CONFIG_PATH = Path(
+    os.environ.get("THREADS_CONFIG_PATH", str(ROOT_DIR / "threads_auto.json"))
+)
 
 _ENV_OVERRIDES = {
     "telegram_bot_token": "TELEGRAM_BOT_TOKEN",
@@ -55,9 +57,7 @@ def get_channel_branding(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, str]
     if youtube_handle and not youtube_handle.startswith("@"):
         youtube_handle = f"@{youtube_handle}"
     brand_name = str(resolved.get("brand_name") or "Mèo").strip()
-    outro_signature = str(
-        resolved.get("outro_signature") or "Comment cho mình biết nha 👇"
-    ).strip()
+    outro_signature = str(resolved.get("outro_signature") or "Comment cho mình biết nha 👇").strip()
     tiktok_tag = "#" + tiktok_handle.lstrip("@").split(".")[0] if tiktok_handle else "#chiasethat"
     return {
         "tiktok_handle": tiktok_handle,

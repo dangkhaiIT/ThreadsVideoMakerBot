@@ -28,9 +28,16 @@ class AgentSkillsTests(unittest.TestCase):
                 "paid_orders": 2,
                 "pending_orders": 1,
                 "revenue_vnd": 548000,
-                "recent_pending": [{"payment_code": "TVM123", "plan_name": "30 ngày", "amount_vnd": 49000}],
+                "recent_pending": [
+                    {"payment_code": "TVM123", "plan_name": "30 ngày", "amount_vnd": 49000}
+                ],
             }
-            pub = {"unposted_total": 3, "posted_total": 10, "unposted_tiktok": [1, 2], "unposted_youtube": [1]}
+            pub = {
+                "unposted_total": 3,
+                "posted_total": 10,
+                "unposted_tiktok": [1, 2],
+                "unposted_youtube": [1],
+            }
             txt = skills.build_daily_hub_report({}, publish_report=pub, sales=sales, memory_path=p)
             self.assertIn("548.000đ", txt)
             self.assertIn("TVM123", txt)

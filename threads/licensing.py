@@ -64,7 +64,9 @@ def _now_ts() -> int:
 def _iso_from_ts(ts: Optional[int]) -> Optional[str]:
     if not ts:
         return None
-    return datetime.fromtimestamp(int(ts), tz=timezone(timedelta(hours=7))).strftime("%d/%m/%Y %H:%M")
+    return datetime.fromtimestamp(int(ts), tz=timezone(timedelta(hours=7))).strftime(
+        "%d/%m/%Y %H:%M"
+    )
 
 
 def _mysql_params() -> Optional[Dict[str, Any]]:
@@ -98,7 +100,9 @@ def _mysql_params() -> Optional[Dict[str, Any]]:
         "port": int(os.environ.get("MYSQL_PORT") or cfg.get("mysql_port") or 3306),
         "user": str(os.environ.get("MYSQL_USER") or cfg.get("mysql_user") or "root").strip(),
         "password": str(os.environ.get("MYSQL_PASSWORD") or cfg.get("mysql_password") or "").strip(),
-        "database": str(os.environ.get("MYSQL_DATABASE") or cfg.get("mysql_database") or "threads_licensing").strip(),
+        "database": str(
+            os.environ.get("MYSQL_DATABASE") or cfg.get("mysql_database") or "threads_licensing"
+        ).strip(),
     }
 
 
@@ -208,14 +212,17 @@ def init_licensing_db() -> None:
                 ]
                 for s in stmts:
                     conn.execute(s)
-                for col_def in ("buyer_name VARCHAR(128) NULL", "buyer_contact VARCHAR(128) NULL", "payer_info TEXT NULL"):
+                for col_def in (
+                    "buyer_name VARCHAR(128) NULL",
+                    "buyer_contact VARCHAR(128) NULL",
+                    "payer_info TEXT NULL",
+                ):
                     try:
                         conn.execute(f"ALTER TABLE orders ADD COLUMN {col_def}")
                     except Exception:
                         pass
             else:
-                conn._conn.executescript(
-                    """
+                conn._conn.executescript("""
                     CREATE TABLE IF NOT EXISTS licenses (
                         license_key TEXT PRIMARY KEY,
                         plan TEXT NOT NULL,
@@ -252,9 +259,12 @@ def init_licensing_db() -> None:
                         created_at INTEGER NOT NULL,
                         paid_at INTEGER
                     );
-                    """
-                )
-                for col_def in ("buyer_name TEXT DEFAULT ''", "buyer_contact TEXT DEFAULT ''", "payer_info TEXT DEFAULT ''"):
+                    """)
+                for col_def in (
+                    "buyer_name TEXT DEFAULT ''",
+                    "buyer_contact TEXT DEFAULT ''",
+                    "payer_info TEXT DEFAULT ''",
+                ):
                     try:
                         conn.execute(f"ALTER TABLE orders ADD COLUMN {col_def}")
                     except Exception:
@@ -322,7 +332,9 @@ def get_license_status(device_id: str) -> Dict[str, Any]:
                     ),
                 }
 
-            lic = conn.execute("SELECT * FROM licenses WHERE license_key = ?", (active_key,)).fetchone()
+            lic = conn.execute(
+                "SELECT * FROM licenses WHERE license_key = ?", (active_key,)
+            ).fetchone()
             if lic is None or lic["status"] == "revoked":
                 return {
                     "ok": True,
@@ -369,7 +381,9 @@ def get_license_status(device_id: str) -> Dict[str, Any]:
             days_left = remaining_sec // 86400
             hours_left = (remaining_sec % 86400) // 3600
             if not is_active and lic["status"] != "expired":
-                conn.execute("UPDATE licenses SET status = 'expired' WHERE license_key = ?", (active_key,))
+                conn.execute(
+                    "UPDATE licenses SET status = 'expired' WHERE license_key = ?", (active_key,)
+                )
                 conn.commit()
 
             return {
@@ -455,8 +469,14 @@ def activate_license_key(device_id: str, raw_key: str) -> Dict[str, Any]:
                     raise ValueError("Mã Key này đang được kích hoạt trên thiết bị của bạn rồi.")
 
             plan = lic["plan"]
-            if plan in ("trial_3d", "trial_7d") and int(dev["trial_used"]) == 1 and lic["bound_device_id"] != clean_dev:
-                raise PermissionError("Thiết bị này đã hết lượt dùng thử 3 ngày miễn phí, không thể nhập thêm key dùng thử.")
+            if (
+                plan in ("trial_3d", "trial_7d")
+                and int(dev["trial_used"]) == 1
+                and lic["bound_device_id"] != clean_dev
+            ):
+                raise PermissionError(
+                    "Thiết bị này đã hết lượt dùng thử 3 ngày miễn phí, không thể nhập thêm key dùng thử."
+                )
 
             bound = lic["bound_device_id"]
             if bound and bound != clean_dev:
@@ -465,12 +485,14 @@ def activate_license_key(device_id: str, raw_key: str) -> Dict[str, Any]:
             is_lifetime = bool(lic["is_lifetime"])
             activated_at = lic["activated_at"] or now
             expires_at = lic["expires_at"]
-            is_brand_new_key = (lic["status"] == "unused" and not lic["activated_at"])
+            is_brand_new_key = lic["status"] == "unused" and not lic["activated_at"]
 
             # Check if device already has an active license to stack days onto
             cur_active_key = dev["active_key"]
             if cur_active_key and cur_active_key != key:
-                cur_lic = conn.execute("SELECT * FROM licenses WHERE license_key = ?", (cur_active_key,)).fetchone()
+                cur_lic = conn.execute(
+                    "SELECT * FROM licenses WHERE license_key = ?", (cur_active_key,)
+                ).fetchone()
                 if cur_lic and cur_lic["status"] == "active":
                     if bool(cur_lic["is_lifetime"]) and not is_lifetime:
                         raise PermissionError("Thiết bị này đã kích hoạt Key Vĩnh viễn rồi.")
@@ -481,7 +503,9 @@ def activate_license_key(device_id: str, raw_key: str) -> Dict[str, Any]:
                         and cur_lic["expires_at"]
                         and int(cur_lic["expires_at"]) > now
                     ):
-                        days = int(lic["duration_days"] or PLANS.get(plan, {}).get("duration_days") or 30)
+                        days = int(
+                            lic["duration_days"] or PLANS.get(plan, {}).get("duration_days") or 30
+                        )
                         expires_at = int(cur_lic["expires_at"]) + days * 86400
                         old_note = (cur_lic["note"] or "").strip()
                         merged_note = f"{old_note} (Gộp sang {key})".strip()
@@ -507,7 +531,9 @@ def activate_license_key(device_id: str, raw_key: str) -> Dict[str, Any]:
                 """,
                 (clean_dev, activated_at, expires_at, key),
             )
-            trial_flag = 1 if (int(dev["trial_used"]) == 1 or plan in ("trial_3d", "trial_7d")) else 0
+            trial_flag = (
+                1 if (int(dev["trial_used"]) == 1 or plan in ("trial_3d", "trial_7d")) else 0
+            )
             conn.execute(
                 "UPDATE devices SET active_key = ?, trial_used = ?, last_seen_at = ? WHERE device_id = ?",
                 (key, trial_flag, now, clean_dev),
@@ -545,7 +571,10 @@ def update_license_key(
             new_bound = lic["bound_device_id"]
             if unbind_device:
                 if new_bound:
-                    conn.execute("UPDATE devices SET active_key = NULL WHERE device_id = ? AND active_key = ?", (new_bound, key))
+                    conn.execute(
+                        "UPDATE devices SET active_key = NULL WHERE device_id = ? AND active_key = ?",
+                        (new_bound, key),
+                    )
                 new_bound = None
                 if new_status == "active" and not status:
                     new_status = "unused"
@@ -555,7 +584,13 @@ def update_license_key(
                 (new_note, new_status, new_bound, key),
             )
             conn.commit()
-            return {"ok": True, "license_key": key, "note": new_note, "status": new_status, "bound_device_id": new_bound}
+            return {
+                "ok": True,
+                "license_key": key,
+                "note": new_note,
+                "status": new_status,
+                "bound_device_id": new_bound,
+            }
         finally:
             conn.close()
 
@@ -580,7 +615,9 @@ def delete_license_key(raw_key: str) -> Dict[str, Any]:
             conn.close()
 
 
-def extend_license_key(raw_key: str, add_days: int = 30, make_lifetime: bool = False) -> Dict[str, Any]:
+def extend_license_key(
+    raw_key: str, add_days: int = 30, make_lifetime: bool = False
+) -> Dict[str, Any]:
     """Extend an existing license key by add_days or upgrade it to lifetime."""
     init_licensing_db()
     key = (raw_key or "").strip().upper()
@@ -626,7 +663,9 @@ def extend_license_key(raw_key: str, add_days: int = 30, make_lifetime: bool = F
                 "plan": updated["plan"],
                 "is_lifetime": bool(updated["is_lifetime"]),
                 "status": updated["status"],
-                "expires_at_text": "Vĩnh viễn" if updated["is_lifetime"] else _iso_from_ts(updated["expires_at"]),
+                "expires_at_text": (
+                    "Vĩnh viễn" if updated["is_lifetime"] else _iso_from_ts(updated["expires_at"])
+                ),
             }
         finally:
             conn.close()
@@ -695,7 +734,9 @@ def list_all_keys(limit: int = 50) -> List[Dict[str, Any]]:
                         "is_lifetime": bool(r["is_lifetime"]),
                         "status": r["status"],
                         "bound_device_id": r["bound_device_id"],
-                        "expires_at_text": "Vĩnh viễn" if r["is_lifetime"] else _iso_from_ts(r["expires_at"]),
+                        "expires_at_text": (
+                            "Vĩnh viễn" if r["is_lifetime"] else _iso_from_ts(r["expires_at"])
+                        ),
                         "note": r["note"],
                         "created_at_text": _iso_from_ts(r["created_at"]),
                     }
@@ -783,8 +824,12 @@ def _format_order_response(
 ) -> Dict[str, Any]:
     cfg = bank_cfg or {}
     bank_id = str(cfg.get("payment_bank_id") or os.environ.get("PAYMENT_BANK_ID") or "ICB").strip()
-    bank_account = str(cfg.get("payment_bank_account") or os.environ.get("PAYMENT_BANK_ACCOUNT") or "104876222218").strip()
-    bank_owner = str(cfg.get("payment_bank_owner") or os.environ.get("PAYMENT_BANK_OWNER") or "HO DANG KHAI").strip()
+    bank_account = str(
+        cfg.get("payment_bank_account") or os.environ.get("PAYMENT_BANK_ACCOUNT") or "104876222218"
+    ).strip()
+    bank_owner = str(
+        cfg.get("payment_bank_owner") or os.environ.get("PAYMENT_BANK_OWNER") or "HO DANG KHAI"
+    ).strip()
     qr_url = (
         f"https://img.vietqr.io/image/{urllib.parse.quote(bank_id)}-{urllib.parse.quote(bank_account)}-compact2.png"
         f"?amount={amount}&addInfo={urllib.parse.quote(payment_code)}&accountName={urllib.parse.quote(bank_owner)}"
@@ -889,7 +934,9 @@ def confirm_payment_order(
             dev_row = _ensure_device(conn, device_id)
             expires_at = None if spec["is_lifetime"] else (now + int(spec["duration_days"]) * 86400)
             if not spec["is_lifetime"] and dev_row["active_key"]:
-                cur_lic = conn.execute("SELECT * FROM licenses WHERE license_key = ?", (dev_row["active_key"],)).fetchone()
+                cur_lic = conn.execute(
+                    "SELECT * FROM licenses WHERE license_key = ?", (dev_row["active_key"],)
+                ).fetchone()
                 if (
                     cur_lic
                     and cur_lic["status"] == "active"
@@ -905,7 +952,9 @@ def confirm_payment_order(
                         "UPDATE licenses SET status = 'expired', note = ? WHERE license_key = ?",
                         (merged_note, dev_row["active_key"]),
                     )
-            note_parts = [p for p in [row["buyer_name"], row["buyer_contact"], f"Order {row['order_id']}"] if p]
+            note_parts = [
+                p for p in [row["buyer_name"], row["buyer_contact"], f"Order {row['order_id']}"] if p
+            ]
 
             conn.execute(
                 """
@@ -931,7 +980,13 @@ def confirm_payment_order(
             )
             conn.execute(
                 "UPDATE orders SET status = 'paid', issued_key = ?, tx_ref = ?, payer_info = ?, paid_at = ? WHERE order_id = ?",
-                (key, (tx_ref or "manual-confirm").strip(), (payer_info or "").strip(), now, row["order_id"]),
+                (
+                    key,
+                    (tx_ref or "manual-confirm").strip(),
+                    (payer_info or "").strip(),
+                    now,
+                    row["order_id"],
+                ),
             )
             conn.commit()
         finally:
@@ -940,7 +995,9 @@ def confirm_payment_order(
     return get_order_status(row["order_id"], bank_cfg=bank_cfg)
 
 
-def list_recent_orders(limit: int = 30, bank_cfg: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+def list_recent_orders(
+    limit: int = 30, bank_cfg: Optional[Dict[str, Any]] = None
+) -> List[Dict[str, Any]]:
     init_licensing_db()
     with _DB_LOCK:
         conn = _get_conn()
@@ -991,7 +1048,9 @@ def delete_payment_order(order_id: str = "", pending_only: bool = False) -> Dict
             conn.close()
 
 
-def handle_payment_webhook(payload: Dict[str, Any], bank_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def handle_payment_webhook(
+    payload: Dict[str, Any], bank_cfg: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
     """Compatible with SePay / Casso / PayOS-style bank transfer webhooks."""
     import re
 
@@ -1003,7 +1062,12 @@ def handle_payment_webhook(payload: Dict[str, Any], bank_cfg: Optional[Dict[str,
         or ""
     ).upper()
     amount = int(float(payload.get("transferAmount") or payload.get("amount") or 0))
-    tx_ref = str(payload.get("referenceCode") or payload.get("id") or payload.get("transactionId") or "webhook")
+    tx_ref = str(
+        payload.get("referenceCode")
+        or payload.get("id")
+        or payload.get("transactionId")
+        or "webhook"
+    )
     gateway = str(payload.get("gateway") or payload.get("bankName") or "")
     counter_acc = str(payload.get("counterAccountNumber") or payload.get("accountNumber") or "")
     counter_name = str(payload.get("counterAccountName") or payload.get("senderName") or "")
@@ -1018,6 +1082,10 @@ def handle_payment_webhook(payload: Dict[str, Any], bank_cfg: Optional[Dict[str,
 
     order = get_order_status(payment_code, bank_cfg=bank_cfg)
     if amount > 0 and amount < int(order["amount_vnd"]):
-        raise ValueError(f"Số tiền chuyển ({amount:,}đ) nhỏ hơn giá trị đơn hàng ({order['amount_vnd']:,}đ).")
+        raise ValueError(
+            f"Số tiền chuyển ({amount:,}đ) nhỏ hơn giá trị đơn hàng ({order['amount_vnd']:,}đ)."
+        )
 
-    return confirm_payment_order(payment_code, tx_ref=tx_ref, bank_cfg=bank_cfg, payer_info=payer_info)
+    return confirm_payment_order(
+        payment_code, tx_ref=tx_ref, bank_cfg=bank_cfg, payer_info=payer_info
+    )

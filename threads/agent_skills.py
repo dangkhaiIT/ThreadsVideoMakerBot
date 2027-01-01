@@ -1,4 +1,5 @@
 """Modular daily skills for the Toolmmo Hub Telegram Agent: sales & reports."""
+
 from __future__ import annotations
 
 import json
@@ -18,10 +19,14 @@ def fetch_sales_summary(
 ) -> Dict[str, Any]:
     """Query the License Server admin endpoint for Toolmmo Studio key & order stats."""
     base_url = (
-        os.environ.get("LICENSE_SERVER_URL")
-        or str(cfg.get("license_server_url") or "")
-        or DEFAULT_LICENSE_SERVER_URL
-    ).strip().rstrip("/")
+        (
+            os.environ.get("LICENSE_SERVER_URL")
+            or str(cfg.get("license_server_url") or "")
+            or DEFAULT_LICENSE_SERVER_URL
+        )
+        .strip()
+        .rstrip("/")
+    )
     admin_secret = (
         os.environ.get("ADMIN_SECRET")
         or os.environ.get("LICENSE_ADMIN_SECRET")
@@ -93,7 +98,9 @@ def format_sales_telegram(cfg: Dict[str, Any], sales: Optional[Dict[str, Any]] =
         for o in pending:
             code = o.get("payment_code") or o.get("order_id") or "?"
             amt = f"{int(o.get('amount_vnd') or 0):,}".replace(",", ".")
-            lines.append(f"  - <code>{code}</code> ({o.get('plan_name') or o.get('plan') or 'key'} · {amt}đ)")
+            lines.append(
+                f"  - <code>{code}</code> ({o.get('plan_name') or o.get('plan') or 'key'} · {amt}đ)"
+            )
     return "\n".join(lines)
 
 
@@ -127,10 +134,18 @@ def build_trend_radar_telegram(
 ) -> str:
     """Summarize top hot topics from local threads_trends.json boosted by agent_memory (TrendRadar style)."""
     from pathlib import Path
+
     from threads.agent_memory import score_adjustment_for_text
 
     data_dir = os.environ.get("THREADS_DATA_DIR", "").strip()
-    t_path = Path(trends_path) if trends_path else (Path(data_dir) if data_dir else Path(".")) / "video_creation" / "data" / "threads_trends.json"
+    t_path = (
+        Path(trends_path)
+        if trends_path
+        else (Path(data_dir) if data_dir else Path("."))
+        / "video_creation"
+        / "data"
+        / "threads_trends.json"
+    )
     if not t_path.is_file():
         return (
             "📡 <b>Trend Radar</b>\n"
@@ -149,7 +164,10 @@ def build_trend_radar_telegram(
     ranked = sorted(
         items,
         key=lambda x: int(x.get("likes") or x.get("thread_likes") or 0)
-        + score_adjustment_for_text(str(x.get("title") or x.get("thread_title") or ""), path=memory_path) * 500,
+        + score_adjustment_for_text(
+            str(x.get("title") or x.get("thread_title") or ""), path=memory_path
+        )
+        * 500,
         reverse=True,
     )[:limit]
     lines = ["📡 <b>Trend Radar — Top chủ đề đáng làm hôm nay</b>"]
@@ -159,5 +177,7 @@ def build_trend_radar_telegram(
         boost = score_adjustment_for_text(title, path=memory_path)
         tag = f" <i>(+gu {boost})</i>" if boost > 0 else ""
         lines.append(f"{i}. {title} (❤️ {likes}){tag}")
-    lines.append("\n<i>Gửi <code>/trend &lt;chủ đề&gt;</code> để quét mới hoặc <code>/humanize &lt;text&gt;</code> để viết mượt tự nhiên hơn!</i>")
+    lines.append(
+        "\n<i>Gửi <code>/trend &lt;chủ đề&gt;</code> để quét mới hoặc <code>/humanize &lt;text&gt;</code> để viết mượt tự nhiên hơn!</i>"
+    )
     return "\n".join(lines)

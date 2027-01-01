@@ -1,4 +1,5 @@
 """Optional editorial review before Threads narration."""
+
 import json
 import re
 
@@ -19,19 +20,31 @@ def review_post(post, topic, provider, key, model, blocked):
     raw = ai_generate_short_text(
         system_prompt=PROMPT,
         user_content=json.dumps({"topic": topic or "", "post": post[:4000]}, ensure_ascii=False),
-        provider=provider, api_key=key, model=model or None, temperature=0.25, timeout=25,
+        provider=provider,
+        api_key=key,
+        model=model or None,
+        temperature=0.25,
+        timeout=25,
     )
     try:
         data = json.loads(re.sub(r"^\s*```(?:json)?|```\s*$", "", raw or "").strip())
         scores, hooks, best = data["scores"], data["hooks"], data["best"]
-        if not (isinstance(scores, list) and len(scores) == 5
-                and all(type(n) is int and 0 <= n <= 20 for n in scores)
-                and isinstance(hooks, list) and len(hooks) == 3
-                and type(best) is int and 0 <= best < 3):
+        if not (
+            isinstance(scores, list)
+            and len(scores) == 5
+            and all(type(n) is int and 0 <= n <= 20 for n in scores)
+            and isinstance(hooks, list)
+            and len(hooks) == 3
+            and type(best) is int
+            and 0 <= best < 3
+        ):
             raise ValueError
         hooks = [" ".join(h.split()) for h in hooks if isinstance(h, str)]
         if len({h.casefold() for h in hooks}) != 3 or any(
-            not h or len(h) > 110 or len(h.split()) > 14 or re.search(r"https?://|www\.|[#@]", h, re.I)
+            not h
+            or len(h) > 110
+            or len(h.split()) > 14
+            or re.search(r"https?://|www\.|[#@]", h, re.I)
             or any(w.strip().casefold() in h.casefold() for w in blocked if w.strip())
             for h in hooks
         ):

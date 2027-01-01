@@ -116,7 +116,11 @@ def rank_and_filter_candidates(
         if blocked and any(w in text.lower() for w in blocked):
             continue
 
-        likes = card.get("likes") if isinstance(card.get("likes"), int) else parse_count(card.get("likes_text", ""))
+        likes = (
+            card.get("likes")
+            if isinstance(card.get("likes"), int)
+            else parse_count(card.get("likes_text", ""))
+        )
         replies = (
             card.get("replies")
             if isinstance(card.get("replies"), int)
@@ -126,7 +130,9 @@ def rank_and_filter_candidates(
             continue
 
         score = likes + replies * 3
-        full_url = permalink if permalink.startswith("http") else f"https://www.threads.com{permalink}"
+        full_url = (
+            permalink if permalink.startswith("http") else f"https://www.threads.com{permalink}"
+        )
         seen[pid] = {
             "post_id": pid,
             "url": full_url,

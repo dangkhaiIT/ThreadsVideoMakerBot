@@ -32,6 +32,8 @@ rsync -a \
   --exclude 'video_creation/data/publish_status.json' \
   --exclude 'video_creation/data/tiktok_studio_insights.json' \
   --exclude 'video_creation/data/youtube_token.json' \
+  --exclude 'video_creation/data/youtube_client_secret.json' \
+  --exclude 'video_creation/data/youtube.key' \
   --exclude 'video_creation/data/threads_trends.json' \
   --exclude 'vercel_license_server/' \
   "$ROOT_DIR/" "$APP_STAGE/"

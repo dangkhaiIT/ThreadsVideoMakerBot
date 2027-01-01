@@ -22,13 +22,50 @@ _VI_ACCENT_CHARS_RE = re.compile(
     r"ảạằắẳẵặầấẩẫậềếểễệỉĩịỏọồốổỗộờớởỡợủũụừứửữựỳỷỹỵ"
     r"ẢẠẰẮẲẴẶẦẤẨẪẬỀẾỂỄỆỈĨỊỎỌỒỐỔỖỘỜỚỞỠỢỦŨỤỪỨỬỮỰỲỶỸỴ]"
 )
-_NON_VI_SCRIPT_RE = re.compile(r"[\u0400-\u04FF\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\u0600-\u06FF]")
-_VI_PLAIN_WORDS = frozenset({
-    "khong", "nguoi", "nhung", "duoc", "chuyen", "nhieu", "minh", "biet",
-    "thay", "phai", "luon", "thiet", "cung", "vay", "chac", "nhe", "nha",
-    "roi", "tam", "su", "thue", "tro", "mua", "nha", "tien", "viec", "lam",
-    "yeu", "thuong", "buon", "vui", "chua", "lanh", "co", "don", "tui", "mn",
-})
+_NON_VI_SCRIPT_RE = re.compile(
+    r"[\u0400-\u04FF\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\u0600-\u06FF]"
+)
+_VI_PLAIN_WORDS = frozenset(
+    {
+        "khong",
+        "nguoi",
+        "nhung",
+        "duoc",
+        "chuyen",
+        "nhieu",
+        "minh",
+        "biet",
+        "thay",
+        "phai",
+        "luon",
+        "thiet",
+        "cung",
+        "vay",
+        "chac",
+        "nhe",
+        "nha",
+        "roi",
+        "tam",
+        "su",
+        "thue",
+        "tro",
+        "mua",
+        "nha",
+        "tien",
+        "viec",
+        "lam",
+        "yeu",
+        "thuong",
+        "buon",
+        "vui",
+        "chua",
+        "lanh",
+        "co",
+        "don",
+        "tui",
+        "mn",
+    }
+)
 
 
 def is_vietnamese_text(text: str) -> bool:
@@ -47,6 +84,7 @@ def is_vietnamese_text(text: str) -> bool:
         return True
     plain_hits = sum(1 for w in words if w in _VI_PLAIN_WORDS)
     return plain_hits >= 3
+
 
 # Single-letter Vietnamese abbreviations that should NOT expand right after numbers or hyphens
 _SINGLE_CHAR_MAP = {
@@ -72,16 +110,74 @@ def _load_slang_dict() -> Dict[str, str]:
 
 
 # Common English/loanword tokens whose legitimate double letters must NOT be collapsed
-_KEEP_DOUBLE_LETTER_WORDS = frozenset({
-    "chill", "stress", "free", "good", "pass", "cool", "book", "boss", "miss",
-    "sorry", "feel", "deep", "sleep", "still", "full", "call", "bill", "will",
-    "all", "off", "app", "green", "screen", "feed", "need", "week", "keep",
-    "coffee", "too", "look", "mood", "teen", "sweet", "beef", "happy", "pretty",
-    "little", "hello", "staff", "press", "dress", "class", "glass", "follow",
-    "comment", "support", "account", "apply", "issue", "summer", "letter",
-    "better", "matter", "session", "mission", "success", "process", "channel",
-    "tiktok", "google", "reddit", "apple", "shopee", "lazada",
-})
+_KEEP_DOUBLE_LETTER_WORDS = frozenset(
+    {
+        "chill",
+        "stress",
+        "free",
+        "good",
+        "pass",
+        "cool",
+        "book",
+        "boss",
+        "miss",
+        "sorry",
+        "feel",
+        "deep",
+        "sleep",
+        "still",
+        "full",
+        "call",
+        "bill",
+        "will",
+        "all",
+        "off",
+        "app",
+        "green",
+        "screen",
+        "feed",
+        "need",
+        "week",
+        "keep",
+        "coffee",
+        "too",
+        "look",
+        "mood",
+        "teen",
+        "sweet",
+        "beef",
+        "happy",
+        "pretty",
+        "little",
+        "hello",
+        "staff",
+        "press",
+        "dress",
+        "class",
+        "glass",
+        "follow",
+        "comment",
+        "support",
+        "account",
+        "apply",
+        "issue",
+        "summer",
+        "letter",
+        "better",
+        "matter",
+        "session",
+        "mission",
+        "success",
+        "process",
+        "channel",
+        "tiktok",
+        "google",
+        "reddit",
+        "apple",
+        "shopee",
+        "lazada",
+    }
+)
 
 
 _VI_TONE_MARKS = frozenset({"\u0300", "\u0301", "\u0309", "\u0303", "\u0323"})
@@ -96,13 +192,16 @@ def _strip_tone_only(ch: str) -> str:
 
 def _collapse_stretched_letters(text: str) -> str:
     """Collapse expressive stretched letters (e.g. 'quáaaaa' -> 'quá', 'vãiii' -> 'vãi')."""
+
     def _fix_token(match: re.Match[str]) -> str:
         tok = match.group(0)
         low = tok.lower()
         if low in _KEEP_DOUBLE_LETTER_WORDS:
             return tok
         collapsed = re.sub(r"([a-zA-ZÀ-ỹ])\1{2,}", r"\1", tok)
-        if _VI_ACCENT_CHARS_RE.search(collapsed) or re.search(r"(aa|ii|uu|yy)$", collapsed, re.IGNORECASE):
+        if _VI_ACCENT_CHARS_RE.search(collapsed) or re.search(
+            r"(aa|ii|uu|yy)$", collapsed, re.IGNORECASE
+        ):
             collapsed = re.sub(r"([a-zA-ZÀ-ỹ])\1+$", r"\1", collapsed)
         # Collapse accented Vietnamese vowel followed by trailing unaccented copy (e.g. "quáa" -> "quá", preserving "hữu")
         while (
@@ -217,8 +316,12 @@ def normalize_vietnamese_for_tts(text: str) -> str:
         a, b = int(raw_a), int(raw_b)
         prefix = result[: match.start()]
         suffix = result[match.end() :]
-        has_leading_zero = (len(raw_a) == 2 and raw_a.startswith("0")) or (len(raw_b) == 2 and raw_b.startswith("0"))
-        has_date_cue = bool(_DATE_CUE_RE.search(prefix)) or bool(re.match(r"(?i)^\s*(?:-|đến|tới)\s*\d{1,2}/\d{1,2}\b", suffix))
+        has_leading_zero = (len(raw_a) == 2 and raw_a.startswith("0")) or (
+            len(raw_b) == 2 and raw_b.startswith("0")
+        )
+        has_date_cue = bool(_DATE_CUE_RE.search(prefix)) or bool(
+            re.match(r"(?i)^\s*(?:-|đến|tới)\s*\d{1,2}/\d{1,2}\b", suffix)
+        )
         is_date = 1 <= a <= 31 and 1 <= b <= 12 and (a > 12 or has_leading_zero or has_date_cue)
         if is_date:
             if _NO_REPEAT_DAY_RE.search(prefix):
@@ -247,12 +350,21 @@ def normalize_vietnamese_for_tts(text: str) -> str:
     result = re.sub(r"(?i)\bnv([123])\b", r"nguyện vọng \1", result)
 
     # Context-aware "nv": "nguyện vọng" in school/exam context, otherwise "nhân viên"
-    is_exam_ctx = bool(re.search(r"(?i)\b(thi|điền|trượt|đỗ|trường|điểm|gdtx|cấp\s*[123]|đại học|nguyện vọng)\b", result))
+    is_exam_ctx = bool(
+        re.search(
+            r"(?i)\b(thi|điền|trượt|đỗ|trường|điểm|gdtx|cấp\s*[123]|đại học|nguyện vọng)\b", result
+        )
+    )
     result = re.sub(r"(?i)\bnv\b", "nguyện vọng" if is_exam_ctx else "nhân viên", result)
 
     # 5. Approx & score/currency suffix: ~14đ -> khoảng 14 điểm, 9-10đ -> 9 đến 10 điểm
     result = re.sub(r"~\s*(\d)", r"khoảng \1", result)
-    result = re.sub(r"(\d+(?:[.,]\d+)?)\s*-\s*(\d+(?:[.,]\d+)?)\s*đ\b", r"\1 đến \2 điểm", result, flags=re.IGNORECASE)
+    result = re.sub(
+        r"(\d+(?:[.,]\d+)?)\s*-\s*(\d+(?:[.,]\d+)?)\s*đ\b",
+        r"\1 đến \2 điểm",
+        result,
+        flags=re.IGNORECASE,
+    )
     result = re.sub(
         r"\b(\d+(?:[.,]\d+)?)\s*đ\b",
         lambda m: f"{m.group(1)} {'đồng' if float(m.group(1).replace(',', '.')) >= 100 else 'điểm'}",
@@ -263,7 +375,9 @@ def normalize_vietnamese_for_tts(text: str) -> str:
     # 6. Context-aware "tr" = "trời" and standalone "S" = "Sao"
     result = re.sub(r"(?i)\b(quá)\s+tr(?=\s|$|[.,!?])", r"\1 trời", result)
     result = re.sub(r"(?i)(?<!\w)tr(?=\s+(?:ơi|ạ|đất)\b)", "trời", result)
-    result = re.sub(r"(?i)(?<![\wÀ-ỹ])s(?=\s+(?:để|vậy|lại|mà|không|ko|k|nó|bạn|mình|em|anh)\b)", "Sao", result)
+    result = re.sub(
+        r"(?i)(?<![\wÀ-ỹ])s(?=\s+(?:để|vậy|lại|mà|không|ko|k|nó|bạn|mình|em|anh)\b)", "Sao", result
+    )
 
     # 7. Well-known uppercase place abbreviations
     result = re.sub(r"\b(?:TP\.?\s*)?HCM\b", "Thành phố Hồ Chí Minh", result)
@@ -306,7 +420,7 @@ _AI_ENV_KEYS: Dict[str, str] = {
 
 _AI_SPELL_PROMPT = (
     "Bạn là biên tập viên tiếng Việt chuẩn bị kịch bản đọc giọng nói (TTS). "
-    "Nhiệm vụ: nhận một JSON object gồm các câu tiếng Việt {\"0\": \"...\", \"1\": \"...\"} "
+    'Nhiệm vụ: nhận một JSON object gồm các câu tiếng Việt {"0": "...", "1": "..."} '
     "và trả về ĐÚNG một JSON object cùng các key đó với nội dung đã được chỉnh lại để đọc thành tiếng:\n"
     "1. Sửa mọi lỗi sai chính tả, sai dấu thanh theo đúng ngữ cảnh câu (ví dụ: 'em móng mình' -> 'em mong mình', 'bài to6' -> 'bài tố', 'nghành' -> 'ngành').\n"
     "2. Chuyển tự nhiên toàn bộ viết tắt/teencode/số đo sang tiếng Việt đầy đủ (ví dụ: 'đc' -> 'được', 'C3' -> 'cấp 3', 'nv1' -> 'nguyện vọng 1', '11h' -> '11 giờ', 'sn 2k3' -> 'sinh năm 2003').\n"

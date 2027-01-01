@@ -20,7 +20,9 @@ def _graph_base() -> str:
     return f"https://graph.facebook.com/{_GRAPH_API_VERSION}"
 
 
-def load_facebook_uploads_map(uploads_file: Path = DEFAULT_FB_UPLOADS_FILE) -> Dict[str, Dict[str, Any]]:
+def load_facebook_uploads_map(
+    uploads_file: Path = DEFAULT_FB_UPLOADS_FILE,
+) -> Dict[str, Dict[str, Any]]:
     if not uploads_file.is_file():
         return {}
     try:
@@ -49,7 +51,9 @@ def record_facebook_upload(
     }
     items[post_id] = entry
     items[video_path.stem] = entry
-    uploads_file.write_text(json.dumps({"items": items}, ensure_ascii=False, indent=2), encoding="utf-8")
+    uploads_file.write_text(
+        json.dumps({"items": items}, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
 
 
 def resolve_facebook_credentials(cfg: Optional[Dict[str, Any]] = None) -> tuple[str, str]:
@@ -94,7 +98,9 @@ def exchange_to_permanent_page_token(
     sec = str(app_secret or "").strip()
     tok = str(short_token or "").strip()
     if not aid or not sec or not tok:
-        raise RuntimeError("Cần nhập đủ Meta App ID, App Secret và Token mới lấy từ Graph API Explorer.")
+        raise RuntimeError(
+            "Cần nhập đủ Meta App ID, App Secret và Token mới lấy từ Graph API Explorer."
+        )
 
     # Step 1: Exchange short-lived token -> 60-day long-lived user token
     ex_resp = requests.get(
@@ -136,7 +142,9 @@ def exchange_to_permanent_page_token(
         chosen = pages[0]
     perm_tok = str(chosen.get("access_token") or "").strip()
     if not perm_tok:
-        raise RuntimeError("Meta không trả về Page Access Token. Hãy chắc chắn bạn đã lấy User Access Token có quyền pages_show_list & pages_manage_posts.")
+        raise RuntimeError(
+            "Meta không trả về Page Access Token. Hãy chắc chắn bạn đã lấy User Access Token có quyền pages_show_list & pages_manage_posts."
+        )
     return {
         "page_id": str(chosen.get("id") or target_pid),
         "page_name": str(chosen.get("name") or ""),
@@ -183,9 +191,7 @@ def upload_facebook_reel(
     full_caption = (caption or "").strip()
     if tags:
         clean_tags = " ".join(
-            t if str(t).startswith("#") else f"#{str(t).strip()}"
-            for t in tags
-            if str(t).strip()
+            t if str(t).startswith("#") else f"#{str(t).strip()}" for t in tags if str(t).strip()
         )
         if clean_tags and clean_tags not in full_caption:
             full_caption = f"{full_caption}\n\n{clean_tags}".strip()
@@ -204,7 +210,12 @@ def upload_facebook_reel(
         timeout=30,
     )
     start_data = start_resp.json() if start_resp.content else {}
-    if not start_resp.ok or "error" in start_data or not start_data.get("video_id") or not start_data.get("upload_url"):
+    if (
+        not start_resp.ok
+        or "error" in start_data
+        or not start_data.get("video_id")
+        or not start_data.get("upload_url")
+    ):
         err = start_data.get("error", {}) if isinstance(start_data, dict) else {}
         msg = str(err.get("message") or start_resp.text)
         if "expired" in msg.lower():
@@ -216,7 +227,9 @@ def upload_facebook_reel(
     fb_video_id = str(start_data["video_id"])
     upload_url = str(start_data["upload_url"])
     file_size = video_path.stat().st_size
-    print_substep(f"📤 Đã khởi tạo phiên upload FB Reels (video_id={fb_video_id}, {round(file_size / (1024*1024), 2)} MB)...")
+    print_substep(
+        f"📤 Đã khởi tạo phiên upload FB Reels (video_id={fb_video_id}, {round(file_size / (1024*1024), 2)} MB)..."
+    )
 
     # Step 2: Upload MP4 binary to rupload.facebook.com
     with video_path.open("rb") as fh:
@@ -231,7 +244,11 @@ def upload_facebook_reel(
             timeout=300,
         )
     up_data = up_resp.json() if up_resp.content else {}
-    if not up_resp.ok or (isinstance(up_data, dict) and up_data.get("success") is False) or "error" in up_data:
+    if (
+        not up_resp.ok
+        or (isinstance(up_data, dict) and up_data.get("success") is False)
+        or "error" in up_data
+    ):
         err = up_data.get("error", {}) if isinstance(up_data, dict) else {}
         raise RuntimeError(f"FB Reels UPLOAD lỗi: {err.get('message') or up_resp.text}")
 
@@ -263,7 +280,11 @@ def upload_facebook_reel(
         timeout=60,
     )
     fin_data = fin_resp.json() if fin_resp.content else {}
-    if not fin_resp.ok or "error" in fin_data or (isinstance(fin_data, dict) and fin_data.get("success") is False):
+    if (
+        not fin_resp.ok
+        or "error" in fin_data
+        or (isinstance(fin_data, dict) and fin_data.get("success") is False)
+    ):
         err = fin_data.get("error", {}) if isinstance(fin_data, dict) else {}
         raise RuntimeError(f"FB Reels FINISH lỗi: {err.get('message') or fin_resp.text}")
 
@@ -284,5 +305,7 @@ def upload_facebook_reel(
         "note": publish_note,
     }
     record_facebook_upload(video_path, result)
-    print_substep(f"✅ Đã đẩy {video_path.name} lên Facebook Reels ({mode_norm})!", style="bold green")
+    print_substep(
+        f"✅ Đã đẩy {video_path.name} lên Facebook Reels ({mode_norm})!", style="bold green"
+    )
     return result

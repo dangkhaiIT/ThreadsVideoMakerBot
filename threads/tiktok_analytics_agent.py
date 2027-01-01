@@ -18,9 +18,24 @@ REFERENCE_CHANNELS: Dict[str, Dict[str, Any]] = {
         "label": "Làm Đẹp Đi? (Nữ 18-34 • Thời trang basic, Skincare, Chăm sóc cơ thể)",
         "focus_topics": ("affiliate", "gen_z"),
         "winning_keywords": (
-            "áo thun", "áo phông", "áo dài tay", "quần nỉ", "form rộng", "localbrand",
-            "đồ lót", "nước giặt", "skincare", "niacinamide", "dưỡng da", "son",
-            "dưỡng môi", "tẩy tế bào", "mùa đông", "phối đồ", "mặc gì", "tiktokshop",
+            "áo thun",
+            "áo phông",
+            "áo dài tay",
+            "quần nỉ",
+            "form rộng",
+            "localbrand",
+            "đồ lót",
+            "nước giặt",
+            "skincare",
+            "niacinamide",
+            "dưỡng da",
+            "son",
+            "dưỡng môi",
+            "tẩy tế bào",
+            "mùa đông",
+            "phối đồ",
+            "mặc gì",
+            "tiktokshop",
         ),
     },
     "canbo8888": {
@@ -28,8 +43,16 @@ REFERENCE_CHANNELS: Dict[str, Dict[str, Any]] = {
         "label": "Threads mỗi ngày (Tình yêu, Đi Date, Drama 2 chiều)",
         "focus_topics": ("tinh_yeu", "tam_su"),
         "winning_keywords": (
-            "first date", "ny", "người yêu", "crush", "tỏ tình", "chia tay",
-            "ra mắt", "bạn trai", "bạn gái", "vợ chồng",
+            "first date",
+            "ny",
+            "người yêu",
+            "crush",
+            "tỏ tình",
+            "chia tay",
+            "ra mắt",
+            "bạn trai",
+            "bạn gái",
+            "vợ chồng",
         ),
     },
 }
@@ -38,38 +61,98 @@ _TOPIC_KEYWORDS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "tinh_yeu": (
         "Tình yêu / Hẹn hò / Cặp đôi",
         (
-            "ny", "người yêu", "first date", "crush", "hẹn hò", "chia tay",
-            "tỏ tình", "bạn trai", "bạn gái", "vợ chồng", "yêu xa", "ghen",
+            "ny",
+            "người yêu",
+            "first date",
+            "crush",
+            "hẹn hò",
+            "chia tay",
+            "tỏ tình",
+            "bạn trai",
+            "bạn gái",
+            "vợ chồng",
+            "yêu xa",
+            "ghen",
         ),
     ),
     "affiliate": (
         "Thời trang / Làm đẹp / Đồ dùng Nữ 18-34",
         (
-            "áo", "quần", "váy", "giày", "túi", "đồ", "mặc", "phối đồ",
-            "tiktokshop", "shopee", "localbrand", "rẻ", "đắt", "mua", "matcha",
-            "dưỡng môi", "máy đọc sách", "săn đồ", "skincare", "dưỡng da", "son",
-            "nước giặt", "đồ lót", "đồ ngủ", "sữa rửa mặt", "làm đẹp",
+            "áo",
+            "quần",
+            "váy",
+            "giày",
+            "túi",
+            "đồ",
+            "mặc",
+            "phối đồ",
+            "tiktokshop",
+            "shopee",
+            "localbrand",
+            "rẻ",
+            "đắt",
+            "mua",
+            "matcha",
+            "dưỡng môi",
+            "máy đọc sách",
+            "săn đồ",
+            "skincare",
+            "dưỡng da",
+            "son",
+            "nước giặt",
+            "đồ lót",
+            "đồ ngủ",
+            "sữa rửa mặt",
+            "làm đẹp",
         ),
     ),
     "gen_z": (
         "Gen Z / Đời sống / Hài nhẹ",
         (
-            "gen z", "sinh viên", "thuê trọ", "chat gpt", "chatgpt", "ai",
-            "học", "thi", "bạn thân", "hài", "tò mò", "thắc mắc",
+            "gen z",
+            "sinh viên",
+            "thuê trọ",
+            "chat gpt",
+            "chatgpt",
+            "ai",
+            "học",
+            "thi",
+            "bạn thân",
+            "hài",
+            "tò mò",
+            "thắc mắc",
         ),
     ),
     "tam_su": (
         "Tâm sự / Chi tiêu / Chữa lành",
         (
-            "tâm sự", "áp lực", "cô đơn", "mệt", "khóc", "buồn", "tiết kiệm",
-            "chi tiêu", "lương", "chữa lành", "overthinking", "gia đình",
+            "tâm sự",
+            "áp lực",
+            "cô đơn",
+            "mệt",
+            "khóc",
+            "buồn",
+            "tiết kiệm",
+            "chi tiêu",
+            "lương",
+            "chữa lành",
+            "overthinking",
+            "gia đình",
         ),
     ),
     "cong_so": (
         "Công sở / Việc làm",
         (
-            "công ty", "sếp", "đồng nghiệp", "layoff", "sa thải", "phỏng vấn",
-            "intern", "đi làm", "văn phòng", "nghỉ việc",
+            "công ty",
+            "sếp",
+            "đồng nghiệp",
+            "layoff",
+            "sa thải",
+            "phỏng vấn",
+            "intern",
+            "đi làm",
+            "văn phòng",
+            "nghỉ việc",
         ),
     ),
 }
@@ -131,11 +214,17 @@ def _extract_studio_via_cdp(cdp_url: str) -> Dict[str, Any]:
         context = browser.contexts[0] if browser.contexts else browser.new_context()
         page = context.new_page()
         try:
-            page.goto("https://www.tiktok.com/tiktokstudio/content", wait_until="domcontentloaded", timeout=25000)
+            page.goto(
+                "https://www.tiktok.com/tiktokstudio/content",
+                wait_until="domcontentloaded",
+                timeout=25000,
+            )
             page.wait_for_timeout(3000)
             cur_url = page.url.lower()
             if "login" in cur_url:
-                raise RuntimeError("Chrome chưa đăng nhập TikTok Studio. Hãy đăng nhập trên Chrome rồi thử lại.")
+                raise RuntimeError(
+                    "Chrome chưa đăng nhập TikTok Studio. Hãy đăng nhập trên Chrome rồi thử lại."
+                )
 
             content_text = page.evaluate("() => document.body ? document.body.innerText : ''") or ""
             # Parse rows containing post captions & metrics
@@ -157,14 +246,31 @@ def _extract_studio_via_cdp(cdp_url: str) -> Dict[str, Any]:
                         }
                     )
 
-            page.goto("https://www.tiktok.com/tiktokstudio/analytics", wait_until="domcontentloaded", timeout=25000)
+            page.goto(
+                "https://www.tiktok.com/tiktokstudio/analytics",
+                wait_until="domcontentloaded",
+                timeout=25000,
+            )
             page.wait_for_timeout(3000)
             ov_text = page.evaluate("() => document.body ? document.body.innerText : ''") or ""
             if "Đang xử lý dữ liệu" in ov_text or "Processing data" in ov_text:
                 status_note = "TikTok Studio đang xử lý dữ liệu tổng quan (kênh mới/mới nổ view)."
             for ln in ov_text.splitlines():
                 s = ln.strip()
-                if any(k in s.lower() for k in ("lượt xem", "người xem", "follower", "tỷ lệ", "thời gian xem", "nữ", "nam", "18-24", "25-34")):
+                if any(
+                    k in s.lower()
+                    for k in (
+                        "lượt xem",
+                        "người xem",
+                        "follower",
+                        "tỷ lệ",
+                        "thời gian xem",
+                        "nữ",
+                        "nam",
+                        "18-24",
+                        "25-34",
+                    )
+                ):
                     overview_lines.append(s[:120])
 
             # Try Audience tab if present
@@ -173,7 +279,9 @@ def _extract_studio_via_cdp(cdp_url: str) -> Dict[str, Any]:
                 if aud_tab.count() > 0:
                     aud_tab.click()
                     page.wait_for_timeout(2000)
-                    aud_text = page.evaluate("() => document.body ? document.body.innerText : ''") or ""
+                    aud_text = (
+                        page.evaluate("() => document.body ? document.body.innerText : ''") or ""
+                    )
                     for ln in aud_text.splitlines():
                         s = ln.strip()
                         if re.search(r"%|Nam|Nữ|18|24|25|34|giờ|hôm", s, re.I):
@@ -206,13 +314,14 @@ def _extract_public_fallback(handle: str) -> Dict[str, Any]:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page()
         try:
-            page.goto(f"https://www.tiktok.com/@{clean_h}", wait_until="domcontentloaded", timeout=25000)
+            page.goto(
+                f"https://www.tiktok.com/@{clean_h}", wait_until="domcontentloaded", timeout=25000
+            )
             page.wait_for_timeout(3500)
             body = page.evaluate("() => document.body ? document.body.innerText : ''") or ""
             lines = [ln.strip() for ln in body.splitlines() if ln.strip()]
             stats_line = " • ".join(lines[:10])
-            items = page.evaluate(
-                """() => {
+            items = page.evaluate("""() => {
                     const out = [];
                     for (const a of document.querySelectorAll('a[href*="/video/"]')) {
                         const txt = (a.innerText || '').trim();
@@ -221,8 +330,7 @@ def _extract_public_fallback(handle: str) -> Dict[str, Any]:
                         out.push({href: a.getAttribute('href') || '', views_raw: txt, caption: alt});
                     }
                     return out;
-                }"""
-            )
+                }""")
             seen = set()
             for it in items or []:
                 cap = str(it.get("caption") or "").strip()
@@ -272,7 +380,16 @@ def analyze_tiktok_channel(
     topic_scores: Dict[str, Dict[str, Any]] = {}
     for v in videos:
         t = v.get("topic") or classify_text_topic(v.get("caption", ""))
-        entry = topic_scores.setdefault(t, {"topic": t, "label": _TOPIC_KEYWORDS.get(t, (t, ()))[0], "videos": 0, "total_views": 0, "max_views": 0})
+        entry = topic_scores.setdefault(
+            t,
+            {
+                "topic": t,
+                "label": _TOPIC_KEYWORDS.get(t, (t, ()))[0],
+                "videos": 0,
+                "total_views": 0,
+                "max_views": 0,
+            },
+        )
         vw = int(v.get("views") or 0)
         entry["videos"] += 1
         entry["total_views"] += vw
@@ -306,9 +423,17 @@ def recommend_next_videos(
 ) -> List[Dict[str, Any]]:
     """Rank unposted videos in results/threads/ by fit against the channel's winning topics."""
     data = insights if insights is not None else load_saved_insights()
-    topic_weights = {t["topic"]: float(t.get("weight", 1.0)) for t in (data.get("ranked_topics") or [])}
+    topic_weights = {
+        t["topic"]: float(t.get("weight", 1.0)) for t in (data.get("ranked_topics") or [])
+    }
     if not topic_weights:
-        topic_weights = {"tinh_yeu": 2.0, "affiliate": 1.8, "gen_z": 1.5, "tam_su": 1.2, "cong_so": 0.9}
+        topic_weights = {
+            "tinh_yeu": 2.0,
+            "affiliate": 1.8,
+            "gen_z": 1.5,
+            "tam_su": 1.2,
+            "cong_so": 0.9,
+        }
 
     report = build_publish_report_summary()
     candidates = (report.get("unposted_tiktok") or []) + (report.get("unposted_youtube") or [])
@@ -366,7 +491,9 @@ def format_tiktok_insights_telegram(insights: Dict[str, Any], recs: List[Dict[st
         lines.append("")
         lines.append("🔥 <b>Chủ đề hiệu quả nhất trên kênh:</b>")
         for idx, t in enumerate(ranked[:4], 1):
-            lines.append(f"{idx}. <b>{t['label']}</b> — Max: {t['max_views']:,} view ({t['videos']} video)")
+            lines.append(
+                f"{idx}. <b>{t['label']}</b> — Max: {t['max_views']:,} view ({t['videos']} video)"
+            )
 
     if insights.get("audience_highlights"):
         lines.append("")
@@ -378,8 +505,12 @@ def format_tiktok_insights_telegram(insights: Dict[str, Any], recs: List[Dict[st
         lines.append("")
         lines.append("🎯 <b>Top video chưa đăng hợp tệp nhất tiếp theo:</b>")
         for idx, r in enumerate(recs[:5], 1):
-            lines.append(f"{idx}. <code>{r['name']}</code> (Điểm hợp: {r['fit_score']} • {r['topic_label']})\n   <i>{r['title']}</i>")
+            lines.append(
+                f"{idx}. <code>{r['name']}</code> (Điểm hợp: {r['fit_score']} • {r['topic_label']})\n   <i>{r['title']}</i>"
+            )
 
     lines.append("")
-    lines.append("⏰ <b>Khung giờ vàng gợi ý:</b> Trưa <code>10:45–11:30</code> • Tối <code>19:30–20:30</code>")
+    lines.append(
+        "⏰ <b>Khung giờ vàng gợi ý:</b> Trưa <code>10:45–11:30</code> • Tối <code>19:30–20:30</code>"
+    )
     return "\n".join(lines)

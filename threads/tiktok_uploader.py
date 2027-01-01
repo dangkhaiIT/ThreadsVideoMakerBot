@@ -49,7 +49,9 @@ def has_valid_tiktok_session(auth_file: Path = DEFAULT_TT_AUTH_FILE) -> bool:
         return False
 
 
-def load_tiktok_uploads_map(uploads_file: Path = DEFAULT_TT_UPLOADS_FILE) -> Dict[str, Dict[str, Any]]:
+def load_tiktok_uploads_map(
+    uploads_file: Path = DEFAULT_TT_UPLOADS_FILE,
+) -> Dict[str, Dict[str, Any]]:
     data = _load_json(uploads_file)
     items = data.get("items")
     return items if isinstance(items, dict) else {}
@@ -88,11 +90,15 @@ def get_tiktok_auth_status(
         "authenticated": logged_in,
         "has_cdp": bool(cdp_url),
         "auth_file": str(auth_file),
-        "uploads_count": len({v.get("post_id") or k for k, v in uploads.items() if isinstance(v, dict)}),
+        "uploads_count": len(
+            {v.get("post_id") or k for k, v in uploads.items() if isinstance(v, dict)}
+        ),
     }
 
 
-def compute_next_tt_schedule_dt(schedule_hhmm: str = "20:00", min_lead_minutes: int = 20) -> datetime:
+def compute_next_tt_schedule_dt(
+    schedule_hhmm: str = "20:00", min_lead_minutes: int = 20
+) -> datetime:
     """Return the next local datetime matching HH:MM at least `min_lead_minutes` in the future."""
     hh, mm = 20, 0
     m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*$", schedule_hhmm or "")
@@ -137,11 +143,15 @@ def save_tiktok_login_state(
                 page.wait_for_timeout(1500)
 
             if not logged_in:
-                raise RuntimeError("Hết thời gian chờ đăng nhập TikTok Studio (chưa thấy phiên đăng nhập).")
+                raise RuntimeError(
+                    "Hết thời gian chờ đăng nhập TikTok Studio (chưa thấy phiên đăng nhập)."
+                )
 
             auth_file.parent.mkdir(parents=True, exist_ok=True)
             ctx.storage_state(path=str(auth_file))
-            print_substep(f"✅ Đã lưu phiên đăng nhập TikTok Studio vào {auth_file}", style="bold green")
+            print_substep(
+                f"✅ Đã lưu phiên đăng nhập TikTok Studio vào {auth_file}", style="bold green"
+            )
             return {"authenticated": True, "auth_file": str(auth_file)}
         finally:
             if not cdp_url and browser is not None:
@@ -151,8 +161,7 @@ def save_tiktok_login_state(
 def _dismiss_tiktok_studio_overlays(page: Any) -> None:
     """Close onboarding/tour overlays (e.g. react-joyride-portal) on TikTok Studio."""
     try:
-        page.evaluate(
-            """() => {
+        page.evaluate("""() => {
                 const portal = document.getElementById('react-joyride-portal');
                 if (portal) {
                     const btns = Array.from(portal.querySelectorAll('button, [role="button"]'));
@@ -167,8 +176,7 @@ def _dismiss_tiktok_studio_overlays(page: Any) -> None:
                 for (const ov of document.querySelectorAll('.react-joyride__overlay, [data-test-id="overlay"]')) {
                     ov.remove();
                 }
-            }"""
-        )
+            }""")
     except Exception:
         pass
 
@@ -178,13 +186,11 @@ def _detect_captcha_or_login_block(page: Any) -> Optional[str]:
     if "/login" in url_low:
         return "Chưa đăng nhập TikTok Studio (bị chuyển về trang đăng nhập). Hãy bấm 'Kết nối TikTok' để quét QR lại."
     try:
-        has_cap = page.evaluate(
-            """() => {
+        has_cap = page.evaluate("""() => {
                 const txt = (document.body?.innerText || '').toLowerCase();
                 if (document.querySelector('[id*="captcha"], [class*="captcha"], iframe[src*="captcha"]')) return true;
                 return txt.includes('verify to continue') || txt.includes('xác minh để tiếp tục');
-            }"""
-        )
+            }""")
         if has_cap:
             return "TikTok yêu cầu xác minh CAPTCHA trên trình duyệt. Vui lòng mở trình duyệt xác minh thủ công rồi thử lại."
     except Exception:
@@ -216,9 +222,7 @@ def upload_tiktok_video(
     full_caption = (caption or "").strip()
     if tags:
         clean_tags = " ".join(
-            t if str(t).startswith("#") else f"#{str(t).strip()}"
-            for t in tags
-            if str(t).strip()
+            t if str(t).startswith("#") else f"#{str(t).strip()}" for t in tags if str(t).strip()
         )
         if clean_tags and clean_tags not in full_caption:
             full_caption = f"{full_caption} {clean_tags}".strip()
@@ -279,13 +283,11 @@ def upload_tiktok_video(
                 block_msg = _detect_captcha_or_login_block(page)
                 if block_msg:
                     raise RuntimeError(block_msg)
-                ready = page.evaluate(
-                    """() => {
+                ready = page.evaluate("""() => {
                         const btns = Array.from(document.querySelectorAll('button'));
                         const postBtn = btns.find(b => /^(đăng|post|lên lịch|schedule)$/i.test((b.innerText || '').trim()));
                         return Boolean(postBtn && !postBtn.disabled && postBtn.getAttribute('aria-disabled') !== 'true');
-                    }"""
-                )
+                    }""")
                 if ready:
                     break
                 page.wait_for_timeout(1500)
@@ -296,7 +298,13 @@ def upload_tiktok_video(
             if mode_norm == "draft":
                 draft_btn = page.locator('button[data-e2e="save_draft_button"]').first
                 if draft_btn.count() == 0:
-                    draft_btn = page.locator("button").filter(has_text=re.compile(r"^(Bản nháp|Lưu bản nháp|Save draft|Draft)$", re.I)).first
+                    draft_btn = (
+                        page.locator("button")
+                        .filter(
+                            has_text=re.compile(r"^(Bản nháp|Lưu bản nháp|Save draft|Draft)$", re.I)
+                        )
+                        .first
+                    )
                 if draft_btn.count() > 0:
                     saved_ok = False
                     for _attempt in range(3):
@@ -318,7 +326,15 @@ def upload_tiktok_video(
                                 break
                             try:
                                 body_t = (page.inner_text("body") or "").lower()
-                                if any(k in body_t for k in ("saved to draft", "đã lưu vào bản nháp", "lưu bản nháp thành công", "draft saved")):
+                                if any(
+                                    k in body_t
+                                    for k in (
+                                        "saved to draft",
+                                        "đã lưu vào bản nháp",
+                                        "lưu bản nháp thành công",
+                                        "draft saved",
+                                    )
+                                ):
                                     saved_ok = True
                                     break
                             except Exception:
@@ -326,7 +342,9 @@ def upload_tiktok_video(
                         if saved_ok:
                             break
                     if not saved_ok:
-                        raise RuntimeError("Đã bấm Save draft nhưng TikTok Studio không xác nhận lưu bản nháp (thử lại hoặc kiểm tra trình duyệt).")
+                        raise RuntimeError(
+                            "Đã bấm Save draft nhưng TikTok Studio không xác nhận lưu bản nháp (thử lại hoặc kiểm tra trình duyệt)."
+                        )
                     publish_note = "Đã lưu vào Bản nháp TikTok Studio."
                 else:
                     raise RuntimeError("Không tìm thấy nút Lưu bản nháp trên TikTok Studio.")
@@ -334,14 +352,22 @@ def upload_tiktok_video(
                 if mode_norm == "self_only":
                     # Must select "Chỉ mình tôi" / "Only you" / "Only me" before posting; never post public by accident
                     _dismiss_tiktok_studio_overlays(page)
-                    private_re = re.compile(r"(Chỉ mình bạn|Chỉ mình tôi|Only you|Only me|Private|Riêng tư)", re.I)
+                    private_re = re.compile(
+                        r"(Chỉ mình bạn|Chỉ mình tôi|Only you|Only me|Private|Riêng tư)", re.I
+                    )
                     public_re = re.compile(r"^(Mọi người|Everyone|Công khai|Public)$", re.I)
-                    dd = page.locator('button[role="combobox"].Select__trigger, [role="combobox"], button').filter(
-                        has_text=public_re
-                    ).first
-                    already_private = page.locator('button[role="combobox"].Select__trigger, [role="combobox"]').filter(
-                        has_text=private_re
-                    ).first
+                    dd = (
+                        page.locator(
+                            'button[role="combobox"].Select__trigger, [role="combobox"], button'
+                        )
+                        .filter(has_text=public_re)
+                        .first
+                    )
+                    already_private = (
+                        page.locator('button[role="combobox"].Select__trigger, [role="combobox"]')
+                        .filter(has_text=private_re)
+                        .first
+                    )
                     if already_private.count() == 0:
                         picked_private = False
                         for _attempt in range(3):
@@ -353,8 +379,7 @@ def upload_tiktok_video(
                                     pass
                                 dd.click(force=True)
                             else:
-                                page.evaluate(
-                                    """() => {
+                                page.evaluate("""() => {
                                         const candidates = Array.from(document.querySelectorAll('button[role="combobox"], [role="combobox"], button'));
                                         for (const el of candidates) {
                                             const t = (el.innerText || '').trim();
@@ -364,12 +389,15 @@ def upload_tiktok_video(
                                                 break;
                                             }
                                         }
-                                    }"""
-                                )
+                                    }""")
                             page.wait_for_timeout(800)
-                            opt = page.locator('[role="option"].Select__item, [role="option"], [role="menuitem"]').filter(
-                                has_text=private_re
-                            ).first
+                            opt = (
+                                page.locator(
+                                    '[role="option"].Select__item, [role="option"], [role="menuitem"]'
+                                )
+                                .filter(has_text=private_re)
+                                .first
+                            )
                             if opt.count() > 0:
                                 try:
                                     opt.scroll_into_view_if_needed(timeout=3000)
@@ -378,8 +406,7 @@ def upload_tiktok_video(
                                 except Exception:
                                     picked_private = False
                             if not picked_private:
-                                picked_private = page.evaluate(
-                                    """() => {
+                                picked_private = page.evaluate("""() => {
                                         const opts = Array.from(document.querySelectorAll('[role="option"].Select__item, [role="option"], [role="menuitem"], .Select__item'));
                                         for (const el of opts) {
                                             const t = (el.innerText || '').trim();
@@ -389,21 +416,29 @@ def upload_tiktok_video(
                                             }
                                         }
                                         return false;
-                                    }"""
-                                )
+                                    }""")
                             page.wait_for_timeout(700)
-                            if picked_private and page.locator('button[role="combobox"].Select__trigger, [role="combobox"]').filter(has_text=private_re).count() > 0:
+                            if (
+                                picked_private
+                                and page.locator(
+                                    'button[role="combobox"].Select__trigger, [role="combobox"]'
+                                )
+                                .filter(has_text=private_re)
+                                .count()
+                                > 0
+                            ):
                                 break
                             picked_private = False
                         if not picked_private:
-                            raise RuntimeError("Không chọn được chế độ 'Chỉ mình tôi (Only me)' trên TikTok Studio nên đã dừng để tránh đăng công khai nhầm.")
+                            raise RuntimeError(
+                                "Không chọn được chế độ 'Chỉ mình tôi (Only me)' trên TikTok Studio nên đã dừng để tránh đăng công khai nhầm."
+                            )
                     page.wait_for_timeout(600)
                 elif mode_norm == "schedule":
                     dt = compute_next_tt_schedule_dt(schedule_hhmm)
                     sched_str = dt.strftime("%Y-%m-%d %H:%M")
                     # Toggle schedule switch if present
-                    toggled = page.evaluate(
-                        """() => {
+                    toggled = page.evaluate("""() => {
                             const lbls = Array.from(document.querySelectorAll('label, span, div'));
                             for (const el of lbls) {
                                 const t = (el.innerText || '').trim();
@@ -414,19 +449,28 @@ def upload_tiktok_video(
                                 }
                             }
                             return false;
-                        }"""
-                    )
+                        }""")
                     if toggled:
                         page.wait_for_timeout(800)
-                    publish_note = f"Đã chọn lịch {sched_str} (kiểm tra lại giờ trên TikTok Studio nếu cần)."
+                    publish_note = (
+                        f"Đã chọn lịch {sched_str} (kiểm tra lại giờ trên TikTok Studio nếu cần)."
+                    )
 
-                post_btn = page.locator("button").filter(has_text=re.compile(r"^(Đăng|Post|Lên lịch|Schedule)$", re.I)).last
+                post_btn = (
+                    page.locator("button")
+                    .filter(has_text=re.compile(r"^(Đăng|Post|Lên lịch|Schedule)$", re.I))
+                    .last
+                )
                 post_btn.wait_for(state="visible", timeout=15000)
                 post_btn.click()
                 page.wait_for_timeout(4000)
 
                 # Confirm modal if TikTok asks "Đăng ngay?" / "Post now?"
-                confirm_btn = page.locator("button").filter(has_text=re.compile(r"^(Đăng ngay|Post now|Xác nhận|Confirm)$", re.I)).first
+                confirm_btn = (
+                    page.locator("button")
+                    .filter(has_text=re.compile(r"^(Đăng ngay|Post now|Xác nhận|Confirm)$", re.I))
+                    .first
+                )
                 if confirm_btn.count() > 0:
                     try:
                         confirm_btn.click(timeout=3000)
