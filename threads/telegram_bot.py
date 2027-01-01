@@ -2164,6 +2164,9 @@ def _run_telegram_poll_loop(
         if daily_recipients and _should_run_daily_schedule(cfg, state):
             sched_mode = str(cfg.get("telegram_schedule_mode", "auto_render") or "auto_render")
             bot_token = str(cfg.get("telegram_bot_token", "")).strip()
+            # Claim today's slot before running: if the process is killed mid-render
+            # (e.g. out of memory), the restart must not start the same job again.
+            update_state(last_scheduled_date=datetime.now().strftime("%Y-%m-%d"))
             if sched_mode == "auto_render":
                 per_ch = max(1, min(3, int(cfg.get("telegram_daily_per_channel", 1) or 1)))
                 print_substep(f"Đến giờ hẹn → Tự dựng sẵn {per_ch} TikTok + {per_ch} YouTube cho {len(daily_recipients)} người...")
@@ -2185,11 +2188,7 @@ def _run_telegram_poll_loop(
                         except Exception:
                             pass
                 finally:
-                    update_state(
-                        last_scheduled_date=datetime.now().strftime("%Y-%m-%d"),
-                        active_job=None,
-                        last_finished_at=int(time.time()),
-                    )
+                    update_state(active_job=None, last_finished_at=int(time.time()))
             else:
                 print_substep(f"Đến giờ hẹn quét Trend hằng ngày → đang gửi tới {len(daily_recipients)} người...")
                 update_state(active_job={"type": "daily", "label": "Quét Trend hằng ngày", "started_at": int(time.time())})
@@ -2234,11 +2233,7 @@ def _run_telegram_poll_loop(
                         except Exception:
                             pass
                 finally:
-                    update_state(
-                        last_scheduled_date=datetime.now().strftime("%Y-%m-%d"),
-                        active_job=None,
-                        last_finished_at=int(time.time()),
-                    )
+                    update_state(active_job=None, last_finished_at=int(time.time()))
 
         try:
             updates = client.get_updates(offset=offset, long_poll_timeout=20)
