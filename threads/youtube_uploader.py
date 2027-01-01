@@ -17,10 +17,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
+from cryptography.fernet import Fernet
 
 DEFAULT_YT_CLIENT_FILE = Path("video_creation/data/youtube_client_secret.json")
 DEFAULT_YT_TOKEN_FILE = Path("video_creation/data/youtube_token.json")
 DEFAULT_YT_UPLOADS_FILE = Path("video_creation/data/youtube_uploads.json")
+
+_ENCRYPTED_FIELD = "encrypted"
 
 _GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -42,6 +45,22 @@ _UPLOAD_CHUNK_BYTES = (
 )  # 8 MiB (multiple of 256 KiB required by Google resumable upload)
 
 
+def _fernet(path: Path) -> Fernet:
+    """Cipher for the saved OAuth files: YOUTUBE_TOKEN_KEY, else a key file beside `path`."""
+    env_value = os.environ.get("YOUTUBE_TOKEN_KEY", "").strip()
+    if env_value:
+        return Fernet(env_value.encode("ascii"))
+    key_file = path.with_name("youtube.key")
+    try:
+        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(Fernet.generate_key())
+    return Fernet(key_file.read_bytes().strip())
+
+
 def _load_json(path: Path) -> Dict[str, Any]:
     env_map = {
         DEFAULT_YT_CLIENT_FILE: "YOUTUBE_CLIENT_SECRET_JSON",
@@ -59,6 +78,10 @@ def _load_json(path: Path) -> Dict[str, Any]:
         return {}
     try:
         obj = json.loads(path.read_text(encoding="utf-8"))
+        # Files written by hand or seeded from env are plain JSON and still load.
+        if isinstance(obj, dict) and _ENCRYPTED_FIELD in obj:
+            token = str(obj[_ENCRYPTED_FIELD]).encode("ascii")
+            obj = json.loads(_fernet(path).decrypt(token))
         return obj if isinstance(obj, dict) else {}
     except Exception:
         return {}
@@ -69,7 +92,9 @@ def _save_json(path: Path, data: Dict[str, Any]) -> None:
     # These files hold OAuth secrets and tokens: readable by the owner only.
     path.touch(mode=0o600, exist_ok=True)
     path.chmod(0o600)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    plain = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    sealed = _fernet(path).encrypt(plain).decode("ascii")
+    path.write_text(json.dumps({_ENCRYPTED_FIELD: sealed}), encoding="utf-8")
 
 
 def parse_youtube_client_config(raw: str | Dict[str, Any]) -> Tuple[str, str, List[str]]:

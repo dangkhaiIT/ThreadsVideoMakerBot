@@ -19,6 +19,7 @@ threads_tiktok_auth.json
 video_creation/data/licensing.db
 video_creation/data/youtube_token.json
 video_creation/data/youtube_client_secret.json
+video_creation/data/youtube.key
 video_creation/data/threads_done.json
 video_creation/data/publish_status.json
 video_creation/data/tiktok_studio_insights.json
