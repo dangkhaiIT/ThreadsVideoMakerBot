@@ -13,14 +13,16 @@ def detect_h264_encoder() -> str:
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin or platform.system() == "Darwin":
         return "libx264"
+    # Debian's ffmpeg lists h264_nvenc even without an NVIDIA GPU, so encode a test clip.
     try:
         res = subprocess.run(
-            [ffmpeg_bin, "-hide_banner", "-encoders"],
+            [ffmpeg_bin, "-hide_banner", "-loglevel", "error"]
+            + ["-f", "lavfi", "-i", "color=size=256x256:duration=0.1"]
+            + ["-c:v", "h264_nvenc", "-f", "null", "-"],
             capture_output=True,
-            text=True,
-            timeout=5,
+            timeout=15,
         )
-        if "h264_nvenc" in res.stdout:
+        if res.returncode == 0:
             return "h264_nvenc"
     except Exception:
         pass
