@@ -72,7 +72,7 @@ LIGHT_TOPIC_WORDS_RE = re.compile(
     r"cute|đáng yêu|dễ thương|crush|first date|tỏ tình|người yêu|nữ chính|nam chính|"
     r"ngôn tình|troll|lầy|flex|kiếp nạn|cười xỉu|ảo thật|red flag|mắc ỉa|chúng mày|vãi|"
     r"rcm|recommend|xin link|gắn link|mua ở đâu|son dưỡng|áo thun|đồ gia dụng|review)\b|"
-    r"mấy mom|mấy bà|=+\)+|:\)+|\b(?:ny|nữ9|nam9|vl|vkl|vchg)\b)"
+    r"mấy mom|mấy bà|=\)+|:\)+|\b(?:ny|nữ9|nam9|vl|vkl|vchg)\b)"
 )
 COMMON_EN_TERMS_RE = re.compile(r"\b[a-zA-Z]{4,}\b")
 

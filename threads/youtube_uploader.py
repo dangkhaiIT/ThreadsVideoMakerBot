@@ -66,6 +66,9 @@ def _load_json(path: Path) -> Dict[str, Any]:
 
 def _save_json(path: Path, data: Dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    # These files hold OAuth secrets and tokens: readable by the owner only.
+    path.touch(mode=0o600, exist_ok=True)
+    path.chmod(0o600)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 

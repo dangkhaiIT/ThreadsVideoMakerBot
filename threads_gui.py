@@ -3220,6 +3220,17 @@ def _desktop_product_args(data: Dict[str, Any]) -> List[str]:
     return args
 
 
+def _resolve_result_video(name: str) -> Optional[Path]:
+    """Return the existing video called `name` directly inside RESULTS_DIR, else None."""
+    root = os.path.realpath(RESULTS_DIR)
+    full = os.path.realpath(os.path.join(root, os.path.basename(name)))
+    if not full.startswith(root + os.sep):
+        return None
+    if os.path.dirname(full) != root or not os.path.isfile(full):
+        return None
+    return Path(full)
+
+
 class ThreadsGUIHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         return
@@ -4118,12 +4129,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/videos/remix":
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
-            target_mp4 = (RESULTS_DIR / video_name).resolve()
-            if (
-                not video_name
-                or target_mp4.parent != RESULTS_DIR.resolve()
-                or not target_mp4.is_file()
-            ):
+            target_mp4 = _resolve_result_video(video_name)
+            if target_mp4 is None:
                 self._send_json(
                     {"ok": False, "error": "Không tìm thấy file video cần chỉnh."}, status=404
                 )
@@ -4169,12 +4176,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/videos/thumbnail":
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
-            target_mp4 = (RESULTS_DIR / video_name).resolve()
-            if (
-                not video_name
-                or target_mp4.parent != RESULTS_DIR.resolve()
-                or not target_mp4.is_file()
-            ):
+            target_mp4 = _resolve_result_video(video_name)
+            if target_mp4 is None:
                 self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
                 return
             try:
@@ -4189,12 +4192,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/videos/affiliate":
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
-            target_mp4 = (RESULTS_DIR / video_name).resolve()
-            if (
-                not video_name
-                or target_mp4.parent != RESULTS_DIR.resolve()
-                or not target_mp4.is_file()
-            ):
+            target_mp4 = _resolve_result_video(video_name)
+            if target_mp4 is None:
                 self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
                 return
             try:
@@ -4316,12 +4315,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/videos/tiktok-upload":
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
-            target_mp4 = (RESULTS_DIR / video_name).resolve()
-            if (
-                not video_name
-                or target_mp4.parent != RESULTS_DIR.resolve()
-                or not target_mp4.is_file()
-            ):
+            target_mp4 = _resolve_result_video(video_name)
+            if target_mp4 is None:
                 self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
                 return
             with _TIKTOK_UPLOAD_LOCK:
@@ -4430,12 +4425,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/videos/facebook-upload":
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
-            target_mp4 = (RESULTS_DIR / video_name).resolve()
-            if (
-                not video_name
-                or target_mp4.parent != RESULTS_DIR.resolve()
-                or not target_mp4.is_file()
-            ):
+            target_mp4 = _resolve_result_video(video_name)
+            if target_mp4 is None:
                 self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
                 return
             try:
@@ -4543,12 +4534,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/videos/youtube-upload":
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
-            target_mp4 = (RESULTS_DIR / video_name).resolve()
-            if (
-                not video_name
-                or target_mp4.parent != RESULTS_DIR.resolve()
-                or not target_mp4.is_file()
-            ):
+            target_mp4 = _resolve_result_video(video_name)
+            if target_mp4 is None:
                 self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
                 return
             try:
@@ -4616,12 +4603,8 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/videos/facebook-upload":
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
-            target_mp4 = (RESULTS_DIR / video_name).resolve()
-            if (
-                not video_name
-                or target_mp4.parent != RESULTS_DIR.resolve()
-                or not target_mp4.is_file()
-            ):
+            target_mp4 = _resolve_result_video(video_name)
+            if target_mp4 is None:
                 self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
                 return
             try:

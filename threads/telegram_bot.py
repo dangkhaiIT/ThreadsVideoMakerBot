@@ -3,12 +3,15 @@ from __future__ import annotations
 import contextlib
 import html
 import json
+import os
 import re
 import sys
+import tempfile
 import time
+import urllib.parse
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import requests
 
@@ -1019,7 +1022,9 @@ class TelegramBotClient:
                     )
                 dur_sec = max(10.0, float(vid_dur or 90))
                 target_v_kbps = max(1200, int((43.0 * 8192.0) / dur_sec) - 128)
-                tmp_compressed = video_path.with_name(f".tg_{video_path.stem}.mp4")
+                fd, tmp_name = tempfile.mkstemp(prefix=".tg_", suffix=".mp4")
+                os.close(fd)
+                tmp_compressed = Path(tmp_name)
                 print_substep(
                     f"📦 Video {video_path.name} nặng {size_mb:.1f} MB -> đang nén gọn <45 MB gửi Telegram...",
                     style="yellow",
@@ -2266,8 +2271,10 @@ def _deliver_rendered_video_to_telegram(
     pid_key = extract_post_id_from_stem(mp4_path.stem)
     resolved_url = (thread_url or "").strip()
     if not resolved_url and pid_key:
-        tdata_p = Path("assets/temp") / pid_key / "threads_data.json"
-        if tdata_p.is_file():
+        temp_root = os.path.realpath("assets/temp")
+        tdata_path = os.path.realpath(os.path.join(temp_root, pid_key, "threads_data.json"))
+        if tdata_path.startswith(temp_root + os.sep) and os.path.isfile(tdata_path):
+            tdata_p = Path(tdata_path)
             try:
                 resolved_url = str(
                     json.loads(tdata_p.read_text(encoding="utf-8")).get("thread_url") or ""
@@ -2425,6 +2432,23 @@ def send_visual_publish_report(
             },
         )
     return rep
+
+
+THREADS_HOSTS = ("threads.com", "threads.net")
+
+
+def _find_link(text: str, hosts: Tuple[str, ...], path_prefix: str = "/") -> str:
+    """Return the first http(s) link in `text` on one of `hosts` or a subdomain, else ""."""
+    for link in re.findall(r"https?://\S+", text):
+        try:
+            parsed = urllib.parse.urlparse(link)
+            host = parsed.hostname or ""
+        except ValueError:
+            continue
+        if any(host == h or host.endswith(f".{h}") for h in hosts):
+            if parsed.path.startswith(path_prefix):
+                return link
+    return ""
 
 
 def _run_telegram_poll_loop(
@@ -3355,24 +3379,26 @@ def _run_telegram_poll_loop(
                     qc_sessions.pop(sender_chat_id, None)
                     _save_qc_sessions(qc_sessions)
                     client.send_message(sender_chat_id, "🗑️ Đã huỷ phiên làm Video Q/C đang chờ.")
-                elif text.lower().startswith("/qc") and (
-                    "threads.com/" in text or "threads.net/" in text
-                ):
-                    match = re.search(r"https?://\S+", text)
-                    if match:
+                elif text.lower().startswith("/qc") and _find_link(text, THREADS_HOSTS):
+                    thread_link = _find_link(text, THREADS_HOSTS)
+                    if thread_link:
                         _start_qc_session_for_thread(
                             client=client,
                             chat_id=sender_chat_id,
-                            thread_url=match.group(0),
+                            thread_url=thread_link,
                             cfg=cfg,
                             headless=headless,
                         )
-                elif "vt.tiktok.com/" in text or "tiktok.com/view/product/" in text:
-                    match = re.search(r"https?://\S+", text)
+                elif _find_link(text, ("vt.tiktok.com",)) or _find_link(
+                    text, ("tiktok.com",), "/view/product/"
+                ):
+                    product_link = _find_link(text, ("vt.tiktok.com",)) or _find_link(
+                        text, ("tiktok.com",), "/view/product/"
+                    )
                     qc_sessions = _load_qc_sessions()
                     qc_sess = qc_sessions.get(sender_chat_id)
-                    if match and qc_sess and qc_sess.get("thread_url"):
-                        prod_url = match.group(0)
+                    if product_link and qc_sess and qc_sess.get("thread_url"):
+                        prod_url = product_link
                         client.send_message(
                             sender_chat_id,
                             "🛒 Đã nhận link sản phẩm TikTok Shop! Đang tự lấy ảnh 800×800 và dựng <b>📢 Video Q/C</b>...",
@@ -3412,15 +3438,14 @@ def _run_telegram_poll_loop(
                             _save_qc_sessions(qc_sessions)
                         except Exception as exc:
                             client.send_message(sender_chat_id, f"❌ Lỗi dựng Video Q/C: {exc}")
-                    elif match:
+                    elif product_link:
                         client.send_message(
                             sender_chat_id,
                             "ℹ️ Để làm <b>📢 Video Q/C</b>, bạn gửi trước lệnh:\n<code>/qc https://www.threads.com/...</code>\nBot sẽ đọc tên SP gợi ý từ khoá, rồi bạn gửi lại link TikTok Shop này nhé!",
                         )
-                elif "threads.com/" in text or "threads.net/" in text:
-                    match = re.search(r"https?://\S+", text)
-                    if match:
-                        url = match.group(0)
+                elif _find_link(text, THREADS_HOSTS):
+                    url = _find_link(text, THREADS_HOSTS)
+                    if url:
                         client.send_message(sender_chat_id, f"🎬 Đang dựng video từ link:\n{url}")
                         print_step(f"[Telegram] Bắt đầu dựng video từ link: {url}")
                         update_state(
