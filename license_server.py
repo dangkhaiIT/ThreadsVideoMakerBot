@@ -15,6 +15,7 @@
     POST /api/admin/keys/generate
     POST /api/admin/orders/confirm
 """
+
 from __future__ import annotations
 
 import json
@@ -631,7 +632,9 @@ class LicenseServerHandler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(length).decode("utf-8"))
 
     def _check_admin(self) -> bool:
-        expected = (os.environ.get("ADMIN_SECRET") or _load_bank_cfg().get("admin_secret") or "").strip()
+        expected = (
+            os.environ.get("ADMIN_SECRET") or _load_bank_cfg().get("admin_secret") or ""
+        ).strip()
         if expected and (self.headers.get("X-Admin-Secret") or "").strip() != expected:
             self._send_json({"ok": False, "error": "Sai ADMIN_SECRET."}, status=403)
             return False
@@ -640,7 +643,13 @@ class LicenseServerHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/health":
-            self._send_json({"ok": True, "service": "threads-license-server", "db_backend": get_db_backend_name()})
+            self._send_json(
+                {
+                    "ok": True,
+                    "service": "threads-license-server",
+                    "db_backend": get_db_backend_name(),
+                }
+            )
             return
         if parsed.path in ("/", "/admin"):
             body = ADMIN_HTML.encode("utf-8")
@@ -669,11 +678,13 @@ class LicenseServerHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/admin/keys":
             if not self._check_admin():
                 return
-            self._send_json({
-                "ok": True,
-                "keys": list_all_keys(limit=100),
-                "orders": list_recent_orders(limit=50, bank_cfg=_load_bank_cfg()),
-            })
+            self._send_json(
+                {
+                    "ok": True,
+                    "keys": list_all_keys(limit=100),
+                    "orders": list_recent_orders(limit=50, bank_cfg=_load_bank_cfg()),
+                }
+            )
             return
         self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -693,7 +704,11 @@ class LicenseServerHandler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/license/activate":
             try:
-                self._send_json(activate_license_key(str(data.get("device_id") or ""), str(data.get("key") or "")))
+                self._send_json(
+                    activate_license_key(
+                        str(data.get("device_id") or ""), str(data.get("key") or "")
+                    )
+                )
             except PermissionError as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=403)
             except Exception as exc:
@@ -716,9 +731,16 @@ class LicenseServerHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/payment/webhook":
-            wh_sec = str(os.environ.get("PAYMENT_WEBHOOK_SECRET") or cfg.get("payment_webhook_secret") or "").strip()
+            wh_sec = str(
+                os.environ.get("PAYMENT_WEBHOOK_SECRET") or cfg.get("payment_webhook_secret") or ""
+            ).strip()
             if wh_sec:
-                inc = (self.headers.get("Authorization") or self.headers.get("X-Webhook-Secret") or "").replace("Apikey ", "").replace("Bearer ", "").strip()
+                inc = (
+                    (self.headers.get("Authorization") or self.headers.get("X-Webhook-Secret") or "")
+                    .replace("Apikey ", "")
+                    .replace("Bearer ", "")
+                    .strip()
+                )
                 if inc != wh_sec:
                     self._send_json({"ok": False, "error": "Invalid webhook secret"}, status=403)
                     return

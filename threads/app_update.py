@@ -1,4 +1,5 @@
 """Public release discovery. Download and installation remain user initiated."""
+
 import json
 import platform
 import re
@@ -17,17 +18,30 @@ def version_tuple(value):
 
 
 def check_update():
-    result = {"current": APP_VERSION, "url": RELEASES_URL, "available": False,
-              "platform": platform.system(), "architecture": platform.machine()}
+    result = {
+        "current": APP_VERSION,
+        "url": RELEASES_URL,
+        "available": False,
+        "platform": platform.system(),
+        "architecture": platform.machine(),
+    }
     try:
-        req = urllib.request.Request(API_URL, headers={"Accept": "application/vnd.github+json", "User-Agent": "ToolMMO-Studio"})
+        req = urllib.request.Request(
+            API_URL,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "ToolMMO-Studio"},
+        )
         with urllib.request.urlopen(req, timeout=8) as response:
             release = json.load(response)
         if release.get("draft") or release.get("prerelease"):
             return result
         latest = str(release.get("tag_name") or "")
-        result.update(latest=latest, available=version_tuple(latest) > version_tuple(APP_VERSION),
-                      notes=str(release.get("body") or "")[:4000])
+        result.update(
+            latest=latest,
+            available=version_tuple(latest) > version_tuple(APP_VERSION),
+            notes=str(release.get("body") or "")[:4000],
+        )
     except Exception:
-        result["error"] = "Chưa kiểm tra được bản mới. Có thể chưa có bản phát hành công khai hoặc kết nối đang lỗi."
+        result["error"] = (
+            "Chưa kiểm tra được bản mới. Có thể chưa có bản phát hành công khai hoặc kết nối đang lỗi."
+        )
     return result

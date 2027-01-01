@@ -1,4 +1,5 @@
 """Sandboxed Codex CLI runner triggered by /code from the whitelisted Telegram owner."""
+
 from __future__ import annotations
 
 import os
@@ -8,7 +9,6 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Any, Dict, List
-
 
 DEFAULT_REPO = "dangkhaiIT/ThreadsVideoMakerBot"
 
@@ -30,7 +30,7 @@ def check_codex_readiness() -> Dict[str, Any]:
 
 def _slugify(text: str, max_len: int = 28) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
-    return (slug[:max_len].strip("-") or "task")
+    return slug[:max_len].strip("-") or "task"
 
 
 def format_readiness_error(status: Dict[str, Any]) -> str:
@@ -75,9 +75,14 @@ def run_codex_task(
 
     try:
         if not (repo_dir / ".git").is_dir():
-            r = _run(["git", "clone", "--depth", "1", remote_url, str(repo_dir)], work_root, timeout=120)
+            r = _run(
+                ["git", "clone", "--depth", "1", remote_url, str(repo_dir)], work_root, timeout=120
+            )
             if r.returncode != 0:
-                return {"ok": False, "error": f"Không clone được repo {repo_slug} (kiểm tra GITHUB_TOKEN)."}
+                return {
+                    "ok": False,
+                    "error": f"Không clone được repo {repo_slug} (kiểm tra GITHUB_TOKEN).",
+                }
         else:
             _run(["git", "remote", "set-url", "origin", remote_url], repo_dir)
             _run(["git", "fetch", "origin", "master", "--depth", "1"], repo_dir, timeout=60)
@@ -92,14 +97,18 @@ def run_codex_task(
             timeout=timeout_sec,
         )
         diff_stat = _run(["git", "diff", "--stat"], repo_dir).stdout.strip()
-        untracked = _run(["git", "ls-files", "--others", "--exclude-standard"], repo_dir).stdout.strip()
+        untracked = _run(
+            ["git", "ls-files", "--others", "--exclude-standard"], repo_dir
+        ).stdout.strip()
         if not diff_stat and not untracked:
             return {
                 "ok": False,
                 "error": f"Codex chạy xong nhưng không có thay đổi file nào (exit={codex_res.returncode}).",
             }
 
-        test_res = _run(["python3", "-m", "unittest", "discover", "-s", "tests"], repo_dir, timeout=120)
+        test_res = _run(
+            ["python3", "-m", "unittest", "discover", "-s", "tests"], repo_dir, timeout=120
+        )
         _run(["git", "add", "-A"], repo_dir)
         _run(["git", "config", "user.name", "Toolmmo Codex Bot"], repo_dir)
         _run(["git", "config", "user.email", "codex-bot@toolmmo.local"], repo_dir)

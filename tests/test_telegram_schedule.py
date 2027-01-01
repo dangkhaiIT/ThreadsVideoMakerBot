@@ -23,13 +23,17 @@ class FakeClient:
 
 def test_interrupted_daily_build_is_not_rerun_on_restart(tmp_path: Path, monkeypatch):
     config = tmp_path / "cfg.json"
-    config.write_text(json.dumps({
-        "telegram_bot_token": "t",
-        "telegram_chat_id": "1",
-        "telegram_public_mode": False,
-        "telegram_auto_schedule": True,
-        "telegram_schedule_time": "00:00",
-    }))
+    config.write_text(
+        json.dumps(
+            {
+                "telegram_bot_token": "t",
+                "telegram_chat_id": "1",
+                "telegram_public_mode": False,
+                "telegram_auto_schedule": True,
+                "telegram_schedule_time": "00:00",
+            }
+        )
+    )
     state = tmp_path / "state.json"
 
     on_disk = {}

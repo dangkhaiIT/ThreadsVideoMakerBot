@@ -1,4 +1,5 @@
 """Buffer GraphQL API client for 1-click multi-platform scheduling (non-tech friendly)."""
+
 from __future__ import annotations
 
 import json
@@ -26,7 +27,9 @@ def _buffer_graphql(
     timeout: int = 20,
 ) -> Dict[str, Any]:
     if not api_key:
-        raise ValueError("Chưa cấu hình BUFFER_API_KEY (tạo tại https://publish.buffer.com/settings/api).")
+        raise ValueError(
+            "Chưa cấu hình BUFFER_API_KEY (tạo tại https://publish.buffer.com/settings/api)."
+        )
     payload = json.dumps({"query": query, "variables": variables or {}}).encode("utf-8")
     req = urllib.request.Request(
         BUFFER_GRAPHQL_URL,
@@ -74,12 +77,14 @@ def list_buffer_channels(api_key: str) -> List[Dict[str, Any]]:
     orgs = ((data.get("account") or {}).get("organizations")) or []
     for org in orgs:
         for ch in org.get("channels") or []:
-            out.append({
-                "id": ch.get("id", ""),
-                "name": ch.get("displayName") or ch.get("name") or "",
-                "service": str(ch.get("service") or "").lower(),
-                "organization_id": org.get("id", ""),
-            })
+            out.append(
+                {
+                    "id": ch.get("id", ""),
+                    "name": ch.get("displayName") or ch.get("name") or "",
+                    "service": str(ch.get("service") or "").lower(),
+                    "organization_id": org.get("id", ""),
+                }
+            )
     return out
 
 
@@ -149,9 +154,13 @@ def format_buffer_status_telegram(cfg: Optional[Dict[str, Any]] = None) -> str:
     except Exception as exc:
         return f"📤 <b>Buffer API</b>\n• ❌ Lỗi kết nối: <code>{str(exc)[:180]}</code>"
     if not channels:
-        return "📤 <b>Buffer API</b>\n• Đã kết nối nhưng chưa thấy kênh mạng xã hội nào trong Buffer."
+        return (
+            "📤 <b>Buffer API</b>\n• Đã kết nối nhưng chưa thấy kênh mạng xã hội nào trong Buffer."
+        )
     lines = ["📤 <b>Buffer API — Đã kết nối!</b>"]
     for ch in channels:
         lines.append(f"• <b>{ch['service'].upper()}</b>: {ch['name']} (<code>{ch['id']}</code>)")
-    lines.append("\n<i>Gửi <code>/bufferpost &lt;channel_id&gt; | &lt;link_mp4_cong_khai&gt; | &lt;caption&gt;</code> để đẩy bài ngay!</i>")
+    lines.append(
+        "\n<i>Gửi <code>/bufferpost &lt;channel_id&gt; | &lt;link_mp4_cong_khai&gt; | &lt;caption&gt;</code> để đẩy bài ngay!</i>"
+    )
     return "\n".join(lines)

@@ -11,12 +11,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw
 
-from TTS.edge_tts import EdgeTTS
-from TTS.piper_tts import PiperTTS
-from TTS.vieneu_tts import VieNeuTTS
+from threads.bg_video_agent import _SKIP_TITLE_RE as _BG_SKIP_TITLE_RE
 from threads.bg_video_agent import (
     BG_STYLE_SPECS,
-    _SKIP_TITLE_RE as _BG_SKIP_TITLE_RE,
     hunt_background_videos,
     inspect_clip_quality,
 )
@@ -30,6 +27,9 @@ from threads.music_agent import (
 )
 from threads.publish_tracker import build_readable_video_stem, extract_post_id_from_stem
 from threads.video_editor_agent import _VISUAL_STYLES, build_video_edit_plan
+from TTS.edge_tts import EdgeTTS
+from TTS.piper_tts import PiperTTS
+from TTS.vieneu_tts import VieNeuTTS
 from utils.console import print_step, print_substep
 from utils.ffmpeg_utils import detect_h264_encoder
 from utils.vi_text import (
@@ -63,7 +63,9 @@ def _clean_raw_threads_text(text: str, remove_emojis: bool = True) -> str:
         cleaned,
         flags=re.IGNORECASE,
     )
-    cleaned = re.sub(r"\b[a-z0-9-]+\.(?:vn|com|net|org|io|co|ly|me)/\S+", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\b[a-z0-9-]+\.(?:vn|com|net|org|io|co|ly|me)/\S+", " ", cleaned, flags=re.IGNORECASE
+    )
     cleaned = re.sub(r"@[A-Za-z0-9_.]+", " ", cleaned)
     cleaned = re.sub(r"\n+", ". ", cleaned)
     if remove_emojis:
@@ -192,7 +194,9 @@ def _synthesize_text(
     """Synthesize a single text string into an MP3 file."""
     provider = tts_provider.casefold()
     if provider in ("vieneu", "vieneu_tts", "clone"):
-        resolved_voice = "clone:nho-ngot-ngao" if (voice or "").strip().lower() in ("", "auto") else voice
+        resolved_voice = (
+            "clone:nho-ngot-ngao" if (voice or "").strip().lower() in ("", "auto") else voice
+        )
         VieNeuTTS(voice=resolved_voice, speed=speed).run(text, str(filepath))
         return
 
@@ -335,16 +339,20 @@ def generate_threads_tts(
             r"lượt bình chọn|cuộc thăm dò|đắt hơn chai kia|đừng kêu ship)"
         )
         raw_comments = [
-            (orig_i, c) for orig_i, c in raw_comments
+            (orig_i, c)
+            for orig_i, c in raw_comments
             if not _comp_link_re.search(str(c.get("comment_body") or ""))
         ]
     if goal_norm == "affiliate_reviews" and raw_comments:
         _pos_re = re.compile(
             r"(?i)(?:đẹp|xịn|tốt|ổn|mềm|mát|thích|ưng|ngon|chuẩn|đỉnh|trắng|sáng|mịn|nhả nắng|lên tone|lên tông|nên mua|must try|recommend|rcm|okla|5 sao|5\*|rẻ|thấm|mùi)"
         )
-        _neg_re = re.compile(r"(?i)(?:chả ra gì|rác|lừa đảo|dị ứng|nổi mụn|tệ|bỏ đi|xấu vãi|phí tiền)")
+        _neg_re = re.compile(
+            r"(?i)(?:chả ra gì|rác|lừa đảo|dị ứng|nổi mụn|tệ|bỏ đi|xấu vãi|phí tiền)"
+        )
         pos_filtered = [
-            (orig_i, c) for orig_i, c in raw_comments
+            (orig_i, c)
+            for orig_i, c in raw_comments
             if not _neg_re.search(str(c.get("comment_body") or ""))
             and (_pos_re.search(str(c.get("comment_body") or "")) or int(c.get("likes") or 0) >= 5)
         ]
@@ -377,7 +385,11 @@ def generate_threads_tts(
     # Keep the screenshot and original post intact. Add narration after spellchecking.
     if threads_obj.get("opening_hook"):
         corrected_texts = [
-            f"{_finalize_spoken_punctuation(threads_obj['opening_hook'])} {text}" if name == "title" else text
+            (
+                f"{_finalize_spoken_punctuation(threads_obj['opening_hook'])} {text}"
+                if name == "title"
+                else text
+            )
             for (name, _, _), text in zip(cleaned_items, corrected_texts)
         ]
 
@@ -408,7 +420,9 @@ def generate_threads_tts(
     has_story_chain = any(story_part_by_clip.values())
     community_budget_end: Optional[float] = None
 
-    for item_idx, ((clip_name, _, png_path), corrected) in enumerate(zip(cleaned_items, corrected_texts)):
+    for item_idx, ((clip_name, _, png_path), corrected) in enumerate(
+        zip(cleaned_items, corrected_texts)
+    ):
         spoken = _finalize_spoken_punctuation(corrected)
         if not spoken:
             continue
@@ -448,9 +462,13 @@ def generate_threads_tts(
             if has_story_chain:
                 if community_budget_end is None and item_idx >= 1:
                     community_budget_end = max(max_duration, current_t + 65.0)
-                limit_dur = community_budget_end if community_budget_end is not None else max_duration
+                limit_dur = (
+                    community_budget_end if community_budget_end is not None else max_duration
+                )
             else:
-                limit_dur = max(max_duration, 110.0) if goal_norm == "affiliate_reviews" else max_duration
+                limit_dur = (
+                    max(max_duration, 110.0) if goal_norm == "affiliate_reviews" else max_duration
+                )
             if item_idx >= 2 and (current_t + effective_dur) > limit_dur:
                 clip_path.unlink(missing_ok=True)
                 if current_t < limit_dur * 0.72:
@@ -471,7 +489,9 @@ def generate_threads_tts(
         segments.append((png_path, start_t, end_t))
         current_t = end_t
         hold_note = f" + giữ ảnh +{hold_dur:.2f}s" if hold_dur >= 0.2 else ""
-        print_substep(f"  {clip_name}: {dur:.2f}s{hold_note} ({active_provider}:{active_voice or 'default'}) -> {spoken}")
+        print_substep(
+            f"  {clip_name}: {dur:.2f}s{hold_note} ({active_provider}:{active_voice or 'default'}) -> {spoken}"
+        )
 
     if not concat_files:
         raise RuntimeError("No TTS audio clips were generated.")
@@ -496,6 +516,7 @@ def generate_threads_tts(
                     rev_png = png_dir / f"buyer_review_{r_idx}.png"
                     if rev.get("raw_card") and r_img and Path(r_img).is_file():
                         import shutil
+
                         shutil.copyfile(r_img, rev_png)
                     else:
                         create_five_star_review_card(
@@ -537,21 +558,33 @@ def generate_threads_tts(
                         end_r = st_r + rev_dur + (hold_r if hold_r >= 0.2 else 0.0)
                         segments.append((rev_png, st_r, end_r))
                         current_t = end_r
-                        print_substep(f"  ⭐ buyer_review_{r_idx}: {rev_dur:.2f}s -> {rev_spoken[:80]}", style="cyan")
+                        print_substep(
+                            f"  ⭐ buyer_review_{r_idx}: {rev_dur:.2f}s -> {rev_spoken[:80]}",
+                            style="cyan",
+                        )
         except Exception:
             pass
 
     has_product_ad = bool(
         goal_norm in ("affiliate_ad", "affiliate_reviews")
-        and ((product_image or "").strip() or (product_url or "").strip() or (product_title or "").strip() or (product_pitch or "").strip())
+        and (
+            (product_image or "").strip()
+            or (product_url or "").strip()
+            or (product_title or "").strip()
+            or (product_pitch or "").strip()
+        )
     )
-    clean_outro = "" if has_product_ad else resolve_outro_text_for_threads(
-        threads_obj=threads_obj,
-        outro_text=outro_text,
-        topic_hint=topic_hint,
-        ai_provider=ai_spellcheck_provider,
-        ai_api_key=ai_spellcheck_api_key,
-        ai_model=ai_spellcheck_model,
+    clean_outro = (
+        ""
+        if has_product_ad
+        else resolve_outro_text_for_threads(
+            threads_obj=threads_obj,
+            outro_text=outro_text,
+            topic_hint=topic_hint,
+            ai_provider=ai_spellcheck_provider,
+            ai_api_key=ai_spellcheck_api_key,
+            ai_model=ai_spellcheck_model,
+        )
     )
     if clean_outro:
         outro_spoken = prepare_tts_text(
@@ -607,7 +640,9 @@ def generate_threads_tts(
         if not created_prod and has_product_ad:
             caption = clean_prod_title or clean_prod_pitch
             if not caption:
-                raise ValueError("Không tải được ảnh sản phẩm. Hãy kiểm tra ảnh hoặc nhập tên sản phẩm.")
+                raise ValueError(
+                    "Không tải được ảnh sản phẩm. Hãy kiểm tra ảnh hoặc nhập tên sản phẩm."
+                )
             created_prod = create_subtitle_card_image(prod_png, caption, badge_text="SẢN PHẨM")
         if created_prod and created_prod.is_file():
             pitch_raw = clean_prod_pitch
@@ -669,7 +704,10 @@ def generate_threads_tts(
         last_png, last_start, _ = segments[-1]
         segments[-1] = (last_png, last_start, total_duration)
 
-    print_substep(f"Total voiceover duration: {total_duration:.2f}s ({len(segments)} cards)", style="bold green")
+    print_substep(
+        f"Total voiceover duration: {total_duration:.2f}s ({len(segments)} cards)",
+        style="bold green",
+    )
     return voice_all, segments, total_duration
 
 
@@ -724,7 +762,9 @@ def download_video_from_url(url: str, bg_dir: Optional[Path] = None) -> Optional
             trim_black_edges_inplace(target)
         return target if target.is_file() else None
     except Exception as exc:
-        print_substep(f"Không tải được link video nền ({exc}); chuyển sang nền mặc định.", style="yellow")
+        print_substep(
+            f"Không tải được link video nền ({exc}); chuyển sang nền mặc định.", style="yellow"
+        )
         return None
 
 
@@ -763,7 +803,9 @@ def batch_research_background_videos(
     target_dir.mkdir(parents=True, exist_ok=True)
 
     downloaded: List[Path] = []
-    cached = sorted(p for p in target_dir.glob(f"{prefix}_*.mp4") if p.is_file() and p.stat().st_size > 10_000)
+    cached = sorted(
+        p for p in target_dir.glob(f"{prefix}_*.mp4") if p.is_file() and p.stat().st_size > 10_000
+    )
     seen_ids = {p.stem.split("_")[-1] for p in cached}
 
     try:
@@ -784,8 +826,10 @@ def batch_research_background_videos(
                         continue
                     vid_id = str(entry.get("id") or "").strip()
                     title = str(entry.get("title") or "").strip()
-                    vid_url = entry.get("url") or entry.get("webpage_url") or (
-                        f"https://www.youtube.com/watch?v={vid_id}" if vid_id else ""
+                    vid_url = (
+                        entry.get("url")
+                        or entry.get("webpage_url")
+                        or (f"https://www.youtube.com/watch?v={vid_id}" if vid_id else "")
                     )
                     dur = entry.get("duration")
                     if not vid_id or not vid_url or vid_id in seen_ids:
@@ -807,7 +851,9 @@ def batch_research_background_videos(
         landscape_fallbacks: List[Path] = []
         attempts = 0
         for vid_id, vid_url, title in ordered_candidates:
-            if len(downloaded) >= max(1, count) or (attempts >= 5 and len(landscape_fallbacks) >= max(1, count)):
+            if len(downloaded) >= max(1, count) or (
+                attempts >= 5 and len(landscape_fallbacks) >= max(1, count)
+            ):
                 break
             attempts += 1
             target = target_dir / f"{prefix}_{vid_id}.mp4"
@@ -841,7 +887,10 @@ def batch_research_background_videos(
                     vw, vh = _probe_video_size(target)
                     if vh > vw > 0:
                         downloaded.append(target)
-                        print_substep(f"Đã tải clip dọc 9:16: {target.name} ({vw}x{vh}, {title[:42]})", style="green")
+                        print_substep(
+                            f"Đã tải clip dọc 9:16: {target.name} ({vw}x{vh}, {title[:42]})",
+                            style="green",
+                        )
                     elif vw >= 1080 and vh >= 720:
                         landscape_fallbacks.append(target)
                     else:
@@ -865,8 +914,23 @@ def batch_research_background_videos(
 RECENT_BG_STATE_FILE = Path("video_creation/data/recent_bg_clips.json")
 
 _ROTATE_PRESET_POOLS: Dict[str, Tuple[str, ...]] = {
-    "all": ("auto-cafe", "auto-coloring", "auto-nature", "auto-fruit", "auto-cooking", "auto-anime", "auto-black-gloves"),
-    "tiktok": ("auto-cafe", "auto-coloring", "auto-nature", "auto-fruit", "auto-cooking", "auto-anime"),
+    "all": (
+        "auto-cafe",
+        "auto-coloring",
+        "auto-nature",
+        "auto-fruit",
+        "auto-cooking",
+        "auto-anime",
+        "auto-black-gloves",
+    ),
+    "tiktok": (
+        "auto-cafe",
+        "auto-coloring",
+        "auto-nature",
+        "auto-fruit",
+        "auto-cooking",
+        "auto-anime",
+    ),
     "youtube": ("auto-anime", "auto-nature", "auto-cafe"),
 }
 
@@ -963,7 +1027,9 @@ def auto_fetch_background_video(
     target_dir = bg_dir or Path("assets/backgrounds/video")
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    cached = sorted(p for p in target_dir.glob(f"{prefix}_*.mp4") if p.is_file() and p.stat().st_size > 10_000)
+    cached = sorted(
+        p for p in target_dir.glob(f"{prefix}_*.mp4") if p.is_file() and p.stat().st_size > 10_000
+    )
     if cached and not force_new and len(cached) >= max_cache:
         return _pick_non_recent_clip(cached)
 
@@ -1099,7 +1165,8 @@ def resolve_background_video(
         # Pick directly from ALL clean local clips not used in the last 80 renders (zero repeats!)
         if bg_dir.is_dir():
             all_clips = [
-                f for f in bg_dir.iterdir()
+                f
+                for f in bg_dir.iterdir()
                 if f.is_file() and f.suffix.lower() in VIDEO_EXTS and f.stat().st_size > 50_000
             ]
             if preset == "auto-rotate-tiktok" and len(all_clips) >= 10:
@@ -1110,7 +1177,10 @@ def resolve_background_video(
             if fresh:
                 chosen = random.choice(fresh)
                 record_recent_bg_clips([chosen])
-                print_substep(f"🎞️ Chọn nền MỚI không trùng ({len(fresh)} clip chưa dùng): {chosen.name}", style="cyan")
+                print_substep(
+                    f"🎞️ Chọn nền MỚI không trùng ({len(fresh)} clip chưa dùng): {chosen.name}",
+                    style="cyan",
+                )
                 return chosen
         ch_key = preset.replace("auto-rotate-", "") if "-" in preset[len("auto-rotate") :] else "all"
         preset = pick_rotating_bg_preset(ch_key)
@@ -1135,7 +1205,11 @@ def resolve_background_video(
             preset = ""
 
     if not preset:
-        candidates = [f for f in bg_dir.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXTS] if bg_dir.is_dir() else []
+        candidates = (
+            [f for f in bg_dir.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXTS]
+            if bg_dir.is_dir()
+            else []
+        )
         chosen = _choose_preferred_video(candidates)
         if chosen:
             record_recent_bg_clips([chosen])
@@ -1146,7 +1220,11 @@ def resolve_background_video(
         if auto_vid:
             record_recent_bg_clips([auto_vid])
             return auto_vid
-        candidates = [f for f in bg_dir.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXTS] if bg_dir.is_dir() else []
+        candidates = (
+            [f for f in bg_dir.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXTS]
+            if bg_dir.is_dir()
+            else []
+        )
         chosen = _choose_preferred_video(candidates)
         if chosen:
             record_recent_bg_clips([chosen])
@@ -1179,7 +1257,9 @@ def resolve_background_video(
             ydl.download([uri])
         return target if target.is_file() else None
     except Exception as exc:
-        print_substep(f"Could not download background video ({exc}); using canvas background.", style="yellow")
+        print_substep(
+            f"Could not download background video ({exc}); using canvas background.", style="yellow"
+        )
         return None
 
 
@@ -1230,7 +1310,8 @@ def resolve_background_audio(
     if not resolved_preset:
         if youtube_safe and bg_dir.is_dir():
             safe_candidates = [
-                p for p in sorted(bg_dir.iterdir())
+                p
+                for p in sorted(bg_dir.iterdir())
                 if p.is_file() and p.suffix.lower() in AUDIO_EXTS and is_youtube_safe_audio(p)
             ]
             return random.choice(safe_candidates) if safe_candidates else None
@@ -1250,7 +1331,9 @@ def resolve_background_audio(
     uri, filename, credit = options[resolved_preset]
     bg_dir.mkdir(parents=True, exist_ok=True)
     target = bg_dir / f"{credit}-{filename}"
-    if youtube_safe and (not is_youtube_safe_audio(resolved_preset) or not is_youtube_safe_audio(target)):
+    if youtube_safe and (
+        not is_youtube_safe_audio(resolved_preset) or not is_youtube_safe_audio(target)
+    ):
         print_substep(f"⚠️ Bỏ qua nhạc bản quyền cho YouTube: {target.name}", style="yellow")
         return None
     if target.is_file():
@@ -1273,7 +1356,9 @@ def resolve_background_audio(
             ydl.download([uri])
         return target if target.is_file() else None
     except Exception as exc:
-        print_substep(f"Could not download background audio ({exc}); continuing voice-only.", style="yellow")
+        print_substep(
+            f"Could not download background audio ({exc}); continuing voice-only.", style="yellow"
+        )
         return None
 
 
@@ -1298,7 +1383,9 @@ def _add_card_shadow(png_path: Path, out_path: Path, radius: int = 18, pad: int 
         return png_path
 
 
-def _collect_sequence_bg_clips(primary_clip: Path, total_duration: float, max_clips: int = 10) -> List[Path]:
+def _collect_sequence_bg_clips(
+    primary_clip: Path, total_duration: float, max_clips: int = 10
+) -> List[Path]:
     """Build a non-repetitive sequence of clips from the same folder when primary_clip is shorter than total_duration."""
     try:
         prim_dur = probe_duration(primary_clip)
@@ -1312,15 +1399,23 @@ def _collect_sequence_bg_clips(primary_clip: Path, total_duration: float, max_cl
         return [primary_clip]
 
     siblings = [
-        p for p in parent.iterdir()
-        if p.is_file() and p.suffix.lower() in VIDEO_EXTS and p != primary_clip and p.stat().st_size > 20_000
+        p
+        for p in parent.iterdir()
+        if p.is_file()
+        and p.suffix.lower() in VIDEO_EXTS
+        and p != primary_clip
+        and p.stat().st_size > 20_000
     ]
     if not siblings:
         return [primary_clip]
 
     # Prefer fresh clips sharing the same style prefix before falling back to recent or other styles
     stem_parts = primary_clip.stem.split("_")
-    style_prefix = "_".join(stem_parts[:2]) + "_" if len(stem_parts) >= 3 and stem_parts[0] in ("auto", "director", "agent") else ""
+    style_prefix = (
+        "_".join(stem_parts[:2]) + "_"
+        if len(stem_parts) >= 3 and stem_parts[0] in ("auto", "director", "agent")
+        else ""
+    )
     same_style = [p for p in siblings if style_prefix and p.name.startswith(style_prefix)]
     other_style = [p for p in siblings if p not in same_style]
     fresh_same, recent_same = _rank_by_recency(same_style)
@@ -1420,7 +1515,9 @@ def render_threads_video(
     filter_parts: List[str] = []
 
     # Input 0: base 9:16 canvas (looped image at 30fps)
-    cmd.extend(["-framerate", "30", "-loop", "1", "-t", f"{total_duration:.3f}", "-i", str(canvas_path)])
+    cmd.extend(
+        ["-framerate", "30", "-loop", "1", "-t", f"{total_duration:.3f}", "-i", str(canvas_path)]
+    )
     base_stream = "[0:v]"
 
     input_idx = 1
@@ -1446,7 +1543,10 @@ def render_threads_video(
         )
         bg_clips = _collect_sequence_bg_clips(bg_video_path, total_duration)
         if len(bg_clips) > 1:
-            print_substep(f"🎞️ Tự ghép nối tiếp {len(bg_clips)} clip nền cho đủ {total_duration:.1f}s...", style="cyan")
+            print_substep(
+                f"🎞️ Tự ghép nối tiếp {len(bg_clips)} clip nền cho đủ {total_duration:.1f}s...",
+                style="cyan",
+            )
             tw = _even(int(width * 0.90)) if layout == "split" else width
             th = _even(int(tw * 9 / 16)) if layout == "split" else height
             seg_labels: List[str] = []
@@ -1473,9 +1573,20 @@ def render_threads_video(
             vid_dur = probe_duration(bg_video_path)
             if vid_dur > total_duration + 2:
                 start_offset = random.uniform(0, max(0.0, vid_dur - total_duration - 1))
-                cmd.extend(["-ss", f"{start_offset:.2f}", "-t", f"{total_duration:.3f}", "-i", str(bg_video_path)])
+                cmd.extend(
+                    [
+                        "-ss",
+                        f"{start_offset:.2f}",
+                        "-t",
+                        f"{total_duration:.3f}",
+                        "-i",
+                        str(bg_video_path),
+                    ]
+                )
             else:
-                cmd.extend(["-stream_loop", "-1", "-t", f"{total_duration:.3f}", "-i", str(bg_video_path)])
+                cmd.extend(
+                    ["-stream_loop", "-1", "-t", f"{total_duration:.3f}", "-i", str(bg_video_path)]
+                )
             bg_vid_idx = input_idx
             input_idx += 1
 
@@ -1563,15 +1674,17 @@ def render_threads_video(
         filter_parts.append(
             f"[{thumb_idx}:v]scale={width}:{height}:flags=lanczos,setsar=1[thumb_cover]"
         )
-        filter_parts.append(
-            f"{current_v}[thumb_cover]overlay=x=0:y=0:enable='lt(t,0.10)'[vcovered]"
-        )
+        filter_parts.append(f"{current_v}[thumb_cover]overlay=x=0:y=0:enable='lt(t,0.10)'[vcovered]")
         current_v = "[vcovered]"
 
     # Ensure exact 9:16 SAR/DAR, smooth fade in/out, and BT.709 YUV420p compatibility
     v_fade = ""
     if edit_plan and total_duration > 2.0:
-        fi = 0.0 if embedded_thumb_path else min(edit_plan.visual_style.fade_video_in, total_duration * 0.2)
+        fi = (
+            0.0
+            if embedded_thumb_path
+            else min(edit_plan.visual_style.fade_video_in, total_duration * 0.2)
+        )
         fo = min(edit_plan.visual_style.fade_video_out, total_duration * 0.25)
         fo_start = max(0.0, total_duration - fo)
         fade_in_part = f",fade=t=in:st=0:d={fi:.2f}" if fi > 0 else ""
@@ -1627,10 +1740,19 @@ def render_threads_video(
             if aud_dur > total_duration + 2:
                 aud_offset = random.uniform(0, max(0.0, aud_dur - total_duration - 1))
                 cmd.extend(
-                    ["-ss", f"{aud_offset:.2f}", "-t", f"{total_duration:.3f}", "-i", str(bg_audio_path)]
+                    [
+                        "-ss",
+                        f"{aud_offset:.2f}",
+                        "-t",
+                        f"{total_duration:.3f}",
+                        "-i",
+                        str(bg_audio_path),
+                    ]
                 )
             else:
-                cmd.extend(["-stream_loop", "-1", "-t", f"{total_duration:.3f}", "-i", str(bg_audio_path)])
+                cmd.extend(
+                    ["-stream_loop", "-1", "-t", f"{total_duration:.3f}", "-i", str(bg_audio_path)]
+                )
             music_idx = input_idx
             input_idx += 1
             filter_parts.append(f"[{music_idx}:a]volume={bg_audio_volume:.3f}[bgmusic]")
@@ -1667,18 +1789,39 @@ def render_threads_video(
         target_crf = 23 if target_v_kbps < 3800 else 22
 
     if encoder == "h264_nvenc":
-        cmd.extend(["-b:v", f"{target_v_kbps}k", "-maxrate", f"{target_v_kbps}k", "-bufsize", f"{target_v_kbps * 2}k", "-pix_fmt", "yuv420p"])
+        cmd.extend(
+            [
+                "-b:v",
+                f"{target_v_kbps}k",
+                "-maxrate",
+                f"{target_v_kbps}k",
+                "-bufsize",
+                f"{target_v_kbps * 2}k",
+                "-pix_fmt",
+                "yuv420p",
+            ]
+        )
     else:
-        cmd.extend([
-            "-preset", "medium",
-            "-crf", str(target_crf),
-            "-maxrate", f"{target_v_kbps}k",
-            "-bufsize", f"{target_v_kbps * 2}k",
-            "-pix_fmt", "yuv420p",
-            "-colorspace", "bt709",
-            "-color_primaries", "bt709",
-            "-color_trc", "bt709",
-        ])
+        cmd.extend(
+            [
+                "-preset",
+                "medium",
+                "-crf",
+                str(target_crf),
+                "-maxrate",
+                f"{target_v_kbps}k",
+                "-bufsize",
+                f"{target_v_kbps * 2}k",
+                "-pix_fmt",
+                "yuv420p",
+                "-colorspace",
+                "bt709",
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
+            ]
+        )
 
     cmd.extend(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(final_path)])
 
@@ -1689,9 +1832,14 @@ def render_threads_video(
     print_substep(f"Done! Video saved to: {final_path}", style="bold green")
     if final_path.stem != "_director_preview" and not final_path.name.startswith("."):
         try:
-            from threads.affiliate_agent import create_affiliate_report_for_video, research_affiliate_products
+            from threads.affiliate_agent import (
+                create_affiliate_report_for_video,
+                research_affiliate_products,
+            )
 
-            raw_title = _clean_raw_threads_text(str(threads_obj.get("thread_title") or ""), remove_emojis=True)
+            raw_title = _clean_raw_threads_text(
+                str(threads_obj.get("thread_title") or ""), remove_emojis=True
+            )
             aff_preview = research_affiliate_products(raw_title, threads_obj.get("comments", []))
             if (topic_hint or "").strip().lower() == "affiliate" or aff_preview.get("has_product"):
                 aff_rep = create_affiliate_report_for_video(
@@ -1707,12 +1855,17 @@ def render_threads_video(
             pass
     # Persist publishing metadata alongside the video, outside disposable temp files.
     final_path.with_suffix(".source.json").write_text(
-        json.dumps({
-            "thread_title": threads_obj.get("thread_title", ""),
-            "thread_author": threads_obj.get("thread_author", ""),
-            "thread_url": threads_obj.get("thread_url", ""),
-            "thread_id": threads_obj.get("thread_id", ""),
-        }, ensure_ascii=False, indent=2), encoding="utf-8",
+        json.dumps(
+            {
+                "thread_title": threads_obj.get("thread_title", ""),
+                "thread_author": threads_obj.get("thread_author", ""),
+                "thread_url": threads_obj.get("thread_url", ""),
+                "thread_id": threads_obj.get("thread_id", ""),
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
     )
     return final_path
 
@@ -1725,6 +1878,7 @@ def create_preview_thread_card(
 ) -> Path:
     """Create a realistic crisp Threads preview card PNG for the 5-second Director preview video."""
     import textwrap
+
     from PIL import ImageFont
 
     is_dark = (theme or "").strip().lower() == "dark"
@@ -1770,7 +1924,9 @@ def _resolve_og_image_from_url(page_url: str) -> str:
     try:
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
+            headers={
+                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
+            },
         )
         with urllib.request.urlopen(req, timeout=12) as resp:
             final_url = resp.geturl()
@@ -1809,6 +1965,7 @@ def create_product_showcase_card(
     import io
     import textwrap
     import urllib.request
+
     from PIL import ImageOps
 
     src = (product_image or "").strip()
@@ -1819,7 +1976,9 @@ def create_product_showcase_card(
         if src.lower().startswith(("http://", "https://")):
             req = urllib.request.Request(
                 src,
-                headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
+                },
             )
             with urllib.request.urlopen(req, timeout=15) as resp:
                 raw_bytes = resp.read()
@@ -1853,7 +2012,9 @@ def create_product_showcase_card(
     max_img_h = 740
     prod_fit = ImageOps.contain(prod_im, (max_img_w, max_img_h))
 
-    clean_title = re.sub(r"\s+", " ", "".join(ch for ch in (product_title or "").strip() if ord(ch) <= 0xFFFF)).strip()
+    clean_title = re.sub(
+        r"\s+", " ", "".join(ch for ch in (product_title or "").strip() if ord(ch) <= 0xFFFF)
+    ).strip()
     wrapped = textwrap.wrap(clean_title, width=36)[:2] if clean_title else []
     title_h = (len(wrapped) * 44 + 18) if wrapped else 0
     footer_h = 38
@@ -1873,7 +2034,9 @@ def create_product_showcase_card(
     cur_y = pad_y + badge_h + 26
     ix = (w - prod_fit.width) // 2
     mask = Image.new("L", prod_fit.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle([(0, 0), (prod_fit.width - 1, prod_fit.height - 1)], radius=22, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [(0, 0), (prod_fit.width - 1, prod_fit.height - 1)], radius=22, fill=255
+    )
     card.paste(prod_fit, (ix, cur_y), mask)
     cur_y += prod_fit.height + 24
 
@@ -2072,7 +2235,9 @@ def resolve_outro_text_for_threads(
     if not raw or raw.lower() in _DISABLE_OUTRO_VALUES:
         return ""
 
-    raw_title = _clean_raw_threads_text(str(threads_obj.get("thread_title") or ""), remove_emojis=True)
+    raw_title = _clean_raw_threads_text(
+        str(threads_obj.get("thread_title") or ""), remove_emojis=True
+    )
     raw_comments = [
         _clean_raw_threads_text(str(c.get("comment_body") or ""), remove_emojis=True)[:140]
         for c in (threads_obj.get("comments") or [])[:3]
@@ -2125,9 +2290,25 @@ def resolve_outro_text_for_threads(
             has_outfit_in_post = any(kw in combined_lower for kw in _OUTFIT_OUTRO_KEYWORDS)
             last_word = (cleaned.rstrip(".!?🐾 ").split() or [""])[-1].lower()
             is_truncated = last_word in {
-                "mà", "và", "nhưng", "của", "để", "khi", "nếu", "vì", "thì", "là", "với", "cho", "r", "như", "từ",
+                "mà",
+                "và",
+                "nhưng",
+                "của",
+                "để",
+                "khi",
+                "nếu",
+                "vì",
+                "thì",
+                "là",
+                "với",
+                "cho",
+                "r",
+                "như",
+                "từ",
             } or (len(last_word) == 1 and last_word.isalpha())
-            has_proper_ending = bool(re.search(r"(?:[.!?🐾]|nha|nhé|ạ|không|sao|nào|đâu)\s*$", cleaned, re.IGNORECASE))
+            has_proper_ending = bool(
+                re.search(r"(?:[.!?🐾]|nha|nhé|ạ|không|sao|nào|đâu)\s*$", cleaned, re.IGNORECASE)
+            )
             if (
                 32 <= len(cleaned) <= 155
                 and not is_truncated
@@ -2157,6 +2338,7 @@ def _generate_ad_pitch_with_gemini(
     if not resolved_key:
         try:
             from threads.channel_config import load_runtime_config
+
             resolved_key = str(load_runtime_config().get("ai_spellcheck_api_key") or "").strip()
         except Exception:
             resolved_key = ""
@@ -2198,6 +2380,7 @@ def create_five_star_review_card(
     import io
     import textwrap
     import urllib.request
+
     from PIL import ImageOps
 
     is_dark = (theme or "dark").strip().lower() != "light"
@@ -2227,7 +2410,9 @@ def create_five_star_review_card(
         except Exception:
             prod_fit = None
 
-    clean_text = re.sub(r"\s+", " ", "".join(ch for ch in (review_text or "").strip() if ord(ch) <= 0xFFFF)).strip()
+    clean_text = re.sub(
+        r"\s+", " ", "".join(ch for ch in (review_text or "").strip() if ord(ch) <= 0xFFFF)
+    ).strip()
     wrapped = textwrap.wrap(clean_text, width=42) or [""]
     line_h = 46
 
@@ -2243,7 +2428,9 @@ def create_five_star_review_card(
     if prod_fit:
         ix = (w - prod_fit.width) // 2
         mask = Image.new("L", prod_fit.size, 0)
-        ImageDraw.Draw(mask).rounded_rectangle([(0, 0), (prod_fit.width - 1, prod_fit.height - 1)], radius=22, fill=255)
+        ImageDraw.Draw(mask).rounded_rectangle(
+            [(0, 0), (prod_fit.width - 1, prod_fit.height - 1)], radius=22, fill=255
+        )
         card.paste(prod_fit, (ix, cur_y), mask)
         cur_y += prod_fit.height + 24
 
@@ -2253,6 +2440,7 @@ def create_five_star_review_card(
     sx = nb[2] + 16
     sy = cur_y + 15
     import math as _math
+
     for i in range(5):
         cx = sx + i * 30
         pts = []
@@ -2310,7 +2498,9 @@ def create_subtitle_card_image(
         bb = draw.textbbox((0, 0), badge_text, font=font_badge)
         bw = (bb[2] - bb[0]) + 28
         bx = (w - bw) // 2
-        draw.rounded_rectangle([(bx, cur_y), (bx + bw, cur_y + badge_h)], radius=16, fill=(250, 204, 21, 245))
+        draw.rounded_rectangle(
+            [(bx, cur_y), (bx + bw, cur_y + badge_h)], radius=16, fill=(250, 204, 21, 245)
+        )
         draw.text((bx + 14, cur_y + 6), badge_text, fill=(18, 18, 22, 255), font=font_badge)
         cur_y += badge_h + badge_gap
 
@@ -2344,7 +2534,9 @@ def _resolve_og_image_from_url(page_url: str) -> str:
     try:
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
+            headers={
+                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
+            },
         )
         with urllib.request.urlopen(req, timeout=12) as resp:
             final_url = resp.geturl()
@@ -2383,6 +2575,7 @@ def create_product_showcase_card(
     import io
     import textwrap
     import urllib.request
+
     from PIL import ImageOps
 
     src = (product_image or "").strip()
@@ -2393,7 +2586,9 @@ def create_product_showcase_card(
         if src.lower().startswith(("http://", "https://")):
             req = urllib.request.Request(
                 src,
-                headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
+                },
             )
             with urllib.request.urlopen(req, timeout=15) as resp:
                 raw_bytes = resp.read()
@@ -2427,7 +2622,9 @@ def create_product_showcase_card(
     max_img_h = 740
     prod_fit = ImageOps.contain(prod_im, (max_img_w, max_img_h))
 
-    clean_title = re.sub(r"\s+", " ", "".join(ch for ch in (product_title or "").strip() if ord(ch) <= 0xFFFF)).strip()
+    clean_title = re.sub(
+        r"\s+", " ", "".join(ch for ch in (product_title or "").strip() if ord(ch) <= 0xFFFF)
+    ).strip()
     wrapped = textwrap.wrap(clean_title, width=36)[:2] if clean_title else []
     title_h = (len(wrapped) * 44 + 18) if wrapped else 0
     footer_h = 38
@@ -2447,7 +2644,9 @@ def create_product_showcase_card(
     cur_y = pad_y + badge_h + 26
     ix = (w - prod_fit.width) // 2
     mask = Image.new("L", prod_fit.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle([(0, 0), (prod_fit.width - 1, prod_fit.height - 1)], radius=22, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [(0, 0), (prod_fit.width - 1, prod_fit.height - 1)], radius=22, fill=255
+    )
     card.paste(prod_fit, (ix, cur_y), mask)
     cur_y += prod_fit.height + 24
 
@@ -2541,7 +2740,9 @@ def _resolve_og_image_from_url(page_url: str) -> str:
     try:
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
+            headers={
+                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
+            },
         )
         with urllib.request.urlopen(req, timeout=12) as resp:
             final_url = resp.geturl()
@@ -2580,6 +2781,7 @@ def create_product_showcase_card(
     import io
     import textwrap
     import urllib.request
+
     from PIL import ImageOps
 
     src = (product_image or "").strip()
@@ -2590,7 +2792,9 @@ def create_product_showcase_card(
         if src.lower().startswith(("http://", "https://")):
             req = urllib.request.Request(
                 src,
-                headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
+                },
             )
             with urllib.request.urlopen(req, timeout=15) as resp:
                 raw_bytes = resp.read()
@@ -2624,7 +2828,9 @@ def create_product_showcase_card(
     max_img_h = 740
     prod_fit = ImageOps.contain(prod_im, (max_img_w, max_img_h))
 
-    clean_title = re.sub(r"\s+", " ", "".join(ch for ch in (product_title or "").strip() if ord(ch) <= 0xFFFF)).strip()
+    clean_title = re.sub(
+        r"\s+", " ", "".join(ch for ch in (product_title or "").strip() if ord(ch) <= 0xFFFF)
+    ).strip()
     wrapped = textwrap.wrap(clean_title, width=36)[:2] if clean_title else []
     title_h = (len(wrapped) * 44 + 18) if wrapped else 0
     footer_h = 38
@@ -2644,7 +2850,9 @@ def create_product_showcase_card(
     cur_y = pad_y + badge_h + 26
     ix = (w - prod_fit.width) // 2
     mask = Image.new("L", prod_fit.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle([(0, 0), (prod_fit.width - 1, prod_fit.height - 1)], radius=22, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [(0, 0), (prod_fit.width - 1, prod_fit.height - 1)], radius=22, fill=255
+    )
     card.paste(prod_fit, (ix, cur_y), mask)
     cur_y += prod_fit.height + 24
 
@@ -2701,6 +2909,7 @@ def _extract_poster_bullets(
     likes: int = 0,
 ) -> List[str]:
     """Extract 3 concise, high-curiosity bullet pills for Mật-Vụ-style poster thumbnails."""
+
     def _trim_pill(text: str, limit: int = 38) -> str:
         t = re.sub(r",([^\s\d])", r", \1", (text or ""))
         t = re.sub(r"\s+", " ", t.strip(" ,.;:-•"))
@@ -2723,7 +2932,20 @@ def _extract_poster_bullets(
         score = 0
         if re.search(r"\d+(?:k|tr|trieu|triệu|%|năm|tháng|ngày|tỷ)?", cl, re.IGNORECASE):
             score += 3
-        if any(w in cl.lower() for w in ("nhưng", "ai ngờ", "sợ", "tết", "lương", "sa thải", "chia tay", "áp lực", "hối hận")):
+        if any(
+            w in cl.lower()
+            for w in (
+                "nhưng",
+                "ai ngờ",
+                "sợ",
+                "tết",
+                "lương",
+                "sa thải",
+                "chia tay",
+                "áp lực",
+                "hối hận",
+            )
+        ):
             score += 2
         if 14 <= len(cl) <= 55:
             score += 1
@@ -2745,7 +2967,9 @@ def _extract_poster_bullets(
     top_cmt = ""
     for cm in comments or []:
         if isinstance(cm, dict):
-            txt = _clean_raw_threads_text(str(cm.get("comment_body") or cm.get("text") or ""), remove_emojis=True)
+            txt = _clean_raw_threads_text(
+                str(cm.get("comment_body") or cm.get("text") or ""), remove_emojis=True
+            )
             if len(txt) >= 14:
                 top_cmt = _trim_pill(txt, 38)
                 break
@@ -2756,7 +2980,11 @@ def _extract_poster_bullets(
         likes_str = f"{likes / 1000:.1f}K" if likes >= 1000 else str(likes)
         bullets.append(f"{likes_str} người tương tác • 2 phe tranh luận")
     while len(bullets) < 3:
-        fallbacks = ["Nhiều góc nhìn trái chiều", "Cộng đồng mạng bình luận gắt", "Bạn đứng về phe nào?"]
+        fallbacks = [
+            "Nhiều góc nhìn trái chiều",
+            "Cộng đồng mạng bình luận gắt",
+            "Bạn đứng về phe nào?",
+        ]
         bullets.append(fallbacks[len(bullets) % len(fallbacks)])
     return bullets[:3]
 
@@ -2774,7 +3002,9 @@ def generate_hook_thumbnail(
 ) -> Path:
     """Create a 9:16 TikTok/Shorts cover thumbnail ('card' for image cards, 'poster' 3-bullet pills for text posts)."""
     import textwrap
+
     from PIL import ImageFilter
+
     from threads.affiliate_agent import research_affiliate_products
 
     ffmpeg_bin = shutil.which("ffmpeg")
@@ -2785,7 +3015,17 @@ def generate_hook_thumbnail(
             seek_t = max(0.3, min(dur * 0.25, max(0.3, dur - 1.0))) if dur > 1.0 else 0.0
             tmp_frame = out_path.with_name(f".thumb_bg_{out_path.stem}.jpg")
             subprocess.run(
-                [ffmpeg_bin, "-y", "-ss", f"{seek_t:.2f}", "-i", str(bg_video_path), "-frames:v", "1", str(tmp_frame)],
+                [
+                    ffmpeg_bin,
+                    "-y",
+                    "-ss",
+                    f"{seek_t:.2f}",
+                    "-i",
+                    str(bg_video_path),
+                    "-frames:v",
+                    "1",
+                    str(tmp_frame),
+                ],
                 capture_output=True,
             )
             if tmp_frame.is_file():
@@ -2798,7 +3038,9 @@ def generate_hook_thumbnail(
                 resized = src.resize((rw, rh), Image.Resampling.LANCZOS)
                 left = max(0, (rw - width) // 2)
                 top = max(0, (rh - height) // 2)
-                bg_img = resized.crop((left, top, left + width, top + height)).filter(ImageFilter.GaussianBlur(4))
+                bg_img = resized.crop((left, top, left + width, top + height)).filter(
+                    ImageFilter.GaussianBlur(4)
+                )
                 tmp_frame.unlink(missing_ok=True)
         except Exception:
             bg_img = None
@@ -2806,7 +3048,9 @@ def generate_hook_thumbnail(
     if bg_img is None:
         bg_img = Image.new("RGB", (width, height), (20, 24, 34))
 
-    has_photo_card = bool(card_png_path and card_png_path.is_file() and _card_has_attached_image(card_png_path))
+    has_photo_card = bool(
+        card_png_path and card_png_path.is_file() and _card_has_attached_image(card_png_path)
+    )
     mode = (thumb_style or "auto").strip().lower()
     use_poster = (mode == "poster") or (mode == "auto" and not has_photo_card)
 
@@ -2816,7 +3060,9 @@ def generate_hook_thumbnail(
     canvas = Image.alpha_composite(canvas, scrim)
     draw = ImageDraw.Draw(canvas)
 
-    raw_title = _clean_raw_threads_text(str(threads_obj.get("thread_title") or ""), remove_emojis=True)
+    raw_title = _clean_raw_threads_text(
+        str(threads_obj.get("thread_title") or ""), remove_emojis=True
+    )
     comments = threads_obj.get("comments") if isinstance(threads_obj.get("comments"), list) else []
     aff = research_affiliate_products(raw_title, comments)
     hint = (topic_hint or str(threads_obj.get("topic") or "")).strip().lower()
@@ -2826,7 +3072,9 @@ def generate_hook_thumbnail(
         badge_bg = (250, 204, 21, 255)
         badge_fg = (18, 18, 22, 255)
         cta_text = "Xem mẫu thật & câu trả lời  >>"
-    elif hint in ("cong_so", "tai_chinh") or any(w in raw_title.lower() for w in ("sa thải", "lương", "15tr", "tiết kiệm", "chi tiêu")):
+    elif hint in ("cong_so", "tai_chinh") or any(
+        w in raw_title.lower() for w in ("sa thải", "lương", "15tr", "tiết kiệm", "chi tiêu")
+    ):
         badge_text = "CÕI MẠNG DẬY SÓNG"
         badge_bg = (239, 68, 68, 255)
         badge_fg = (255, 255, 255, 255)
@@ -2865,7 +3113,25 @@ def generate_hook_thumbnail(
     if len(wrapped_all) > 3 and hook_lines:
         last = hook_lines[-1].rstrip(" ,.;:-?!")
         words = last.split()
-        while len(words) > 2 and (len(" ".join(words)) + 4 > wrap_width or words[-1].lower().rstrip(".?!") in ("ai", "nó", "mà", "và", "nhưng", "vì", "khi", "để", "thì", "là", "điều", "cái", "bạn")):
+        while len(words) > 2 and (
+            len(" ".join(words)) + 4 > wrap_width
+            or words[-1].lower().rstrip(".?!")
+            in (
+                "ai",
+                "nó",
+                "mà",
+                "và",
+                "nhưng",
+                "vì",
+                "khi",
+                "để",
+                "thì",
+                "là",
+                "điều",
+                "cái",
+                "bạn",
+            )
+        ):
             words.pop()
         hook_lines[-1] = " ".join(words).rstrip(" ,.;:-") + "...?"
     font_hook = _load_vi_font(64 if use_poster else 58, bold=True)
@@ -2873,7 +3139,11 @@ def generate_hook_thumbnail(
         lb = draw.textbbox((0, 0), line, font=font_hook)
         lw = lb[2] - lb[0]
         lx = (width - lw) // 2
-        fill_col = (254, 240, 138, 255) if (l_idx == 0 or (use_poster and l_idx == len(hook_lines) - 1)) else (255, 255, 255, 255)
+        fill_col = (
+            (254, 240, 138, 255)
+            if (l_idx == 0 or (use_poster and l_idx == len(hook_lines) - 1))
+            else (255, 255, 255, 255)
+        )
         draw.text(
             (lx, cur_y),
             line,
@@ -2925,7 +3195,9 @@ def generate_hook_thumbnail(
             cx = (width - target_w) // 2
             shadow = Image.new("RGBA", (target_w + 28, target_h + 28), (0, 0, 0, 0))
             sdraw = ImageDraw.Draw(shadow)
-            sdraw.rounded_rectangle([(14, 14), (target_w + 14, target_h + 14)], radius=24, fill=(0, 0, 0, 150))
+            sdraw.rounded_rectangle(
+                [(14, 14), (target_w + 14, target_h + 14)], radius=24, fill=(0, 0, 0, 150)
+            )
             shadow = shadow.filter(ImageFilter.GaussianBlur(12))
             canvas.alpha_composite(shadow, (cx - 14, cur_y - 8))
             canvas.alpha_composite(card, (cx, cur_y))
@@ -2945,12 +3217,21 @@ def generate_hook_thumbnail(
     cy_p = min(cur_y, 1540)
     cta_bg = (250, 204, 21, 245) if use_poster else (17, 24, 39, 230)
     cta_fg = (18, 18, 22, 255) if use_poster else (255, 255, 255, 255)
-    draw.rounded_rectangle([(cx_p, cy_p), (cx_p + cw_p, cy_p + ch_p)], radius=24, fill=cta_bg, outline=(255, 255, 255, 90), width=2)
+    draw.rounded_rectangle(
+        [(cx_p, cy_p), (cx_p + cw_p, cy_p + ch_p)],
+        radius=24,
+        fill=cta_bg,
+        outline=(255, 255, 255, 90),
+        width=2,
+    )
     draw.text((cx_p + 28, cy_p + 11), cta_text, fill=cta_fg, font=font_cta)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.convert("RGB").save(out_path, "JPEG", quality=92)
-    print_substep(f"🖼️ Đã tạo Thumbnail TikTok 9:16 ({'Poster 3 ý' if use_poster else 'Card'}): {out_path.name}", style="green")
+    print_substep(
+        f"🖼️ Đã tạo Thumbnail TikTok 9:16 ({'Poster 3 ý' if use_poster else 'Card'}): {out_path.name}",
+        style="green",
+    )
     return out_path
 
 
@@ -2974,7 +3255,11 @@ def create_thumbnail_for_existing_video(video_path: Path, thumb_style: str = "au
         if not best_card:
             best_card = next((p for p in pngs if p.is_file()), None)
     bg_dir = Path("assets/backgrounds/video")
-    clean_bgs = [f for f in bg_dir.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXTS] if bg_dir.is_dir() else []
+    clean_bgs = (
+        [f for f in bg_dir.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXTS]
+        if bg_dir.is_dir()
+        else []
+    )
     chosen_bg = _choose_preferred_video(clean_bgs) if clean_bgs else video_path
     thumb_out = video_path.with_name(f"{video_path.stem}_thumb.jpg")
     return generate_hook_thumbnail(
@@ -3058,28 +3343,50 @@ def remix_rendered_video(
                 voice_path=mastered_voice,
             )
             cmd = [
-                ffmpeg_bin, "-y",
-                "-i", str(video_path),
-                "-i", str(mastered_voice),
-                "-i", str(mastered_bgm),
-                "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=first:normalize=0[aout]",
-                "-map", "0:v:0",
-                "-map", "[aout]",
-                "-c:v", "copy",
-                "-c:a", "aac", "-b:a", "192k",
-                "-movflags", "+faststart",
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(video_path),
+                "-i",
+                str(mastered_voice),
+                "-i",
+                str(mastered_bgm),
+                "-filter_complex",
+                "[1:a][2:a]amix=inputs=2:duration=first:normalize=0[aout]",
+                "-map",
+                "0:v:0",
+                "-map",
+                "[aout]",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
                 str(tmp_out),
             ]
         else:
             cmd = [
-                ffmpeg_bin, "-y",
-                "-i", str(video_path),
-                "-i", str(voice_all),
-                "-map", "0:v:0",
-                "-map", "1:a:0",
-                "-c:v", "copy",
-                "-c:a", "aac", "-b:a", "192k",
-                "-movflags", "+faststart",
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(video_path),
+                "-i",
+                str(voice_all),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
                 str(tmp_out),
             ]
         res = subprocess.run(cmd, capture_output=True, text=True)

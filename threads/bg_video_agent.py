@@ -28,8 +28,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
-from PIL import Image
 import requests
+from PIL import Image
 
 DEFAULT_BG_VIDEO_DIR = Path("assets/backgrounds/video")
 DEFAULT_BG_LIBRARY_PATH = Path("video_creation/data/bg_video_library.json")
@@ -108,7 +108,11 @@ BG_STYLE_SPECS: Dict[str, BgStyleSpec] = {
             "relaxing coloring pages alcohol markers asmr",
             "cozy coloring book acrylic markers no talking #shorts",
         ),
-        pexels_queries=("drawing coloring paper markers", "painting watercolor top view", "sketchbook drawing hands"),
+        pexels_queries=(
+            "drawing coloring paper markers",
+            "painting watercolor top view",
+            "sketchbook drawing hands",
+        ),
     ),
     "auto-cafe": BgStyleSpec(
         preset_key="auto-cafe",
@@ -142,7 +146,12 @@ BG_STYLE_SPECS: Dict[str, BgStyleSpec] = {
             "anime cherry blossom street lofi chill loop #shorts",
             "ghibli style aesthetic chill scenery loop",
         ),
-        pexels_queries=("anime scenery", "rainy night neon window", "sunset train sky aesthetic", "cherry blossom street"),
+        pexels_queries=(
+            "anime scenery",
+            "rainy night neon window",
+            "sunset train sky aesthetic",
+            "cherry blossom street",
+        ),
     ),
     "auto-nature": BgStyleSpec(
         preset_key="auto-nature",
@@ -153,23 +162,46 @@ BG_STYLE_SPECS: Dict[str, BgStyleSpec] = {
             "cherry blossom petals blue sky aesthetic chill #shorts",
             "calm river mountains nature relaxing vertical #shorts",
         ),
-        pexels_queries=("flowers wind blue sky", "calm lake mountains nature", "sunlight green forest leaves", "pink cherry blossom petals"),
+        pexels_queries=(
+            "flowers wind blue sky",
+            "calm lake mountains nature",
+            "sunlight green forest leaves",
+            "pink cherry blossom petals",
+        ),
     ),
 }
 
 _PROMPT_STYLE_RULES: Tuple[Tuple[str, re.Pattern[str]], ...] = (
-    ("auto-black-gloves", re.compile(r"(?i)(?:găng\s*đen|găng\s*tay\s*đen|thớt\s*gỗ|black\s*glove|bagel|sandwich|băm|thịt|steak)")),
-    ("auto-douyin-cooking", re.compile(r"(?i)(?:douyin|trung\s*quốc|tiểu\s*hồng\s*thư|xiaohongshu|沉浸式|第一视角|治愈系)")),
-    ("auto-fruit", re.compile(r"(?i)(?:trái\s*cây|hoa\s*quả|hái\s*quả|cắt\s*xoài|fruit|mango|peach|cherry)")),
+    (
+        "auto-black-gloves",
+        re.compile(
+            r"(?i)(?:găng\s*đen|găng\s*tay\s*đen|thớt\s*gỗ|black\s*glove|bagel|sandwich|băm|thịt|steak)"
+        ),
+    ),
+    (
+        "auto-douyin-cooking",
+        re.compile(
+            r"(?i)(?:douyin|trung\s*quốc|tiểu\s*hồng\s*thư|xiaohongshu|沉浸式|第一视角|治愈系)"
+        ),
+    ),
+    (
+        "auto-fruit",
+        re.compile(r"(?i)(?:trái\s*cây|hoa\s*quả|hái\s*quả|cắt\s*xoài|fruit|mango|peach|cherry)"),
+    ),
     ("auto-coloring", re.compile(r"(?i)(?:tô\s*màu|vẽ\s*tranh|coloring|marker|drawing)")),
     ("auto-cafe", re.compile(r"(?i)(?:cafe|cà\s*phê|matcha|pha\s*chế|trà\s*sữa|coffee|latte)")),
     ("auto-satisfying", re.compile(r"(?i)(?:xà\s*phòng|cát|slime|asmr\s*cắt|satisfying|soap|clay)")),
-    ("auto-anime", re.compile(r"(?i)(?:anime|hoạt\s*hình|ghibli|anh\s*đào|cherry\s*blossom|scenery)")),
+    (
+        "auto-anime",
+        re.compile(r"(?i)(?:anime|hoạt\s*hình|ghibli|anh\s*đào|cherry\s*blossom|scenery)"),
+    ),
     ("auto-cooking", re.compile(r"(?i)(?:nấu\s*ăn|đồ\s*ăn|cooking|chopping|food|kitchen)")),
 )
 
 
-def resolve_hunt_brief(style_or_prompt: str) -> Tuple[str, str, str, Tuple[str, ...], Tuple[str, ...]]:
+def resolve_hunt_brief(
+    style_or_prompt: str,
+) -> Tuple[str, str, str, Tuple[str, ...], Tuple[str, ...]]:
     """Map preset key or natural prompt into `(preset_key, file_prefix, label, yt_queries, pexels_queries)`."""
     raw = (style_or_prompt or "").strip()
     if raw in BG_STYLE_SPECS:
@@ -192,7 +224,13 @@ def resolve_hunt_brief(style_or_prompt: str) -> Tuple[str, str, str, Tuple[str, 
         f"{clean_prompt} ASMR #shorts",
         clean_prompt,
     )
-    return f"auto:{clean_prompt}", f"agent_{slug}", f"🔎 Agent săn: {clean_prompt}", yt_qs, (clean_prompt,)
+    return (
+        f"auto:{clean_prompt}",
+        f"agent_{slug}",
+        f"🔎 Agent săn: {clean_prompt}",
+        yt_qs,
+        (clean_prompt,),
+    )
 
 
 def _probe_video_meta(video_path: Path) -> Tuple[int, int, float]:
@@ -345,8 +383,14 @@ def _hunt_from_pexels(
                 if target.is_file() and target.stat().st_size > 20_000:
                     saved.append(target)
                     continue
-                files = [f for f in (v.get("video_files") or []) if f.get("file_type") == "video/mp4" and f.get("link")]
-                files.sort(key=lambda f: (abs(int(f.get("height") or 0) - 1920), -int(f.get("height") or 0)))
+                files = [
+                    f
+                    for f in (v.get("video_files") or [])
+                    if f.get("file_type") == "video/mp4" and f.get("link")
+                ]
+                files.sort(
+                    key=lambda f: (abs(int(f.get("height") or 0) - 1920), -int(f.get("height") or 0))
+                )
                 if not files:
                     continue
                 r = requests.get(files[0]["link"], stream=True, timeout=30)
@@ -582,7 +626,14 @@ def hunt_background_videos(
             }
             candidates: List[Tuple[str, str, str]] = []
             seen = set(existing_ids) | rejected_ids
-            with yt_dlp.YoutubeDL({"quiet": True, "extract_flat": "in_playlist", "socket_timeout": 12, "noplaylist": True}) as ydl:
+            with yt_dlp.YoutubeDL(
+                {
+                    "quiet": True,
+                    "extract_flat": "in_playlist",
+                    "socket_timeout": 12,
+                    "noplaylist": True,
+                }
+            ) as ydl:
                 for q in yt_queries:
                     info = ydl.extract_info(f"ytsearch8:{q}", download=False)
                     for entry in (info or {}).get("entries") or []:
@@ -590,8 +641,10 @@ def hunt_background_videos(
                             continue
                         vid_id = str(entry.get("id") or "").strip()
                         title = str(entry.get("title") or "").strip()
-                        vid_url = entry.get("url") or entry.get("webpage_url") or (
-                            f"https://www.youtube.com/watch?v={vid_id}" if vid_id else ""
+                        vid_url = (
+                            entry.get("url")
+                            or entry.get("webpage_url")
+                            or (f"https://www.youtube.com/watch?v={vid_id}" if vid_id else "")
                         )
                         dur = entry.get("duration")
                         if not vid_id or not vid_url or vid_id in seen:

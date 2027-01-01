@@ -82,6 +82,7 @@ class PiperTTS:
         if abs(self.length_scale - 1.0) < 1e-3:
             try:
                 import wave
+
                 from piper import PiperVoice  # type: ignore
 
                 pv = PiperVoice.load(str(model_path), config_path=f"{model_path}.json")

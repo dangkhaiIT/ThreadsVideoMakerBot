@@ -15,7 +15,12 @@ from threads.discovery import (
     mark_thread_done,
 )
 from threads.hook_agent import CRITERIA, STYLES, review_post
-from threads.scraper import extract_threads_post, parse_threads_url, save_threads_login_state
+from threads.music_agent import is_youtube_target
+from threads.scraper import (
+    extract_threads_post,
+    parse_threads_url,
+    save_threads_login_state,
+)
 from threads.story_sources import _rebuild_story_pngs
 from threads.telegram_bot import (
     TelegramBotClient,
@@ -27,7 +32,6 @@ from threads.telegram_bot import (
     run_telegram_bot_loop,
 )
 from threads.trend_agent import DEFAULT_TRENDS_FILE, research_threads_trends
-from threads.music_agent import is_youtube_target
 from threads.youtube_uploader import authenticate_youtube_oauth, upload_video_to_youtube
 from utils.console import print_step, print_substep
 from video_creation.threads_video import (
@@ -466,7 +470,11 @@ def _process_single_thread(
     _, shortcode = parse_threads_url(url)
     temp_dir = Path("assets/temp") / shortcode
 
-    raw_sel_ids = [s.strip() for s in str(getattr(args, "selected_comment_ids", "") or "").split(",") if s.strip()]
+    raw_sel_ids = [
+        s.strip()
+        for s in str(getattr(args, "selected_comment_ids", "") or "").split(",")
+        if s.strip()
+    ]
     fetch_max_cmts = max(30, int(args.max_comments)) if raw_sel_ids else int(args.max_comments)
 
     threads_obj = extract_threads_post(
@@ -490,15 +498,23 @@ def _process_single_thread(
         if str(getattr(args, "selected_comment_ids", "")).strip() == "__NONE__":
             threads_obj["comments"] = []
         else:
-            filtered = [c for c in (threads_obj.get("comments") or []) if str(c.get("comment_id") or "") in sel_set]
+            filtered = [
+                c
+                for c in (threads_obj.get("comments") or [])
+                if str(c.get("comment_id") or "") in sel_set
+            ]
             if filtered:
                 threads_obj["comments"] = filtered
 
     if args.hook_style != "off" or args.min_viral_score:
         try:
             scores, hooks, best = review_post(
-                threads_obj["thread_title"], args.topic, args.ai_spellcheck,
-                args.ai_api_key, args.ai_model, blocked_words,
+                threads_obj["thread_title"],
+                args.topic,
+                args.ai_spellcheck,
+                args.ai_api_key,
+                args.ai_model,
+                blocked_words,
             )
         except ValueError as exc:
             if args.min_viral_score:
@@ -611,13 +627,31 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
 
     if args.login:
         save_threads_login_state(args.auth_file, cdp_url=args.cdp or cfg.get("cdp_url") or None)
-        if not args.url and not args.auto and not args.research and not args.telegram_bot and not args.push_telegram and args.auto_channels is None and not args.yt_login and not args.yt_upload and args.hunt_bg is None:
+        if (
+            not args.url
+            and not args.auto
+            and not args.research
+            and not args.telegram_bot
+            and not args.push_telegram
+            and args.auto_channels is None
+            and not args.yt_login
+            and not args.yt_upload
+            and args.hunt_bg is None
+        ):
             return None
 
     if args.yt_login:
         info = authenticate_youtube_oauth(cfg=cfg, open_browser=True)
         print_step(f"✅ Đã kết nối YouTube: {info.get('channel_title') or info.get('channel_id')}")
-        if not args.url and not args.auto and not args.research and not args.telegram_bot and not args.push_telegram and args.auto_channels is None and not args.yt_upload:
+        if (
+            not args.url
+            and not args.auto
+            and not args.research
+            and not args.telegram_bot
+            and not args.push_telegram
+            and args.auto_channels is None
+            and not args.yt_upload
+        ):
             return None
 
     if args.yt_upload:
@@ -627,8 +661,14 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
         post_id = extract_post_id_from_stem(mp4_p.stem)
         data_file = Path("assets/temp") / post_id / "threads_data.json"
         tdata = json.loads(data_file.read_text(encoding="utf-8")) if data_file.is_file() else {}
-        cmts = [{"text": str(c.get("comment_body") or "")} for c in (tdata.get("comments") or []) if isinstance(c, dict)]
-        kit = build_social_post_kit(title=str(tdata.get("thread_title") or mp4_p.stem), top_comments=cmts)
+        cmts = [
+            {"text": str(c.get("comment_body") or "")}
+            for c in (tdata.get("comments") or [])
+            if isinstance(c, dict)
+        ]
+        kit = build_social_post_kit(
+            title=str(tdata.get("thread_title") or mp4_p.stem), top_comments=cmts
+        )
         rec = upload_video_to_youtube(
             mp4_path=mp4_p,
             title=kit["youtube_title"],
@@ -638,14 +678,24 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
             schedule_hhmm=str(cfg.get("youtube_schedule_time", "20:00") or "20:00"),
             cfg=cfg,
         )
-        print_step(f"✅ Đã upload {mp4_p.name} lên YouTube: {rec.get('studio_url')} ({rec.get('publish_at') or rec.get('privacy_status')})")
+        print_step(
+            f"✅ Đã upload {mp4_p.name} lên YouTube: {rec.get('studio_url')} ({rec.get('publish_at') or rec.get('privacy_status')})"
+        )
         return None
 
     if getattr(args, "tt_login", False):
         from threads.tiktok_uploader import save_tiktok_login_state
 
         save_tiktok_login_state(cdp_url=args.cdp or cfg.get("cdp_url") or None)
-        if not args.url and not args.auto and not args.research and not args.telegram_bot and not args.push_telegram and args.auto_channels is None and not getattr(args, "tt_upload", None):
+        if (
+            not args.url
+            and not args.auto
+            and not args.research
+            and not args.telegram_bot
+            and not args.push_telegram
+            and args.auto_channels is None
+            and not getattr(args, "tt_upload", None)
+        ):
             return None
 
     if getattr(args, "tt_upload", None):
@@ -656,8 +706,14 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
         post_id = extract_post_id_from_stem(mp4_p.stem)
         data_file = Path("assets/temp") / post_id / "threads_data.json"
         tdata = json.loads(data_file.read_text(encoding="utf-8")) if data_file.is_file() else {}
-        cmts = [{"text": str(c.get("comment_body") or "")} for c in (tdata.get("comments") or []) if isinstance(c, dict)]
-        kit = build_social_post_kit(title=str(tdata.get("thread_title") or mp4_p.stem), top_comments=cmts)
+        cmts = [
+            {"text": str(c.get("comment_body") or "")}
+            for c in (tdata.get("comments") or [])
+            if isinstance(c, dict)
+        ]
+        kit = build_social_post_kit(
+            title=str(tdata.get("thread_title") or mp4_p.stem), top_comments=cmts
+        )
         rec = upload_tiktok_video(
             video_path=mp4_p,
             caption=kit["tiktok_caption"],
@@ -668,19 +724,27 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
             headless=not args.headed,
             cfg=cfg,
         )
-        print_step(f"✅ Đã upload {mp4_p.name} lên TikTok Studio: {rec.get('studio_url')} ({rec.get('privacy_mode')})")
+        print_step(
+            f"✅ Đã upload {mp4_p.name} lên TikTok Studio: {rec.get('studio_url')} ({rec.get('privacy_mode')})"
+        )
         return None
 
     if getattr(args, "fb_upload", None):
-        from threads.publish_tracker import extract_post_id_from_stem
         from threads.facebook_uploader import upload_facebook_reel
+        from threads.publish_tracker import extract_post_id_from_stem
 
         mp4_p = Path(args.fb_upload)
         post_id = extract_post_id_from_stem(mp4_p.stem)
         data_file = Path("assets/temp") / post_id / "threads_data.json"
         tdata = json.loads(data_file.read_text(encoding="utf-8")) if data_file.is_file() else {}
-        cmts = [{"text": str(c.get("comment_body") or "")} for c in (tdata.get("comments") or []) if isinstance(c, dict)]
-        kit = build_social_post_kit(title=str(tdata.get("thread_title") or mp4_p.stem), top_comments=cmts)
+        cmts = [
+            {"text": str(c.get("comment_body") or "")}
+            for c in (tdata.get("comments") or [])
+            if isinstance(c, dict)
+        ]
+        kit = build_social_post_kit(
+            title=str(tdata.get("thread_title") or mp4_p.stem), top_comments=cmts
+        )
         rec = upload_facebook_reel(
             video_path=mp4_p,
             caption=kit.get("facebook_caption") or kit["tiktok_caption"],
@@ -689,7 +753,9 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
             schedule_hhmm=str(cfg.get("fb_schedule_time", "20:00") or "20:00"),
             cfg=cfg,
         )
-        print_step(f"✅ Đã upload {mp4_p.name} lên Facebook Reels: {rec.get('studio_url')} ({rec.get('privacy_mode')})")
+        print_step(
+            f"✅ Đã upload {mp4_p.name} lên Facebook Reels: {rec.get('studio_url')} ({rec.get('privacy_mode')})"
+        )
         return None
 
     if getattr(args, "story", None):
@@ -697,7 +763,11 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
         p_maybe = Path(raw_story_arg)
         if p_maybe.is_file():
             raw_story_arg = p_maybe.read_text(encoding="utf-8")
-        st_layout = "subtitle" if str(getattr(args, "layout", "overlay")).strip().lower() == "subtitle" else "cards"
+        st_layout = (
+            "subtitle"
+            if str(getattr(args, "layout", "overlay")).strip().lower() == "subtitle"
+            else "cards"
+        )
         st_topic = getattr(args, "topic", "") or "tam_su"
         _, out_path = render_story_from_config(
             source_input=raw_story_arg,
@@ -729,7 +799,10 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
         for name in hunt_res.get("names", []):
             print_substep(f"  ✅ Đã lưu: assets/backgrounds/video/{name}", style="green")
         if hunt_res.get("rejected"):
-            print_substep(f"  ⚠️ Đã lọc bỏ {len(hunt_res['rejected'])} clip lỗi/viền đen/không đạt.", style="yellow")
+            print_substep(
+                f"  ⚠️ Đã lọc bỏ {len(hunt_res['rejected'])} clip lỗi/viền đen/không đạt.",
+                style="yellow",
+            )
         return None
 
     blocked_words = (
@@ -749,7 +822,9 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
         bot_token = str(cfg.get("telegram_bot_token", "")).strip()
         chat_id = str(cfg.get("telegram_chat_id", "")).strip()
         if not bot_token or not chat_id:
-            raise ValueError("Thiếu telegram_bot_token hoặc telegram_chat_id trong threads_auto.json.")
+            raise ValueError(
+                "Thiếu telegram_bot_token hoặc telegram_chat_id trong threads_auto.json."
+            )
         run_daily_channel_autobuild(
             bot_token=bot_token,
             chat_ids=[chat_id],
@@ -765,12 +840,18 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
         bot_token = str(cfg.get("telegram_bot_token", "")).strip()
         chat_id = str(cfg.get("telegram_chat_id", "")).strip()
         if not bot_token or not chat_id:
-            raise ValueError("Thiếu telegram_bot_token hoặc telegram_chat_id trong threads_auto.json.")
+            raise ValueError(
+                "Thiếu telegram_bot_token hoặc telegram_chat_id trong threads_auto.json."
+            )
         push_trends_to_telegram(
             bot_token=bot_token,
             chat_id=chat_id,
             topic=args.topic if "--topic" in (argv or []) else str(cfg.get("telegram_topic", "all")),
-            limit=args.research_limit if "--research-limit" in (argv or []) else int(cfg.get("telegram_limit", 5)),
+            limit=(
+                args.research_limit
+                if "--research-limit" in (argv or [])
+                else int(cfg.get("telegram_limit", 5))
+            ),
             config_path=Path(args.config),
             trends_file=Path(args.trends_file),
             done_file=Path(args.done_file),
@@ -850,7 +931,9 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
             args.outro_text = str(cfg.get("outro_text") or "")
         if args.cdp is None and cfg.get("cdp_url"):
             args.cdp = str(cfg["cdp_url"])
-        args.vietnamese_only_comments = (not args.all_languages) and bool(cfg.get("vietnamese_only", True))
+        args.vietnamese_only_comments = (not args.all_languages) and bool(
+            cfg.get("vietnamese_only", True)
+        )
 
     if args.auto:
         keywords = (
@@ -974,7 +1057,10 @@ def run_threads_pipeline(argv: Optional[List[str]] = None) -> Optional[Path]:
 
         return rendered_paths[-1] if rendered_paths else None
 
-    url = args.url or input("Nhập link bài viết Threads (https://www.threads.com/@.../post/...): ").strip()
+    url = (
+        args.url
+        or input("Nhập link bài viết Threads (https://www.threads.com/@.../post/...): ").strip()
+    )
     if not url:
         raise ValueError("Threads URL is required.")
 

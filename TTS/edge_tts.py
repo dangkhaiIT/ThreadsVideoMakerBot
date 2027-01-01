@@ -45,9 +45,7 @@ class EdgeTTS:
             import aiohttp
             import edge_tts
         except ImportError as exc:
-            raise ImportError(
-                "edge-tts is not installed. Run: pip install edge-tts"
-            ) from exc
+            raise ImportError("edge-tts is not installed. Run: pip install edge-tts") from exc
 
         voice = self.randomvoice() if random_voice else self.default_voice
         out_path = Path(filepath)

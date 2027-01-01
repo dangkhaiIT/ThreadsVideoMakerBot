@@ -127,9 +127,17 @@ def _pick_voice_from_brief(
 ) -> Tuple[str, str, str]:
     lang_mood, lang_label = classify_threads_mood(threads_obj, topic_hint=topic_hint)
     if lang_mood == "non_vi":
-        return ("edgetts", "en-US-JennyNeural", f"{lang_label} -> tự chọn EdgeTTS English (en-US-JennyNeural)")
+        return (
+            "edgetts",
+            "en-US-JennyNeural",
+            f"{lang_label} -> tự chọn EdgeTTS English (en-US-JennyNeural)",
+        )
     if lang_mood == "mixed_en":
-        return ("edgetts", "vi-VN-HoaiMyNeural", f"{lang_label} -> tự chọn EdgeTTS Hoài Mỹ đọc chuẩn Anh-Việt")
+        return (
+            "edgetts",
+            "vi-VN-HoaiMyNeural",
+            f"{lang_label} -> tự chọn EdgeTTS Hoài Mỹ đọc chuẩn Anh-Việt",
+        )
 
     if "vịt" in (director_prompt or "").lower() or "vitkechuyen" in (director_prompt or "").lower():
         why = f"Theo yêu cầu '{director_prompt}'"

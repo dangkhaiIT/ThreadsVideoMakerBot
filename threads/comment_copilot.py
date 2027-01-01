@@ -130,7 +130,9 @@ def _rule_based_replies(comment_text: str, channel: str = "tiktok") -> Dict[str,
             ],
         }
     if intent == "hoi_mua":
-        shelf_hint = "Phần trưng bày trên trang nhà Mèo" if channel == "tiktok" else "bình luận ghim bên dưới"
+        shelf_hint = (
+            "Phần trưng bày trên trang nhà Mèo" if channel == "tiktok" else "bình luận ghim bên dưới"
+        )
         return {
             "intent": "hoi_mua",
             "intent_label": _INTENT_LABELS["hoi_mua"],
@@ -339,7 +341,9 @@ def format_telegram_reply_suggestions(
     if not items:
         return "⚠️ Chưa nhìn rõ bình luận nào trong ảnh. Bạn thử cắt sát phần bình luận hoặc dùng <code>/reply nội dung</code> nhé!"
 
-    lines: List[str] = [header_label or "🐾 <b>GỢI Ý TRẢ LỜI BÌNH LUẬN (Chạm câu trong khung để copy)</b>"]
+    lines: List[str] = [
+        header_label or "🐾 <b>GỢI Ý TRẢ LỜI BÌNH LUẬN (Chạm câu trong khung để copy)</b>"
+    ]
     for idx, item in enumerate(items, 1):
         author = str(item.get("author") or "").strip()
         cmt = str(item.get("comment") or "").strip()

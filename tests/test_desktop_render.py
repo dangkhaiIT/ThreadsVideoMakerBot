@@ -16,10 +16,13 @@ class DesktopRenderTests(unittest.TestCase):
         args = maker.build_arg_parser().parse_args(
             ["--max-comments", "12", "--hook-style", "off", "--min-viral-score", "0"]
         )
-        post = {"thread_title": "Gốc", "comments": [{"comment_id": "c1", "comment_body": "Bình luận 1"}]}
-        with patch.object(maker, "extract_threads_post", return_value=post) as fetch, \
-                patch.object(maker, "generate_threads_tts", side_effect=StopIteration) as tts, \
-                self.assertRaises(StopIteration):
+        post = {
+            "thread_title": "Gốc",
+            "comments": [{"comment_id": "c1", "comment_body": "Bình luận 1"}],
+        }
+        with patch.object(maker, "extract_threads_post", return_value=post) as fetch, patch.object(
+            maker, "generate_threads_tts", side_effect=StopIteration
+        ) as tts, self.assertRaises(StopIteration):
             maker._process_single_thread("https://www.threads.com/@demo/post/abc123", args, [])
         self.assertEqual(fetch.call_args.kwargs["max_comments"], 12)
         self.assertEqual(len(tts.call_args.kwargs["threads_obj"]["comments"]), 1)
@@ -37,12 +40,16 @@ class DesktopRenderTests(unittest.TestCase):
                 (folder / "png").mkdir()
                 photo = folder / "png/title.png"
                 Image.new("RGB", (380, 220), "white").save(photo)
-                args = maker.build_arg_parser().parse_args(_desktop_product_args({
-                    "video_goal": "affiliate_reviews",
-                    "product_title": "Bình giữ nhiệt",
-                    "product_pitch": "Xem sản phẩm nhé.",
-                    "product_image": str(photo) if with_photo else "",
-                }))
+                args = maker.build_arg_parser().parse_args(
+                    _desktop_product_args(
+                        {
+                            "video_goal": "affiliate_reviews",
+                            "product_title": "Bình giữ nhiệt",
+                            "product_pitch": "Xem sản phẩm nhé.",
+                            "product_image": str(photo) if with_photo else "",
+                        }
+                    )
+                )
                 self.assertEqual(args.video_goal, "affiliate_reviews")
                 self.assertEqual(args.product_title, "Bình giữ nhiệt")
                 self.assertEqual(args.product_image, str(photo) if with_photo else "")
@@ -52,9 +59,12 @@ class DesktopRenderTests(unittest.TestCase):
 
                 with patch.object(video, "_synthesize_text", side_effect=synth) as tts:
                     audio, segments, duration = video.generate_threads_tts(
-                        {"thread_title": "Gợi ý hôm nay.", "comments": []}, folder,
-                        video_goal=args.video_goal, product_title=args.product_title,
-                        product_pitch=args.product_pitch, product_image=args.product_image,
+                        {"thread_title": "Gợi ý hôm nay.", "comments": []},
+                        folder,
+                        video_goal=args.video_goal,
+                        product_title=args.product_title,
+                        product_pitch=args.product_pitch,
+                        product_image=args.product_image,
                     )
                 self.assertTrue(audio.is_file())
                 self.assertEqual(len(segments), 2)

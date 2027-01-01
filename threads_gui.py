@@ -18,8 +18,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from TTS.piper_tts import discover_piper_voices
-from TTS.vieneu_tts import list_vieneu_voices
 from threads.affiliate_agent import (
     create_affiliate_report_for_video,
     load_affiliate_report_for_video,
@@ -27,18 +25,8 @@ from threads.affiliate_agent import (
 )
 from threads.bg_video_agent import hunt_background_videos
 from threads.channel_config import load_runtime_config, mask_secret
-from threads.music_agent import edit_background_music, research_track_for_plan
-from threads.publish_tracker import (
-    build_publish_report_keyboard,
-    build_publish_report_summary,
-    delete_rendered_video,
-    extract_post_id_from_stem,
-    format_publish_report_telegram,
-    list_tracked_videos,
-    toggle_video_published,
-)
+from threads.licensing import PLANS as LICENSE_PLANS
 from threads.licensing import (
-    PLANS as LICENSE_PLANS,
     activate_license_key,
     confirm_payment_order,
     create_payment_order,
@@ -50,8 +38,21 @@ from threads.licensing import (
     list_recent_orders,
     start_free_trial,
 )
-from threads.scraper import extract_threads_post, has_valid_threads_session, import_threads_cookies
-from threads.webapp_ui import WEBAPP_HTML
+from threads.music_agent import edit_background_music, research_track_for_plan
+from threads.publish_tracker import (
+    build_publish_report_keyboard,
+    build_publish_report_summary,
+    delete_rendered_video,
+    extract_post_id_from_stem,
+    format_publish_report_telegram,
+    list_tracked_videos,
+    toggle_video_published,
+)
+from threads.scraper import (
+    extract_threads_post,
+    has_valid_threads_session,
+    import_threads_cookies,
+)
 from threads.story_sources import REDDIT_STORY_PRESETS, research_reddit_stories
 from threads.telegram_bot import (
     TelegramBotClient,
@@ -63,6 +64,7 @@ from threads.telegram_bot import (
 )
 from threads.trend_agent import TREND_TOPICS, load_trends_report
 from threads.video_editor_agent import build_video_edit_plan
+from threads.webapp_ui import WEBAPP_HTML
 from threads.youtube_uploader import (
     DEFAULT_YT_UPLOADS_FILE,
     authenticate_youtube_oauth,
@@ -70,6 +72,8 @@ from threads.youtube_uploader import (
     save_youtube_client_secret,
     upload_video_to_youtube,
 )
+from TTS.piper_tts import discover_piper_voices
+from TTS.vieneu_tts import list_vieneu_voices
 from video_creation.threads_video import (
     AUDIO_EXTS,
     VIDEO_EXTS,
@@ -89,7 +93,11 @@ from video_creation.threads_video import (
 ROOT_DIR = (
     Path(os.environ["THREADS_DATA_DIR"])
     if os.environ.get("THREADS_DATA_DIR")
-    else (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent)
+    else (
+        Path(sys.executable).resolve().parent
+        if getattr(sys, "frozen", False)
+        else Path(__file__).resolve().parent
+    )
 )
 AUTO_CONFIG_PATH = ROOT_DIR / "threads_auto.json"
 RESULTS_DIR = ROOT_DIR / "results" / "threads"
@@ -151,7 +159,8 @@ class JobManager:
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
-                    encoding="utf-8", errors="replace",
+                    encoding="utf-8",
+                    errors="replace",
                     env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                     bufsize=1,
                 )
@@ -178,23 +187,32 @@ class JobManager:
 
             if code == 0 and mode in watch_modes and RESULTS_DIR.is_dir():
                 new_mp4s = [
-                    p for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime)
+                    p
+                    for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime)
                     if not p.name.startswith(".")
                     and not p.stem.startswith("_")
                     and (p.name not in before_mp4s or p.stat().st_mtime >= start_ts - 1)
                 ]
                 if new_mp4s:
                     cfg_now = _read_auto_config()
-                    if str(cfg_now.get("telegram_bot_token") or "").strip() and str(cfg_now.get("telegram_chat_id") or "").strip():
+                    if (
+                        str(cfg_now.get("telegram_bot_token") or "").strip()
+                        and str(cfg_now.get("telegram_chat_id") or "").strip()
+                    ):
+
                         def _bg_sync() -> None:
                             for mp4_p in new_mp4s:
                                 try:
                                     _sync_video_to_telegram(mp4_p, cfg=cfg_now)
                                     with self._lock:
-                                        self.logs.append(f"[📲 Đã đồng bộ video sang Telegram: {mp4_p.name}]")
+                                        self.logs.append(
+                                            f"[📲 Đã đồng bộ video sang Telegram: {mp4_p.name}]"
+                                        )
                                 except Exception as exc:
                                     with self._lock:
-                                        self.logs.append(f"[⚠️ Lỗi đồng bộ Telegram ({mp4_p.name}): {exc}]")
+                                        self.logs.append(
+                                            f"[⚠️ Lỗi đồng bộ Telegram ({mp4_p.name}): {exc}]"
+                                        )
 
                         threading.Thread(target=_bg_sync, daemon=True).start()
 
@@ -327,7 +345,16 @@ def _read_auto_config() -> Dict[str, Any]:
         "pexels_api_key": "",
         "pixabay_api_key": "",
         "bg_hunt_portrait_only": False,
-        "blocked_words": ["ib", "zalo", "tuyển ctv", "việc nhẹ lương cao", "chết chết", "tự tử", "quan hệ td", "18+"],
+        "blocked_words": [
+            "ib",
+            "zalo",
+            "tuyển ctv",
+            "việc nhẹ lương cao",
+            "chết chết",
+            "tự tử",
+            "quan hệ td",
+            "18+",
+        ],
         "cdp_url": "",
         "telegram_bot_token": "",
         "telegram_chat_id": "",
@@ -387,7 +414,9 @@ def _build_post_kit_for_video(
         if not title:
             return None
         raw_cmts = tdata.get("comments") if isinstance(tdata.get("comments"), list) else []
-        top_cmts = [{"text": str(c.get("comment_body") or "")} for c in raw_cmts[:5] if isinstance(c, dict)]
+        top_cmts = [
+            {"text": str(c.get("comment_body") or "")} for c in raw_cmts[:5] if isinstance(c, dict)
+        ]
         kit = build_social_post_kit(
             title=title,
             topic="all",
@@ -499,8 +528,9 @@ def _list_videos() -> List[Dict[str, Any]]:
     yt_map = _load_youtube_uploads_map()
     tracked_map = {t["name"]: t for t in list_tracked_videos(results_dir=RESULTS_DIR)}
     videos: List[Dict[str, Any]] = []
-    from threads.tiktok_uploader import load_tiktok_uploads_map
     from threads.facebook_uploader import load_facebook_uploads_map
+    from threads.tiktok_uploader import load_tiktok_uploads_map
+
     tt_map = load_tiktok_uploads_map()
     fb_map = load_facebook_uploads_map()
     for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True):
@@ -522,11 +552,15 @@ def _list_videos() -> List[Dict[str, Any]]:
                 "mtime": int(stat.st_mtime),
                 "url": f"/videos/{urllib.parse.quote(p.name)}",
                 "has_remix": (ROOT_DIR / "assets" / "temp" / post_id / "voice_all.mp3").is_file(),
-                "has_thread_data": (ROOT_DIR / "assets" / "temp" / post_id / "threads_data.json").is_file(),
+                "has_thread_data": (
+                    ROOT_DIR / "assets" / "temp" / post_id / "threads_data.json"
+                ).is_file(),
                 "has_thumb": thumb_path.is_file(),
                 "thumb_url": f"/thumbs/{urllib.parse.quote(thumb_path.name)}",
                 "affiliate": aff_report,
-                "post_kit": _build_post_kit_for_video(p, aff_report, is_ad_video=bool(tr.get("is_ad_video", False))),
+                "post_kit": _build_post_kit_for_video(
+                    p, aff_report, is_ad_video=bool(tr.get("is_ad_video", False))
+                ),
                 "yt_upload": yt_up,
                 "tt_upload": tt_up,
                 "fb_upload": fb_up,
@@ -3122,17 +3156,23 @@ DEFAULT_LICENSE_SERVER_URL = "https://threads-video-maker-bot.vercel.app"
 
 def _get_remote_license_server_url() -> str:
     cfg = _read_auto_config()
-    raw = str(
-        os.environ.get("LICENSE_SERVER_URL")
-        or cfg.get("license_server_url")
-        or DEFAULT_LICENSE_SERVER_URL
-    ).strip().rstrip("/")
+    raw = (
+        str(
+            os.environ.get("LICENSE_SERVER_URL")
+            or cfg.get("license_server_url")
+            or DEFAULT_LICENSE_SERVER_URL
+        )
+        .strip()
+        .rstrip("/")
+    )
     if raw.lower() == "local":
         return ""
     return raw
 
 
-def _call_license_backend(method: str, path: str, body: Optional[Dict[str, Any]] = None) -> tuple[int, Dict[str, Any]]:
+def _call_license_backend(
+    method: str, path: str, body: Optional[Dict[str, Any]] = None
+) -> tuple[int, Dict[str, Any]]:
     remote = _get_remote_license_server_url()
     if not remote:
         return 0, {}
@@ -3268,6 +3308,7 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/app-update":
             from threads.app_update import check_update
+
             self._send_json(check_update())
             return
         if parsed.path == "/":
@@ -3299,7 +3340,9 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query or "")
             dev_id = (qs.get("device_id") or ["default-browser"])[0]
             if _get_remote_license_server_url():
-                code, res = _call_license_backend("GET", f"/api/license/status?device_id={urllib.parse.quote(dev_id)}")
+                code, res = _call_license_backend(
+                    "GET", f"/api/license/status?device_id={urllib.parse.quote(dev_id)}"
+                )
                 self._send_json(res, status=code or 200)
                 return
             self._send_json(get_license_status(dev_id))
@@ -3322,7 +3365,9 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query or "")
             order_id = (qs.get("order_id") or [""])[0]
             if _get_remote_license_server_url():
-                code, res = _call_license_backend("GET", f"/api/payment/order-status?order_id={urllib.parse.quote(order_id)}")
+                code, res = _call_license_backend(
+                    "GET", f"/api/payment/order-status?order_id={urllib.parse.quote(order_id)}"
+                )
                 self._send_json(res, status=code or 200)
                 return
             try:
@@ -3332,19 +3377,26 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/admin/keys":
             cfg_now = _read_auto_config()
-            admin_sec = str(cfg_now.get("admin_secret") or os.environ.get("ADMIN_SECRET") or "").strip()
+            admin_sec = str(
+                cfg_now.get("admin_secret") or os.environ.get("ADMIN_SECRET") or ""
+            ).strip()
             if admin_sec and (self.headers.get("X-Admin-Secret") or "").strip() != admin_sec:
                 self._send_json({"ok": False, "error": "Sai Admin Secret."}, status=403)
                 return
-            self._send_json({
-                "ok": True,
-                "keys": list_all_keys(limit=80),
-                "orders": list_recent_orders(limit=40, bank_cfg=cfg_now),
-            })
+            self._send_json(
+                {
+                    "ok": True,
+                    "keys": list_all_keys(limit=80),
+                    "orders": list_recent_orders(limit=40, bank_cfg=cfg_now),
+                }
+            )
             return
         if parsed.path == "/api/config":
             cfg = load_runtime_config(AUTO_CONFIG_PATH)
-            if str(cfg.get("gui_password") or "").strip() or os.environ.get("THREADS_MASK_SECRETS") == "1":
+            if (
+                str(cfg.get("gui_password") or "").strip()
+                or os.environ.get("THREADS_MASK_SECRETS") == "1"
+            ):
                 cfg = dict(cfg)
                 for sk in _SECRET_CONFIG_KEYS:
                     if cfg.get(sk):
@@ -3360,7 +3412,10 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
         if parsed.path == "/api/tiktok/insights":
-            from threads.tiktok_analytics_agent import load_saved_insights, recommend_next_videos
+            from threads.tiktok_analytics_agent import (
+                load_saved_insights,
+                recommend_next_videos,
+            )
 
             insights = load_saved_insights()
             recs = recommend_next_videos(insights=insights, limit=5)
@@ -3384,7 +3439,9 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             st_payload["tg_active_job"] = tg_shared["tg_active_job"]
             st_payload["tg_last_finished_at"] = tg_shared["tg_last_finished_at"]
             st_payload["tg_logs"] = tg_shared["tg_file_logs"] or TG_BOT.recent_logs()
-            st_payload["video_count"] = len(list(RESULTS_DIR.glob("*.mp4"))) if RESULTS_DIR.exists() else 0
+            st_payload["video_count"] = (
+                len(list(RESULTS_DIR.glob("*.mp4"))) if RESULTS_DIR.exists() else 0
+            )
             st_payload["yt_auth"] = get_youtube_auth_status(cfg=_read_auto_config())
             self._send_json(st_payload)
             return
@@ -3392,7 +3449,10 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             self._send_json({"videos": _list_videos()})
             return
         if parsed.path == "/api/trends":
-            topics = [{"id": k, "label": v["label"], "keywords": v["keywords"]} for k, v in TREND_TOPICS.items()]
+            topics = [
+                {"id": k, "label": v["label"], "keywords": v["keywords"]}
+                for k, v in TREND_TOPICS.items()
+            ]
             self._send_json({"topics": topics, "report": load_trends_report()})
             return
         if parsed.path == "/preview-voice.mp3":
@@ -3414,7 +3474,7 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             self._serve_file_with_range(DIRECTOR_PREVIEW_VIDEO_PATH, "video/mp4")
             return
         if parsed.path.startswith("/media/audio/"):
-            filename = Path(urllib.parse.unquote(parsed.path[len("/media/audio/"):])).name
+            filename = Path(urllib.parse.unquote(parsed.path[len("/media/audio/") :])).name
             file_path = (BG_AUDIO_DIR / filename).resolve()
             if not file_path.is_file() or file_path.parent != BG_AUDIO_DIR.resolve():
                 self.send_error(HTTPStatus.NOT_FOUND)
@@ -3422,7 +3482,7 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             self._serve_file_with_range(file_path, "audio/mpeg")
             return
         if parsed.path.startswith("/videos/"):
-            filename = Path(urllib.parse.unquote(parsed.path[len("/videos/"):])).name
+            filename = Path(urllib.parse.unquote(parsed.path[len("/videos/") :])).name
             file_path = (RESULTS_DIR / filename).resolve()
             if not file_path.is_file() or file_path.parent != RESULTS_DIR.resolve():
                 self.send_error(HTTPStatus.NOT_FOUND)
@@ -3430,7 +3490,7 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             self._serve_file_with_range(file_path, "video/mp4")
             return
         if parsed.path.startswith("/thumbs/"):
-            filename = Path(urllib.parse.unquote(parsed.path[len("/thumbs/"):])).name
+            filename = Path(urllib.parse.unquote(parsed.path[len("/thumbs/") :])).name
             file_path = (RESULTS_DIR / filename).resolve()
             if not file_path.is_file() or file_path.parent != RESULTS_DIR.resolve():
                 self.send_error(HTTPStatus.NOT_FOUND)
@@ -3443,9 +3503,18 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/api/payment/webhook":
             cfg_now = _read_auto_config()
-            wh_sec = str(cfg_now.get("payment_webhook_secret") or os.environ.get("PAYMENT_WEBHOOK_SECRET") or "").strip()
+            wh_sec = str(
+                cfg_now.get("payment_webhook_secret")
+                or os.environ.get("PAYMENT_WEBHOOK_SECRET")
+                or ""
+            ).strip()
             if wh_sec:
-                incoming_sec = (self.headers.get("Authorization") or self.headers.get("X-Webhook-Secret") or "").replace("Apikey ", "").replace("Bearer ", "").strip()
+                incoming_sec = (
+                    (self.headers.get("Authorization") or self.headers.get("X-Webhook-Secret") or "")
+                    .replace("Apikey ", "")
+                    .replace("Bearer ", "")
+                    .strip()
+                )
                 if incoming_sec != wh_sec:
                     self._send_json({"ok": False, "error": "Invalid webhook secret"}, status=403)
                     return
@@ -3480,7 +3549,9 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 self._send_json(res, status=code or 200)
                 return
             try:
-                res = activate_license_key(str(data.get("device_id") or ""), str(data.get("key") or ""))
+                res = activate_license_key(
+                    str(data.get("device_id") or ""), str(data.get("key") or "")
+                )
                 self._send_json(res)
             except PermissionError as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=403)
@@ -3507,7 +3578,9 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/admin/keys/generate":
             cfg_now = _read_auto_config()
-            admin_sec = str(cfg_now.get("admin_secret") or os.environ.get("ADMIN_SECRET") or "").strip()
+            admin_sec = str(
+                cfg_now.get("admin_secret") or os.environ.get("ADMIN_SECRET") or ""
+            ).strip()
             if admin_sec and (self.headers.get("X-Admin-Secret") or "").strip() != admin_sec:
                 self._send_json({"ok": False, "error": "Sai Admin Secret."}, status=403)
                 return
@@ -3524,7 +3597,9 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/admin/orders/confirm":
             cfg_now = _read_auto_config()
-            admin_sec = str(cfg_now.get("admin_secret") or os.environ.get("ADMIN_SECRET") or "").strip()
+            admin_sec = str(
+                cfg_now.get("admin_secret") or os.environ.get("ADMIN_SECRET") or ""
+            ).strip()
             if admin_sec and (self.headers.get("X-Admin-Secret") or "").strip() != admin_sec:
                 self._send_json({"ok": False, "error": "Sai Admin Secret."}, status=403)
                 return
@@ -3543,11 +3618,16 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             dev_id = str(data.get("device_id") or "default-browser")
             if _get_remote_license_server_url():
-                _, lic = _call_license_backend("GET", f"/api/license/status?device_id={urllib.parse.quote(dev_id)}")
+                _, lic = _call_license_backend(
+                    "GET", f"/api/license/status?device_id={urllib.parse.quote(dev_id)}"
+                )
             else:
                 lic = get_license_status(dev_id)
             if not lic.get("active"):
-                self._send_json({"ok": False, "error": lic.get("locked_reason") or "Chưa kích hoạt bản quyền."}, status=402)
+                self._send_json(
+                    {"ok": False, "error": lic.get("locked_reason") or "Chưa kích hoạt bản quyền."},
+                    status=402,
+                )
                 return
             url = str(data.get("url") or "").strip()
             if not url:
@@ -3571,11 +3651,16 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             dev_id = str(data.get("device_id") or "default-browser")
             if _get_remote_license_server_url():
-                _, lic = _call_license_backend("GET", f"/api/license/status?device_id={urllib.parse.quote(dev_id)}")
+                _, lic = _call_license_backend(
+                    "GET", f"/api/license/status?device_id={urllib.parse.quote(dev_id)}"
+                )
             else:
                 lic = get_license_status(dev_id)
             if not lic.get("active"):
-                self._send_json({"ok": False, "error": lic.get("locked_reason") or "Chưa kích hoạt bản quyền."}, status=402)
+                self._send_json(
+                    {"ok": False, "error": lic.get("locked_reason") or "Chưa kích hoạt bản quyền."},
+                    status=402,
+                )
                 return
             url = str(data.get("url") or "").strip()
             if not url:
@@ -3586,18 +3671,32 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             max_cmts_val = int(data.get("max_comments") or cfg_now.get("max_comments") or 12)
             args = [
                 url,
-                "--tts", str(data.get("tts") or "vieneu"),
-                "--voice", str(data.get("voice") or "clone:nho-ngot-ngao"),
-                "--speed", str(data.get("speed") or 1.15),
-                "--layout", "overlay" if data.get("layout") == "center" else "top",
-                "--card-theme", str(data.get("card_theme") or "light"),
-                "--bg-audio-preset", str(data.get("bg_audio_preset") or "lofi"),
-                "--bg-volume", str(data.get("bg_volume") if data.get("bg_volume") is not None else 0.28),
-                "--max-comments", str(max(30, max_cmts_val) if isinstance(sel_ids, list) and sel_ids else max_cmts_val),
-                "--max-duration", str(data.get("max_duration", 95)),
-                "--hook-style", str(data.get("hook_style", "off")),
-                "--sort", str(data.get("sort") or "top"),
-                "--outro-text", "none",
+                "--tts",
+                str(data.get("tts") or "vieneu"),
+                "--voice",
+                str(data.get("voice") or "clone:nho-ngot-ngao"),
+                "--speed",
+                str(data.get("speed") or 1.15),
+                "--layout",
+                "overlay" if data.get("layout") == "center" else "top",
+                "--card-theme",
+                str(data.get("card_theme") or "light"),
+                "--bg-audio-preset",
+                str(data.get("bg_audio_preset") or "lofi"),
+                "--bg-volume",
+                str(data.get("bg_volume") if data.get("bg_volume") is not None else 0.28),
+                "--max-comments",
+                str(
+                    max(30, max_cmts_val) if isinstance(sel_ids, list) and sel_ids else max_cmts_val
+                ),
+                "--max-duration",
+                str(data.get("max_duration", 95)),
+                "--hook-style",
+                str(data.get("hook_style", "off")),
+                "--sort",
+                str(data.get("sort") or "top"),
+                "--outro-text",
+                "none",
             ]
             if isinstance(sel_ids, list) and sel_ids:
                 args.extend(["--selected-comment-ids", ",".join(str(x) for x in sel_ids)])
@@ -3619,7 +3718,10 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 args.append("--hide-author")
             started = JOBS.start(args, mode="single")
             if not started:
-                self._send_json({"ok": False, "error": "Đang có video khác đang render. Vui lòng đợi."}, status=409)
+                self._send_json(
+                    {"ok": False, "error": "Đang có video khác đang render. Vui lòng đợi."},
+                    status=409,
+                )
                 return
             self._send_json({"ok": True})
             return
@@ -3640,11 +3742,18 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             try:
                 from threads.channel_config import get_channel_branding
-                from threads.tiktok_analytics_agent import analyze_tiktok_channel, recommend_next_videos
+                from threads.tiktok_analytics_agent import (
+                    analyze_tiktok_channel,
+                    recommend_next_videos,
+                )
 
                 cfg = load_runtime_config(AUTO_CONFIG_PATH)
-                cdp_url = str(data.get("cdp_url") or cfg.get("cdp_url") or "http://127.0.0.1:9222").strip()
-                handle = str(data.get("handle") or get_channel_branding(cfg)["tiktok_handle"]).strip()
+                cdp_url = str(
+                    data.get("cdp_url") or cfg.get("cdp_url") or "http://127.0.0.1:9222"
+                ).strip()
+                handle = str(
+                    data.get("handle") or get_channel_branding(cfg)["tiktok_handle"]
+                ).strip()
                 insights = analyze_tiktok_channel(cdp_url=cdp_url, handle=handle)
                 recs = recommend_next_videos(insights=insights, limit=5)
                 self._send_json({"ok": True, "insights": insights, "recommendations": recs})
@@ -3668,14 +3777,26 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/run":
             data = self._read_json_body()
             mode = data.get("mode", "single")
-            if mode != "login" and (os.environ.get("THREADS_ENFORCE_LICENSE") == "1" or self.headers.get("X-Device-Id")):
-                dev_id = str(data.get("device_id") or self.headers.get("X-Device-Id") or "default-browser")
+            if mode != "login" and (
+                os.environ.get("THREADS_ENFORCE_LICENSE") == "1" or self.headers.get("X-Device-Id")
+            ):
+                dev_id = str(
+                    data.get("device_id") or self.headers.get("X-Device-Id") or "default-browser"
+                )
                 if _get_remote_license_server_url():
-                    _, lic = _call_license_backend("GET", f"/api/license/status?device_id={urllib.parse.quote(dev_id)}")
+                    _, lic = _call_license_backend(
+                        "GET", f"/api/license/status?device_id={urllib.parse.quote(dev_id)}"
+                    )
                 else:
                     lic = get_license_status(dev_id)
                 if not lic.get("active"):
-                    self._send_json({"ok": False, "error": lic.get("locked_reason") or "Chưa kích hoạt bản quyền."}, status=402)
+                    self._send_json(
+                        {
+                            "ok": False,
+                            "error": lic.get("locked_reason") or "Chưa kích hoạt bản quyền.",
+                        },
+                        status=402,
+                    )
                     return
             args: List[str] = []
 
@@ -3688,10 +3809,14 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             elif mode == "research":
                 args = [
                     "--research",
-                    "--topic", str(data.get("topic", "all")),
-                    "--research-limit", str(data.get("limit", 6)),
-                    "--min-likes", str(data.get("min_likes", 40)),
-                    "--min-replies", str(data.get("min_replies", 8)),
+                    "--topic",
+                    str(data.get("topic", "all")),
+                    "--research-limit",
+                    str(data.get("limit", 6)),
+                    "--min-likes",
+                    str(data.get("min_likes", 40)),
+                    "--min-replies",
+                    str(data.get("min_replies", 8)),
                 ]
                 if data.get("keywords"):
                     args.extend(["--keywords", str(data["keywords"])])
@@ -3702,8 +3827,10 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             elif mode == "push_telegram":
                 args = [
                     "--push-telegram",
-                    "--topic", str(data.get("telegram_topic") or data.get("topic") or "all"),
-                    "--research-limit", str(data.get("telegram_limit") or data.get("limit") or 5),
+                    "--topic",
+                    str(data.get("telegram_topic") or data.get("topic") or "all"),
+                    "--research-limit",
+                    str(data.get("telegram_limit") or data.get("limit") or 5),
                 ]
             elif mode == "auto_channels":
                 args = [
@@ -3713,18 +3840,32 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             elif mode == "story":
                 story_input = str(data.get("story_input") or "").strip()
                 if not story_input:
-                    self._send_json({"ok": False, "error": "Thiếu link hoặc nội dung bài kể chuyện."}, status=400)
+                    self._send_json(
+                        {"ok": False, "error": "Thiếu link hoặc nội dung bài kể chuyện."}, status=400
+                    )
                     return
                 tmp_story = ROOT_DIR / "assets" / "temp" / "_gui_story_input.txt"
                 tmp_story.parent.mkdir(parents=True, exist_ok=True)
                 tmp_story.write_text(story_input, encoding="utf-8")
-                st_style = "subtitle" if str(data.get("story_style") or "").strip().lower() == "subtitle" else "overlay"
-                st_channel = "tiktok" if str(data.get("story_channel") or "").strip().lower() == "tiktok" else "youtube"
+                st_style = (
+                    "subtitle"
+                    if str(data.get("story_style") or "").strip().lower() == "subtitle"
+                    else "overlay"
+                )
+                st_channel = (
+                    "tiktok"
+                    if str(data.get("story_channel") or "").strip().lower() == "tiktok"
+                    else "youtube"
+                )
                 args = [
-                    "--story", str(tmp_story),
-                    "--story-channel", st_channel,
-                    "--layout", st_style,
-                    "--topic", "tam_su",
+                    "--story",
+                    str(tmp_story),
+                    "--story-channel",
+                    st_channel,
+                    "--layout",
+                    st_style,
+                    "--topic",
+                    "tam_su",
                 ]
                 if data.get("bg_video_preset"):
                     args.extend(["--bg-video-preset", str(data["bg_video_preset"])])
@@ -3737,16 +3878,26 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     return
                 args = [
                     url,
-                    "--tts", str(data.get("tts", "vieneu")),
-                    "--voice", str(data.get("voice", "auto")),
-                    "--speed", str(data.get("speed", 1.15)),
-                    "--layout", str(data.get("layout", "overlay")),
-                    "--card-theme", str(data.get("card_theme", "light")),
-                    "--bg-audio-preset", str(data.get("bg_audio_preset", "auto")),
-                    "--bg-volume", str(data.get("bg_volume", 0.28)),
-                    "--max-comments", str(data.get("max_comments", 12)),
-                    "--max-duration", str(data.get("max_duration", 120)),
-                    "--sort", str(data.get("sort", "likes")),
+                    "--tts",
+                    str(data.get("tts", "vieneu")),
+                    "--voice",
+                    str(data.get("voice", "auto")),
+                    "--speed",
+                    str(data.get("speed", 1.15)),
+                    "--layout",
+                    str(data.get("layout", "overlay")),
+                    "--card-theme",
+                    str(data.get("card_theme", "light")),
+                    "--bg-audio-preset",
+                    str(data.get("bg_audio_preset", "auto")),
+                    "--bg-volume",
+                    str(data.get("bg_volume", 0.28)),
+                    "--max-comments",
+                    str(data.get("max_comments", 12)),
+                    "--max-duration",
+                    str(data.get("max_duration", 120)),
+                    "--sort",
+                    str(data.get("sort", "likes")),
                 ]
                 if data.get("hook_style"):
                     args.extend(["--hook-style", str(data["hook_style"])])
@@ -3765,16 +3916,26 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 if data.get("product_url"):
                     args.extend(["--product-url", str(data["product_url"])])
                 if data.get("extra_reviews"):
-                    args.extend(["--extra-reviews-json", json.dumps(data["extra_reviews"], ensure_ascii=False)])
+                    args.extend(
+                        [
+                            "--extra-reviews-json",
+                            json.dumps(data["extra_reviews"], ensure_ascii=False),
+                        ]
+                    )
                 if data.get("comment_tts"):
                     args.extend(["--comment-tts", str(data["comment_tts"])])
                 if data.get("comment_voice"):
                     args.extend(["--comment-voice", str(data["comment_voice"])])
                 if data.get("alternate_voices"):
                     args.append("--alternate-voices")
-                if data.get("ai_spellcheck_provider") and data.get("ai_spellcheck_provider") != "none":
+                if (
+                    data.get("ai_spellcheck_provider")
+                    and data.get("ai_spellcheck_provider") != "none"
+                ):
                     args.extend(["--ai-spellcheck", str(data["ai_spellcheck_provider"])])
-                if data.get("ai_spellcheck_api_key") and "***" not in str(data["ai_spellcheck_api_key"]):
+                if data.get("ai_spellcheck_api_key") and "***" not in str(
+                    data["ai_spellcheck_api_key"]
+                ):
                     args.extend(["--ai-api-key", str(data["ai_spellcheck_api_key"])])
                 if data.get("ai_spellcheck_model"):
                     args.extend(["--ai-model", str(data["ai_spellcheck_model"])])
@@ -3794,7 +3955,10 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             started = JOBS.start(args, mode=mode)
             if not started:
                 self._send_json(
-                    {"ok": False, "error": "Đang có tiến trình khác chạy. Vui lòng đợi hoặc bấm Dừng."},
+                    {
+                        "ok": False,
+                        "error": "Đang có tiến trình khác chạy. Vui lòng đợi hoặc bấm Dừng.",
+                    },
                     status=409,
                 )
                 return
@@ -3805,11 +3969,18 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             try:
                 from threads.channel_config import get_channel_branding
-                from threads.tiktok_analytics_agent import analyze_tiktok_channel, recommend_next_videos
+                from threads.tiktok_analytics_agent import (
+                    analyze_tiktok_channel,
+                    recommend_next_videos,
+                )
 
                 cfg = load_runtime_config(AUTO_CONFIG_PATH)
-                cdp_url = str(data.get("cdp_url") or cfg.get("cdp_url") or "http://127.0.0.1:9222").strip()
-                handle = str(data.get("handle") or get_channel_branding(cfg)["tiktok_handle"]).strip()
+                cdp_url = str(
+                    data.get("cdp_url") or cfg.get("cdp_url") or "http://127.0.0.1:9222"
+                ).strip()
+                handle = str(
+                    data.get("handle") or get_channel_branding(cfg)["tiktok_handle"]
+                ).strip()
                 insights = analyze_tiktok_channel(cdp_url=cdp_url, handle=handle)
                 recs = recommend_next_videos(insights=insights, limit=5)
                 self._send_json({"ok": True, "insights": insights, "recommendations": recs})
@@ -3862,7 +4033,9 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     speed=float(data.get("speed", 1.15)),
                 )
 
-                self._send_json({"ok": True, "url": f"/preview-voice.mp3?t={int(time.time() * 1000)}"})
+                self._send_json(
+                    {"ok": True, "url": f"/preview-voice.mp3?t={int(time.time() * 1000)}"}
+                )
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
@@ -3903,9 +4076,10 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     author="threads.director",
                     theme=plan.visual_style.suggested_card_theme,
                 )
-                track = (
-                    research_track_for_plan(plan.music_plan, bg_dir=BG_AUDIO_DIR, allow_download=True)
-                    or resolve_background_audio(None, preset=plan.music_plan.preset_key, director_prompt=prompt)
+                track = research_track_for_plan(
+                    plan.music_plan, bg_dir=BG_AUDIO_DIR, allow_download=True
+                ) or resolve_background_audio(
+                    None, preset=plan.music_plan.preset_key, director_prompt=prompt
                 )
                 bg_vid = resolve_background_video(
                     str(data.get("bg_video", "")).strip() or None,
@@ -3928,13 +4102,15 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     layout="overlay",
                     director_prompt=prompt,
                 )
-                self._send_json({
-                    "ok": True,
-                    "plan": plan.to_dict(),
-                    "track_name": track.name if track else "",
-                    "video_name": bg_vid.name if bg_vid else "Canvas",
-                    "preview_url": f"/director-preview.mp4?t={int(time.time() * 1000)}",
-                })
+                self._send_json(
+                    {
+                        "ok": True,
+                        "plan": plan.to_dict(),
+                        "track_name": track.name if track else "",
+                        "video_name": bg_vid.name if bg_vid else "Canvas",
+                        "preview_url": f"/director-preview.mp4?t={int(time.time() * 1000)}",
+                    }
+                )
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
@@ -3943,8 +4119,14 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
             target_mp4 = (RESULTS_DIR / video_name).resolve()
-            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
-                self._send_json({"ok": False, "error": "Không tìm thấy file video cần chỉnh."}, status=404)
+            if (
+                not video_name
+                or target_mp4.parent != RESULTS_DIR.resolve()
+                or not target_mp4.is_file()
+            ):
+                self._send_json(
+                    {"ok": False, "error": "Không tìm thấy file video cần chỉnh."}, status=404
+                )
                 return
             aud_choice = str(data.get("audio_choice", "keep")).strip()
             vid_choice = str(data.get("video_choice", "keep")).strip()
@@ -3954,7 +4136,11 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
 
             change_audio = aud_choice != "keep"
             bg_audio = aud_choice[5:] if aud_choice.startswith("file:") else None
-            bg_audio_preset = aud_choice[7:] if aud_choice.startswith("preset:") else ("" if aud_choice == "none" else "auto")
+            bg_audio_preset = (
+                aud_choice[7:]
+                if aud_choice.startswith("preset:")
+                else ("" if aud_choice == "none" else "auto")
+            )
             if aud_choice == "none":
                 bg_vol = 0.0
 
@@ -3984,12 +4170,18 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
             target_mp4 = (RESULTS_DIR / video_name).resolve()
-            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+            if (
+                not video_name
+                or target_mp4.parent != RESULTS_DIR.resolve()
+                or not target_mp4.is_file()
+            ):
                 self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
                 return
             try:
                 thumb_p = create_thumbnail_for_existing_video(target_mp4)
-                self._send_json({"ok": True, "thumb_url": f"/thumbs/{urllib.parse.quote(thumb_p.name)}"})
+                self._send_json(
+                    {"ok": True, "thumb_url": f"/thumbs/{urllib.parse.quote(thumb_p.name)}"}
+                )
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
@@ -3998,7 +4190,11 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
             target_mp4 = (RESULTS_DIR / video_name).resolve()
-            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+            if (
+                not video_name
+                or target_mp4.parent != RESULTS_DIR.resolve()
+                or not target_mp4.is_file()
+            ):
                 self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
                 return
             try:
@@ -4061,11 +4257,18 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             try:
                 from threads.channel_config import get_channel_branding
-                from threads.tiktok_analytics_agent import analyze_tiktok_channel, recommend_next_videos
+                from threads.tiktok_analytics_agent import (
+                    analyze_tiktok_channel,
+                    recommend_next_videos,
+                )
 
                 cfg = load_runtime_config(AUTO_CONFIG_PATH)
-                cdp_url = str(data.get("cdp_url") or cfg.get("cdp_url") or "http://127.0.0.1:9222").strip()
-                handle = str(data.get("handle") or get_channel_branding(cfg)["tiktok_handle"]).strip()
+                cdp_url = str(
+                    data.get("cdp_url") or cfg.get("cdp_url") or "http://127.0.0.1:9222"
+                ).strip()
+                handle = str(
+                    data.get("handle") or get_channel_branding(cfg)["tiktok_handle"]
+                ).strip()
                 insights = analyze_tiktok_channel(cdp_url=cdp_url, handle=handle)
                 recs = recommend_next_videos(insights=insights, limit=5)
                 self._send_json({"ok": True, "insights": insights, "recommendations": recs})
@@ -4089,7 +4292,9 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/youtube/save-secret":
             data = self._read_json_body()
             try:
-                res = save_youtube_client_secret(str(data.get("raw") or ""), str(data.get("secret") or ""))
+                res = save_youtube_client_secret(
+                    str(data.get("raw") or ""), str(data.get("secret") or "")
+                )
                 self._send_json({"ok": True, **res})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
@@ -4100,7 +4305,9 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                 from threads.tiktok_uploader import save_tiktok_login_state
 
                 cfg_now = _read_auto_config()
-                info = save_tiktok_login_state(cdp_url=str(cfg_now.get("cdp_url") or "").strip() or None)
+                info = save_tiktok_login_state(
+                    cdp_url=str(cfg_now.get("cdp_url") or "").strip() or None
+                )
                 self._send_json({"ok": True, **info})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
@@ -4110,13 +4317,25 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
             target_mp4 = (RESULTS_DIR / video_name).resolve()
-            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+            if (
+                not video_name
+                or target_mp4.parent != RESULTS_DIR.resolve()
+                or not target_mp4.is_file()
+            ):
                 self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
                 return
             with _TIKTOK_UPLOAD_LOCK:
                 cur = _TIKTOK_UPLOAD_JOBS.get(video_name)
                 if cur and cur.get("status") == "running":
-                    self._send_json({"ok": True, "async": True, "status": "running", "percent": cur.get("percent", 10), "name": video_name})
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "async": True,
+                            "status": "running",
+                            "percent": cur.get("percent", 10),
+                            "name": video_name,
+                        }
+                    )
                     return
                 _TIKTOK_UPLOAD_JOBS[video_name] = {
                     "status": "running",
@@ -4130,14 +4349,22 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     from threads.tiktok_uploader import upload_tiktok_video
 
                     cfg_now = _read_auto_config()
-                    is_ad = any(bool(t.get("is_ad_video")) for t in list_tracked_videos(results_dir=RESULTS_DIR) if t.get("name") == target_mp4.name)
-                    kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad) or {
+                    is_ad = any(
+                        bool(t.get("is_ad_video"))
+                        for t in list_tracked_videos(results_dir=RESULTS_DIR)
+                        if t.get("name") == target_mp4.name
+                    )
+                    kit = _build_post_kit_for_video(
+                        target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad
+                    ) or {
                         "tiktok_caption": f"{target_mp4.stem}",
                         "hashtags": ["threads", "xuhuong"],
                     }
                     with _TIKTOK_UPLOAD_LOCK:
                         _TIKTOK_UPLOAD_JOBS[video_name]["percent"] = 35
-                        _TIKTOK_UPLOAD_JOBS[video_name]["message"] = "Đang nạp file MP4 vào TikTok Studio..."
+                        _TIKTOK_UPLOAD_JOBS[video_name][
+                            "message"
+                        ] = "Đang nạp file MP4 vào TikTok Studio..."
                     rec = upload_tiktok_video(
                         video_path=target_mp4,
                         caption=kit["tiktok_caption"],
@@ -4168,7 +4395,10 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/facebook/test":
             try:
-                from threads.facebook_uploader import resolve_facebook_credentials, verify_facebook_page_token
+                from threads.facebook_uploader import (
+                    resolve_facebook_credentials,
+                    verify_facebook_page_token,
+                )
 
                 cfg_now = _read_auto_config()
                 pid, tok = resolve_facebook_credentials(cfg_now)
@@ -4201,21 +4431,33 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
             target_mp4 = (RESULTS_DIR / video_name).resolve()
-            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+            if (
+                not video_name
+                or target_mp4.parent != RESULTS_DIR.resolve()
+                or not target_mp4.is_file()
+            ):
                 self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
                 return
             try:
                 from threads.facebook_uploader import upload_facebook_reel
 
                 cfg_now = _read_auto_config()
-                is_ad = any(bool(t.get("is_ad_video")) for t in list_tracked_videos(results_dir=RESULTS_DIR) if t.get("name") == target_mp4.name)
-                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad) or {
+                is_ad = any(
+                    bool(t.get("is_ad_video"))
+                    for t in list_tracked_videos(results_dir=RESULTS_DIR)
+                    if t.get("name") == target_mp4.name
+                )
+                kit = _build_post_kit_for_video(
+                    target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad
+                ) or {
                     "facebook_caption": f"{target_mp4.stem}",
                     "facebook_hashtags": ["reelsfb", "tiemnhameo", "tamsu"],
                 }
                 rec = upload_facebook_reel(
                     video_path=target_mp4,
-                    caption=kit.get("facebook_caption") or kit.get("tiktok_caption") or f"{target_mp4.stem}",
+                    caption=kit.get("facebook_caption")
+                    or kit.get("tiktok_caption")
+                    or f"{target_mp4.stem}",
                     tags=kit.get("facebook_hashtags") or ["#reelsfb", "#tiemnhameo"],
                     privacy_mode=str(cfg_now.get("fb_privacy_mode", "schedule") or "schedule"),
                     schedule_hhmm=str(cfg_now.get("fb_schedule_time", "20:00") or "20:00"),
@@ -4230,14 +4472,19 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             max_batch = max(1, min(20, int(data.get("limit", 10) or 10)))
             try:
-                from threads.facebook_uploader import load_facebook_uploads_map, upload_facebook_reel
+                from threads.facebook_uploader import (
+                    load_facebook_uploads_map,
+                    upload_facebook_reel,
+                )
 
                 cfg_now = _read_auto_config()
                 yt_map = _load_youtube_uploads_map()
                 fb_map = load_facebook_uploads_map()
                 tracked_map = {t["name"]: t for t in list_tracked_videos(results_dir=RESULTS_DIR)}
                 scheduled: List[Dict[str, Any]] = []
-                for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True):
+                for p in sorted(
+                    RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True
+                ):
                     if len(scheduled) >= max_batch:
                         break
                     if p.name.startswith(".") or p.stem.startswith("_"):
@@ -4249,22 +4496,37 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                         continue
                     tr = tracked_map.get(p.name, {})
                     title_low = str(tr.get("title") or p.stem).lower()
-                    if any(bad in title_low for bad in ("quan hệ td", "quan he td", "đút hẳn", "🔞", "🤰")):
+                    if any(
+                        bad in title_low
+                        for bad in ("quan hệ td", "quan he td", "đút hẳn", "🔞", "🤰")
+                    ):
                         continue
                     is_ad = bool(tr.get("is_ad_video", False))
-                    kit = _build_post_kit_for_video(p, load_affiliate_report_for_video(p), is_ad_video=is_ad) or {
+                    kit = _build_post_kit_for_video(
+                        p, load_affiliate_report_for_video(p), is_ad_video=is_ad
+                    ) or {
                         "facebook_caption": f"{p.stem}",
                         "facebook_hashtags": ["reelsfb", "tiemnhameo", "tamsu"],
                     }
                     rec = upload_facebook_reel(
                         video_path=p,
-                        caption=kit.get("facebook_caption") or kit.get("tiktok_caption") or f"{p.stem}",
+                        caption=kit.get("facebook_caption")
+                        or kit.get("tiktok_caption")
+                        or f"{p.stem}",
                         tags=kit.get("facebook_hashtags") or ["#reelsfb", "#tiemnhameo"],
                         privacy_mode="schedule",
-                        schedule_hhmm=str(cfg_now.get("fb_schedule_time", "11:00,20:00") or "11:00,20:00"),
+                        schedule_hhmm=str(
+                            cfg_now.get("fb_schedule_time", "11:00,20:00") or "11:00,20:00"
+                        ),
                         cfg=cfg_now,
                     )
-                    scheduled.append({"name": p.name, "publish_at": rec.get("publish_at") or "", "video_id": rec.get("video_id") or ""})
+                    scheduled.append(
+                        {
+                            "name": p.name,
+                            "publish_at": rec.get("publish_at") or "",
+                            "video_id": rec.get("video_id") or "",
+                        }
+                    )
                 self._send_json({"ok": True, "count": len(scheduled), "scheduled": scheduled})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
@@ -4282,13 +4544,23 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
             target_mp4 = (RESULTS_DIR / video_name).resolve()
-            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+            if (
+                not video_name
+                or target_mp4.parent != RESULTS_DIR.resolve()
+                or not target_mp4.is_file()
+            ):
                 self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
                 return
             try:
                 cfg_now = _read_auto_config()
-                is_ad = any(bool(t.get("is_ad_video")) for t in list_tracked_videos(results_dir=RESULTS_DIR) if t.get("name") == target_mp4.name)
-                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad) or {
+                is_ad = any(
+                    bool(t.get("is_ad_video"))
+                    for t in list_tracked_videos(results_dir=RESULTS_DIR)
+                    if t.get("name") == target_mp4.name
+                )
+                kit = _build_post_kit_for_video(
+                    target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad
+                ) or {
                     "youtube_title": f"{target_mp4.stem} #shorts",
                     "youtube_description": "Video chia sẻ trên Threads #shorts",
                     "hashtags": ["shorts", "threads"],
@@ -4309,7 +4581,10 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/facebook/test":
             try:
-                from threads.facebook_uploader import resolve_facebook_credentials, verify_facebook_page_token
+                from threads.facebook_uploader import (
+                    resolve_facebook_credentials,
+                    verify_facebook_page_token,
+                )
 
                 cfg_now = _read_auto_config()
                 pid, tok = resolve_facebook_credentials(cfg_now)
@@ -4342,21 +4617,33 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             video_name = Path(str(data.get("name", ""))).name
             target_mp4 = (RESULTS_DIR / video_name).resolve()
-            if not video_name or target_mp4.parent != RESULTS_DIR.resolve() or not target_mp4.is_file():
+            if (
+                not video_name
+                or target_mp4.parent != RESULTS_DIR.resolve()
+                or not target_mp4.is_file()
+            ):
                 self._send_json({"ok": False, "error": "Không tìm thấy file video."}, status=404)
                 return
             try:
                 from threads.facebook_uploader import upload_facebook_reel
 
                 cfg_now = _read_auto_config()
-                is_ad = any(bool(t.get("is_ad_video")) for t in list_tracked_videos(results_dir=RESULTS_DIR) if t.get("name") == target_mp4.name)
-                kit = _build_post_kit_for_video(target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad) or {
+                is_ad = any(
+                    bool(t.get("is_ad_video"))
+                    for t in list_tracked_videos(results_dir=RESULTS_DIR)
+                    if t.get("name") == target_mp4.name
+                )
+                kit = _build_post_kit_for_video(
+                    target_mp4, load_affiliate_report_for_video(target_mp4), is_ad_video=is_ad
+                ) or {
                     "facebook_caption": f"{target_mp4.stem}",
                     "facebook_hashtags": ["reelsfb", "tiemnhameo", "tamsu"],
                 }
                 rec = upload_facebook_reel(
                     video_path=target_mp4,
-                    caption=kit.get("facebook_caption") or kit.get("tiktok_caption") or f"{target_mp4.stem}",
+                    caption=kit.get("facebook_caption")
+                    or kit.get("tiktok_caption")
+                    or f"{target_mp4.stem}",
                     tags=kit.get("facebook_hashtags") or ["#reelsfb", "#tiemnhameo"],
                     privacy_mode=str(cfg_now.get("fb_privacy_mode", "schedule") or "schedule"),
                     schedule_hhmm=str(cfg_now.get("fb_schedule_time", "20:00") or "20:00"),
@@ -4371,14 +4658,19 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             max_batch = max(1, min(20, int(data.get("limit", 10) or 10)))
             try:
-                from threads.facebook_uploader import load_facebook_uploads_map, upload_facebook_reel
+                from threads.facebook_uploader import (
+                    load_facebook_uploads_map,
+                    upload_facebook_reel,
+                )
 
                 cfg_now = _read_auto_config()
                 yt_map = _load_youtube_uploads_map()
                 fb_map = load_facebook_uploads_map()
                 tracked_map = {t["name"]: t for t in list_tracked_videos(results_dir=RESULTS_DIR)}
                 scheduled: List[Dict[str, Any]] = []
-                for p in sorted(RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True):
+                for p in sorted(
+                    RESULTS_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True
+                ):
                     if len(scheduled) >= max_batch:
                         break
                     if p.name.startswith(".") or p.stem.startswith("_"):
@@ -4390,22 +4682,37 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                         continue
                     tr = tracked_map.get(p.name, {})
                     title_low = str(tr.get("title") or p.stem).lower()
-                    if any(bad in title_low for bad in ("quan hệ td", "quan he td", "đút hẳn", "🔞", "🤰")):
+                    if any(
+                        bad in title_low
+                        for bad in ("quan hệ td", "quan he td", "đút hẳn", "🔞", "🤰")
+                    ):
                         continue
                     is_ad = bool(tr.get("is_ad_video", False))
-                    kit = _build_post_kit_for_video(p, load_affiliate_report_for_video(p), is_ad_video=is_ad) or {
+                    kit = _build_post_kit_for_video(
+                        p, load_affiliate_report_for_video(p), is_ad_video=is_ad
+                    ) or {
                         "facebook_caption": f"{p.stem}",
                         "facebook_hashtags": ["reelsfb", "tiemnhameo", "tamsu"],
                     }
                     rec = upload_facebook_reel(
                         video_path=p,
-                        caption=kit.get("facebook_caption") or kit.get("tiktok_caption") or f"{p.stem}",
+                        caption=kit.get("facebook_caption")
+                        or kit.get("tiktok_caption")
+                        or f"{p.stem}",
                         tags=kit.get("facebook_hashtags") or ["#reelsfb", "#tiemnhameo"],
                         privacy_mode="schedule",
-                        schedule_hhmm=str(cfg_now.get("fb_schedule_time", "11:00,20:00") or "11:00,20:00"),
+                        schedule_hhmm=str(
+                            cfg_now.get("fb_schedule_time", "11:00,20:00") or "11:00,20:00"
+                        ),
                         cfg=cfg_now,
                     )
-                    scheduled.append({"name": p.name, "publish_at": rec.get("publish_at") or "", "video_id": rec.get("video_id") or ""})
+                    scheduled.append(
+                        {
+                            "name": p.name,
+                            "publish_at": rec.get("publish_at") or "",
+                            "video_id": rec.get("video_id") or "",
+                        }
+                    )
                 self._send_json({"ok": True, "count": len(scheduled), "scheduled": scheduled})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
@@ -4456,7 +4763,9 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             token = str(cfg_now.get("telegram_bot_token") or "").strip()
             cid = str(cfg_now.get("telegram_chat_id") or "").strip()
             if not token or not cid:
-                self._send_json({"ok": False, "error": "Chưa cấu hình Telegram Bot Token / Chat ID."}, status=400)
+                self._send_json(
+                    {"ok": False, "error": "Chưa cấu hình Telegram Bot Token / Chat ID."}, status=400
+                )
                 return
             try:
                 rep = send_visual_publish_report(
@@ -4502,8 +4811,12 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
             count = max(1, min(10, int(data.get("count", 3) or 3)))
             portrait_only = bool(data.get("portrait_only", False))
             cfg_now = _read_auto_config()
-            pexels_key = str(data.get("pexels_api_key") or cfg_now.get("pexels_api_key") or "").strip()
-            pixabay_key = str(data.get("pixabay_api_key") or cfg_now.get("pixabay_api_key") or "").strip()
+            pexels_key = str(
+                data.get("pexels_api_key") or cfg_now.get("pexels_api_key") or ""
+            ).strip()
+            pixabay_key = str(
+                data.get("pixabay_api_key") or cfg_now.get("pixabay_api_key") or ""
+            ).strip()
             try:
                 rejected_list: List[str] = []
                 if bg_video.startswith(("http://", "https://")):
@@ -4524,16 +4837,24 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
                     saved = resolve_background_video(bg_video, preset=preset)
                     saved_list = [saved] if saved and saved.is_file() else []
                 if not saved_list:
-                    self._send_json({"ok": False, "error": "Không tìm thấy clip sạch phù hợp. Hãy thử mô tả khác hoặc dán link trực tiếp."}, status=400)
+                    self._send_json(
+                        {
+                            "ok": False,
+                            "error": "Không tìm thấy clip sạch phù hợp. Hãy thử mô tả khác hoặc dán link trực tiếp.",
+                        },
+                        status=400,
+                    )
                     return
-                self._send_json({
-                    "ok": True,
-                    "path": str(saved_list[0]),
-                    "name": saved_list[0].name,
-                    "names": [p.name for p in saved_list],
-                    "count": len(saved_list),
-                    "rejected": rejected_list,
-                })
+                self._send_json(
+                    {
+                        "ok": True,
+                        "path": str(saved_list[0]),
+                        "name": saved_list[0].name,
+                        "names": [p.name for p in saved_list],
+                        "count": len(saved_list),
+                        "rejected": rejected_list,
+                    }
+                )
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
@@ -4543,9 +4864,15 @@ class ThreadsGUIHandler(BaseHTTPRequestHandler):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Threads Video Maker Web GUI")
-    parser.add_argument("--host", default=HOST, help="Bind host (default: 127.0.0.1 or THREADS_GUI_HOST)")
-    parser.add_argument("--port", type=int, default=PORT, help="Bind port (default: 4500 or THREADS_GUI_PORT)")
-    parser.add_argument("--no-browser", action="store_true", help="Do not auto-open browser on startup")
+    parser.add_argument(
+        "--host", default=HOST, help="Bind host (default: 127.0.0.1 or THREADS_GUI_HOST)"
+    )
+    parser.add_argument(
+        "--port", type=int, default=PORT, help="Bind port (default: 4500 or THREADS_GUI_PORT)"
+    )
+    parser.add_argument(
+        "--no-browser", action="store_true", help="Do not auto-open browser on startup"
+    )
     cli_args, _ = parser.parse_known_args()
 
     cfg = load_runtime_config(AUTO_CONFIG_PATH)
