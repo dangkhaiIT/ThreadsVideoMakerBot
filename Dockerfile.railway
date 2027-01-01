@@ -4,7 +4,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     THREADS_NO_BROWSER=1 \
     THREADS_DATA_DIR=/data \
-    HF_HOME=/data/hf_cache
+    HF_HOME=/tmp/hf_cache \
+    THREADS_CLOUD_TTS=edgetts
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
@@ -48,12 +49,13 @@ COPY . .
 RUN mkdir -p /data/results/threads /data/video_creation/data \
     results/threads assets/temp assets/backgrounds/video assets/backgrounds/audio video_creation/data
 
-# Seed optional base64 env vars into /data, symlink persistent files into /app, and start the Telegram bot
-CMD ["sh", "-c", "mkdir -p /data/results/threads /data/video_creation/data && \
+# Clean stale HF cache from 500MB Volume, seed /data from env vars, default to light Edge-TTS on cloud if requested
+CMD ["sh", "-c", "mkdir -p /data/results/threads /data/video_creation/data && rm -rf /data/hf_cache && \
     [ -n \"$THREADS_AUTO_JSON_B64\" ] && printf '%s' \"$THREADS_AUTO_JSON_B64\" | base64 -d > /data/threads_auto.json || true; \
     [ -n \"$THREADS_AUTH_JSON_B64\" ] && printf '%s' \"$THREADS_AUTH_JSON_B64\" | base64 -d > /data/threads_auth.json || true; \
     [ -n \"$THREADS_TIKTOK_AUTH_JSON_B64\" ] && printf '%s' \"$THREADS_TIKTOK_AUTH_JSON_B64\" | base64 -d > /data/threads_tiktok_auth.json || true; \
     [ -n \"$YOUTUBE_TOKEN_JSON_B64\" ] && printf '%s' \"$YOUTUBE_TOKEN_JSON_B64\" | base64 -d > /data/video_creation/data/youtube_token.json || true; \
+    if [ -f /data/threads_auto.json ] && [ \"$THREADS_CLOUD_TTS\" = \"edgetts\" ]; then python -c 'import json; p=\"/data/threads_auto.json\"; d=json.load(open(p)); d[\"tts\"]=\"edgetts\"; d[\"voice\"]=\"vi-VN-HoaiMyNeural\"; d[\"telegram_auto_schedule\"]=False; json.dump(d, open(p,\"w\"), ensure_ascii=False, indent=2)'; fi; \
     [ -f /data/threads_auto.json ] && ln -sf /data/threads_auto.json /app/threads_auto.json || true; \
     [ -f /data/threads_auth.json ] && ln -sf /data/threads_auth.json /app/threads_auth.json || true; \
     [ -f /data/threads_tiktok_auth.json ] && ln -sf /data/threads_tiktok_auth.json /app/threads_tiktok_auth.json || true; \
