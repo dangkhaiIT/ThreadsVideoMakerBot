@@ -1804,8 +1804,12 @@ def render_threads_video(
     else:
         cmd.extend(
             [
+                # x264 sizes its thread pool from the host's cores, which outgrows 1 GB of RAM.
+                "-threads",
+                "4",
+                # "medium" peaked about 200 MB higher on the same render.
                 "-preset",
-                "medium",
+                "veryfast",
                 "-crf",
                 str(target_crf),
                 "-maxrate",
@@ -1827,7 +1831,8 @@ def render_threads_video(
 
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0:
-        raise RuntimeError(f"FFmpeg render failed:\n{res.stderr}")
+        # The cause is at the end of stderr, and Telegram cuts long messages off.
+        raise RuntimeError(f"FFmpeg render failed:\n{res.stderr[-1500:]}")
 
     print_substep(f"Done! Video saved to: {final_path}", style="bold green")
     if final_path.stem != "_director_preview" and not final_path.name.startswith("."):
