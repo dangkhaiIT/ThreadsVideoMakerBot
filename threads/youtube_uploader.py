@@ -546,6 +546,8 @@ def _perform_resumable_upload(
 ) -> Dict[str, Any]:
     """Execute YouTube Data API v3 resumable video upload."""
     file_size = mp4_path.stat().st_size
+    if file_size <= 0:
+        raise RuntimeError("File video rỗng (0 bytes), không thể upload lên YouTube.")
     init_resp = requests.post(
         _YT_UPLOAD_URL,
         params={"uploadType": "resumable", "part": "snippet,status"},
@@ -567,10 +569,27 @@ def _perform_resumable_upload(
     if not upload_url:
         raise RuntimeError("YouTube API không trả về Location upload URL.")
 
+    # Single-shot PUT (no Content-Range header) for Shorts/files <= 64 MiB avoids Google 400 parse errors.
+    if file_size <= 64 * 1024 * 1024:
+        with mp4_path.open("rb") as fh:
+            final_resp = requests.put(
+                upload_url,
+                headers={
+                    "Content-Length": str(file_size),
+                    "Content-Type": "video/mp4",
+                },
+                data=fh,
+                timeout=300,
+            )
+        if final_resp.status_code in (200, 201):
+            return final_resp.json()
+        raise RuntimeError(f"YouTube upload HTTP {final_resp.status_code}: {final_resp.text[:300]}")
+
     with mp4_path.open("rb") as fh:
         offset = 0
         final_resp: Optional[requests.Response] = None
         while offset < file_size:
+            fh.seek(offset)
             chunk = fh.read(_UPLOAD_CHUNK_BYTES)
             if not chunk:
                 break
@@ -589,7 +608,9 @@ def _perform_resumable_upload(
                 final_resp = put_resp
                 break
             if put_resp.status_code == 308:
-                offset = end + 1
+                range_hdr = put_resp.headers.get("Range", "")
+                m = re.search(r"bytes=\d+-(\d+)", range_hdr)
+                offset = int(m.group(1)) + 1 if m else end + 1
                 continue
             raise RuntimeError(
                 f"YouTube upload chunk HTTP {put_resp.status_code}: {put_resp.text[:300]}"
